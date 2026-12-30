@@ -8,8 +8,8 @@
   <a href="https://fargrip.com/security">Security</a>
 </p>
 
-<p align="center"><img src=".github/images/session.webp" width="900" alt="A FarGrip session in a browser: the remote desktop fills the window, with the control centre menu open on the right."></p>
-<p align="center"><sub>A session in the browser with the control centre open. The PC and what is on its screen are samples.</sub></p>
+<p align="center"><img src=".github/images/session.webp" width="900" alt="A Windows PC controlled with FarGrip from a browser. Its desktop fills the window, and the control centre menu is open on the right."></p>
+<p align="center"><sub>Controlling a Windows PC from a browser, with the control centre open.</sub></p>
 
 ## What you can do
 
@@ -22,12 +22,16 @@
 
 Sessions are encrypted end to end, and the password of your PC is never sent, not even to the server. [How that works](https://fargrip.com/security)
 
-## On your computer and on your phone
+## The app and the phone
 
 <table>
   <tr>
-    <td width="69%"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/devices-dark.webp"><img src=".github/images/devices-light.webp" alt="The list of your PCs with the selected PC, a Connect button and more tools."></picture></td>
-    <td width="31%"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/phone-dark.webp"><img src=".github/images/phone-light.webp" alt="The same list on a phone."></picture></td>
+    <td width="46%"><img src=".github/images/app.webp" alt="The FarGrip app on Windows: a form to connect to another PC, and the ID of this PC."></td>
+    <td width="54%"><img src=".github/images/phone.webp" alt="The same PC opened from a phone held sideways."></td>
+  </tr>
+  <tr>
+    <td><sub>The Windows app shows the ID to share and connects to other PCs.</sub></td>
+    <td><sub>The same PC on a phone, in the browser.</sub></td>
   </tr>
 </table>
 
