@@ -1,4 +1,13 @@
 [
+ {"version": "2.0.10", "date": "2026-12-31",
+  "id": [
+   "Keamanan di Pusat Kontrol sekarang satu jendela: layar privasi, suara, putus otomatis, dan kunci setelah sesi. Tiap pilihan langsung berlaku begitu diklik.",
+   "Selama jendela itu terbuka, tombol yang kamu tekan tidak lagi ikut sampai ke PC remote.",
+   "Huruf dari tombol fungsi, misalnya P di Ctrl+Alt+P, tidak bisa lagi tersangkut di PC remote."],
+  "en": [
+   "Security in the Control centre is now one window: privacy screen, sound, auto-disconnect and locking after the session. Every choice applies as soon as you click it.",
+   "While that window is open, the keys you press no longer reach the remote PC.",
+   "The letter in a shortcut such as Ctrl+Alt+P can no longer get stuck on the remote PC."]},
  {"version": "2.0.9", "date": "2026-12-30",
   "id": [
    "Overlay privasi baru: 14 pemandangan yang bergerak, dari akuarium sampai TV tanpa sinyal. Animasinya bisa dimatikan.",

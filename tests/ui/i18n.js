@@ -518,7 +518,6 @@ async function tourSession(ctx, prep, stop, hp) {
 
   await tap(page, '#ccBtn');
   await stop('Pusat Kontrol', page, '#ccMenu');
-  await tap(page, '#bHostMute');
   const n = await page.$$eval('#ccMenu .cm-item > .cm', (l) => l.length);
   for (let i = 0; i < n; i++) {
     // jendela lebar: submenu terbuka selama ada fokus di dalamnya; layar kecil: dibuka dengan sentuhan
@@ -532,7 +531,7 @@ async function tourSession(ctx, prep, stop, hp) {
     }, [i, hp]);
     if (there) await stop('Pusat Kontrol: submenu ' + (i + 1), page, '#ccMenu .cm-item:' + (hp ? 'is(.open)' : 'focus-within') + ' > .cm-sub');
   }
-  for (const s of ['#bClipSync', '#bLockAfter', '[data-idle="5"]', '#bView', '#bFetch', '#bView', '[data-power="lock"]', '[data-power="restart"]', '[data-power="shutdown"]', '[data-combo^="ControlLeft,AltLeft"]']) await tap(page, s);
+  for (const s of ['#bClipSync', '#bView', '#bFetch', '#bView', '[data-power="lock"]', '[data-power="restart"]', '[data-power="shutdown"]', '[data-combo^="ControlLeft,AltLeft"]']) await tap(page, s);
   await page.evaluate(() => {
     window.__pcs[0].getStats = async () => new Map([
       ['p', { type: 'candidate-pair', nominated: true, state: 'succeeded', currentRoundTripTime: 0.02, localCandidateId: 'l', remoteCandidateId: 'r' }],
@@ -547,18 +546,23 @@ async function tourSession(ctx, prep, stop, hp) {
   await stop('sesi: statistik', page, '#stats');
   await tap(page, '#bStats');
 
-  await tap(page, '#bPrivCustom');
-  await stop('dialog layar privasi', page, '#privModal');
+  await tap(page, '#bSec');
+  for (const s of ['#secMute', '#secLock']) await tap(page, s);
+  for (const v of ['keep', 'touch', '']) { // keterangan tiap pilihannya
+    await page.evaluate((x) => { const a = document.querySelector('#privAfter'); a.value = x; a.dispatchEvent(new Event('change', { bubbles: true })); }, v);
+    await stop('jendela Keamanan ' + (v || 'biasa'), page, '#secModal');
+  }
   await tap(page, '#privPrev');
   await stop('pratinjau layar privasi', page, '#privPreview');
   await tap(page, '#privPreview');
-  await tap(page, '#privOn');
+  await tap(page, '#privGrid [data-id="privacy"]');
   await ctrl(page, { t: 'privacy', ok: true, on: true, clicks: true, guard: true });
   if (hp) await tap(page, '#ccBtn'); // di HP lencananya di kepala panel
   await stop('sesi: layar privasi menyala', page, '#privBadge');
   if (hp) await tap(page, '#ccBtn');
-  await tap(page, '#bPrivNone');
+  await tap(page, '#privGrid [data-id="none"]');
   await ctrl(page, { t: 'privacy', ok: true, on: false });
+  await tap(page, '#secModal [data-close]');
 
   await page.evaluate(() => { __fakeRemote({ 'D:\\': null, 'D:\\Kerja\\satu.txt': 'isi satu', 'D:\\Kerja\\Arsip': null }); });
   await tap(page, '#bFile');
@@ -1099,7 +1103,7 @@ const STRICT_SCENARIOS = {
     await b.page.evaluate(() => { __fakeRemote({ 'D:\\': null, 'D:\\Kerja\\satu.txt': 'x' }); });
     const toast = () => b.page.textContent('#toast');
     for (const [err, raw] of [[go('privacy.go', /privKilledText = "([^"]*)"/), ''], [odd, odd]]) {
-      await tap(b.page, '#bPrivBlack');
+      await tap(b.page, '#privGrid [data-id="black"]');
       await ctrl(b.page, { t: 'privacy', ok: false, on: false, err });
       check('layar privasi', await toast(), raw);
     }
@@ -1206,7 +1210,7 @@ const STRICT_SCENARIOS = {
     await tap(page, '#ccBtn');
     await page.evaluate(() => setViewOnly(true));
     await isLang(page, 'en', 'jendela sesi');
-    const t = [await page.textContent('#toast'), await page.textContent('#bHostMute span')];
+    const t = [await page.textContent('#toast'), await page.textContent('#bSec span')];
     expect(t.every((x) => x.includes('⟦') && !leftover(x)), 'teks jendela sesi berganti bahasa: ' + t.join(' | '));
   },
 };

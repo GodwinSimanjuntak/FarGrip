@@ -3,7 +3,7 @@
 /* Hallmark · finish-review: subagent · 8 findings · 8 resolved · gap: none */
 /* Hallmark · waive 7b · --bg: #FFFFFF · DESIGN.md mengunci halaman putih polos, dan jendela Windows (theme.go) memakai warna yang sama */
 /* Hallmark · waive 28b · #video di #session · isinya layar PC remote yang mengalir langsung, jadi tidak ada bingkai awal untuk dipasang */
-/* Hallmark · waive 37 · --d-pf, --d-pf-mono, --win-ic · hanya pratinjau overlay privasi yang meniru layar Windows, dan ikon tombol jendela */
+/* Hallmark · waive 37 · --win-ic · ikon tombol jendela */
 /* Hallmark · waive 39b · .rc, .ri-main, .link · tombol bergambar setinggi layar PC-nya, dan tautan di dalam baris teks */
 /* Hallmark · waive 24b · style.css · jendela sesi remote dan halaman LAN tidak ikut disusun ulang, jarak lamanya sengaja dipertahankan */
 /* Hallmark · dropped button[type=button] · Koneksi terakhir pindah ke luar #stForm; tombolnya tetap ada di #stRecent */
@@ -41,8 +41,6 @@
   --d-sh-tab: 0 1px 2px rgba(22, 24, 29, .12);
   --d-tutup: #C42B1C;      /* tombol × jendela Windows */
   --d-win-ic: "Segoe MDL2 Assets", "Segoe Fluent Icons", sans-serif;
-  --d-pf: "Segoe UI", system-ui, sans-serif;
-  --d-pf-mono: Consolas, monospace;
   --d-chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5L6 8l3.5-3.5' fill='none' stroke='%235A616B' stroke-width='1.6'/%3E%3C/svg%3E");
 }
 /* theme.js memasang <html data-theme="dark"> (Ikuti Windows / Terang / Gelap). Nilainya dari keluarga warna jendela sesi
@@ -439,8 +437,8 @@ select.dd:disabled { background-color: var(--bg2); border-color: var(--line2); c
 .modal-box { width: min(460px, 100%); max-height: 100%; display: flex; flex-direction: column; background: var(--bg); border-radius: 14px; overflow: hidden; box-shadow: var(--d-sh-modal); font: 14.5px/1.5 var(--ui); }
 .modal-band { flex: none; display: flex; align-items: center; gap: 12px; padding: 20px 16px 0 24px; }
 .modal-band h2 { flex: 1; min-width: 0; font-size: 18px; line-height: 1.4; overflow-wrap: anywhere; }
-:is(.modal-band .x, .priv-x) { flex: none; width: 36px; height: 36px; display: grid; place-items: center; }
-:is(.modal-band .x, .priv-x):hover { background: var(--bg2); }
+:is(.modal-band .x, .sec-x) { flex: none; width: 36px; height: 36px; display: grid; place-items: center; }
+:is(.modal-band .x, .sec-x):hover { background: var(--bg2); }
 .modal-body { display: flex; flex-direction: column; gap: 16px; padding: 12px 24px 24px; overflow: auto; }
 .modal-err, .modal-body .fld-err { color: var(--bad); }
 .modal-err:empty { display: none; }
@@ -499,25 +497,41 @@ a.btn { color: inherit; text-decoration: none; }
 .lic summary span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .lic summary small { flex: none; font-size: 14px; color: var(--ink3); }
 .lic pre { max-height: 46vh; overflow: auto; margin: 0 0 12px; padding: 12px; border-radius: 8px; background: var(--bg2); font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-/* overlay privasi: pilihan dan pratinjau */
-.priv-box { width: min(860px, 100%); }
-.priv-lab { font-weight: 600; }
-.priv-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; max-height: 58vh; overflow: auto; padding: 4px; }
+/* Keamanan (Pusat Kontrol): layar PC remote di kiri, sisanya di kanan; tiap kolom digulir sendiri */
+.sec-box { width: min(1000px, 100%); }
+.sec-body { display: grid; grid-template-columns: minmax(0, 1fr) 296px; gap: 36px; padding-top: 8px; }
+.sec-body > section { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.sec-body h3 { font-size: 15px; font-weight: 600; line-height: 1.4; }
+.sec-body h3:not(:first-child) { margin-top: 20px; }
+.sec-row, .sec-foot, .sec-foot label { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; cursor: pointer; }
+.sec-foot { cursor: default; }
+.sec-pick { display: grid; gap: 6px; }
+.sec-pick select.dd { width: 100%; max-width: none; }
+.sec-note { font-size: 14px; line-height: 1.45; color: var(--ink2); }
+.sec-note:empty { display: none; }
+.priv-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; max-height: min(60vh, 616px); overflow: auto; padding: 5px; margin: 0 -5px; }
 .priv-card { display: block; border-radius: 8px; text-align: center; }
 .priv-card .pic { display: block; position: relative; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: var(--bg2); box-shadow: 0 0 0 1px var(--line2); }
 .priv-card .nm { display: block; margin-top: 6px; font-size: 14px; line-height: 20px; color: var(--ink2); overflow-wrap: anywhere; }
+.priv-card:hover .pic { box-shadow: 0 0 0 1px var(--edge); }
 .priv-card.sel .pic { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--aksen); }
 .priv-card.sel .nm { color: var(--ink); font-weight: 600; }
 .priv-card:focus-visible { outline-offset: 3px; }
-.priv-card .last { position: absolute; left: 0; top: 0; padding: 0 8px; background: var(--aksen); color: var(--d-on); font: 500 12px/20px var(--ui); }
-.pf { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
-.priv-after { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; font-weight: 600; cursor: pointer; }
-.priv-note { font-size: 14px; line-height: 1.45; color: var(--ink2); }
-.priv-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.pf { display: grid; place-items: center; width: 100%; height: 100%; image-rendering: pixelated; }
+.pf > svg { width: 28px; height: 28px; color: var(--d-edge); }
+.pf.self > * { grid-area: 1 / 1; }
+.pf.self > canvas { width: 100%; height: 100%; image-rendering: auto; }
+.pf.self > svg { color: var(--ink3); }
 .priv-preview { position: fixed; inset: 0; z-index: 2000; overflow: hidden; cursor: pointer; }
-@media (max-width: 760px) { .priv-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-/* HP: dua kolom, dan yang digulir isi dialognya, bukan daftarnya */
-@media (max-width: 560px) { .priv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: none; overflow: visible; } }
+@media (max-width: 860px) {
+  .sec-body { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .priv-grid { max-height: 42vh; }
+}
+/* HP, tegak atau rebah: kartunya dua baris yang digeser ke samping, supaya pilihan lainnya langsung terlihat di bawahnya */
+@media (max-width: 560px), (max-height: 480px) {
+  .priv-grid { grid-template-columns: none; grid-template-rows: repeat(2, auto); grid-auto-flow: column; grid-auto-columns: 136px; max-height: none; margin: 0 -24px; padding: 5px 24px; scroll-padding: 24px; }
+}
+@media (min-width: 861px) and (max-height: 480px) { .priv-grid { margin-right: 0; padding-right: 5px; } } /* dua kolom: berhenti di tepi kolomnya */
 
 /* ---------- Lapor bug / saran (feedback.js) dan dialog data diagnostik ---------- */
 .fb-box { width: min(560px, 100%); }

@@ -209,8 +209,6 @@ body:not(.app) .sb-win { display: none; }
 .cm .soon { flex: none; font-size: 12px; color: var(--muted); }
 .cm:disabled, .cm:disabled:hover, .cm:disabled > svg { background: none; color: var(--faint); cursor: not-allowed; }
 .cm-note { margin: 0 10px 8px; max-width: 260px; white-space: normal; font-size: 13px; line-height: 1.4; color: var(--muted); }
-.cm-sec { width: max-content; min-width: 300px; }
-.cm-sec .cm > span:first-child { flex: 1 0 auto; overflow: visible; }
 .cm-sub h3 { margin: 8px 10px; font-size: 13px; font-weight: 600; color: var(--soft); }
 .qchips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 10px 8px; max-width: 310px; }
 .qchip { height: 30px; padding: 0 10px; background: var(--raise); font-size: 13.5px; font-variant-numeric: tabular-nums; }
@@ -327,8 +325,6 @@ body:not(.app) .sb-win { display: none; }
   /* hanya submenu yang disentuh yang terbuka (bukan hover/fokus) */
   .cm-item:hover > .cm-sub, .cm-item:focus-within > .cm-sub { display: none; }
   .cm-item.open > .cm-sub { display: flex; }
-  .cm-sec { width: auto; min-width: 0; }
-  .cm-sec .cm > span:first-child { white-space: normal; flex-shrink: 1; }
   .cm-note, .qchips { max-width: none; }
 }
 /* jari: 44 px */
@@ -382,7 +378,6 @@ body:not(.hp) .hp-only, body:not(.droid) .droid-only, .droid :is(.no-droid, #bFu
 .hp .cm-sub { position: static; width: auto; min-width: 0; margin: 0; padding: 0 0 6px 30px; border-radius: 0; background: none; box-shadow: none; }
 .hp .cm-item:not(.open) > .cm-sub { display: none; }
 .hp .cm-sub::after { display: none; }
-.hp .cm-sec .cm > span:first-child { flex-shrink: 1; white-space: normal; }
 .hp :is(.cm-note, .qchips) { max-width: none; }
 .hp .secure-note { top: 12px; right: 64px; }
 .hp #session:not([hidden]) ~ .toast { pointer-events: none; } /* ketukan di bawahnya untuk PC itu */

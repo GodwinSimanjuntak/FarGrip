@@ -671,18 +671,28 @@
   </div>
 </div>
 
-<!-- dialog overlay privasi (Pusat Kontrol > Keamanan) -->
-<div class="modal" id="privModal" hidden>
-  <div class="modal-box priv-box" role="dialog" aria-labelledby="privTitle">
-    <div class="modal-band"><h2 id="privTitle">Overlay Privasi</h2><button class="priv-x" type="button" data-close aria-label="Tutup"><svg aria-hidden="true"><use href="#i-x"/></svg></button></div>
-    <div class="modal-body">
-      <p class="priv-lab">Preset</p>
-      <div class="priv-grid" id="privGrid" role="listbox" aria-label="Preset overlay"></div>
-      <label class="priv-after">Jangan putar animasi<span class="switch"><input id="privStill" type="checkbox"><i></i></span></label>
-      <label class="priv-after">Setelah sesi selesai<select class="dd" id="privAfter"><option value="">Layarnya terbuka lagi</option><option value="keep">Tetap menyala</option><option value="touch">Tetap menyala sampai disentuh</option></select></label>
-      <p class="priv-note">Pintasan darurat di PC remote, yang tidak tertulis di layarnya: Ctrl+Alt+Shift+F12.</p>
-      <p class="modal-err" id="privErr" role="alert"></p>
-      <div class="priv-btns"><button class="primary" id="privOn" type="button">Aktifkan overlay privasi</button><button class="btn" id="privPrev" type="button">Pratinjau</button></div>
+<!-- Keamanan (Pusat Kontrol): semuanya di satu jendela, dan tiap pilihan langsung berlaku -->
+<div class="modal" id="secModal" hidden>
+  <div class="modal-box sec-box" role="dialog" aria-labelledby="secTitle">
+    <div class="modal-band"><h2 id="secTitle">Keamanan</h2><button class="sec-x" type="button" data-close aria-label="Tutup"><svg aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="modal-body sec-body">
+      <section>
+        <h3 id="secScreen">Layar PC remote</h3>
+        <div class="priv-grid" id="privGrid" role="listbox" aria-labelledby="secScreen"></div>
+        <p class="modal-err" id="privErr" role="alert"></p>
+        <div class="sec-foot"><button class="btn" id="privPrev" type="button">Pratinjau</button><label>Jangan putar animasi<span class="switch"><input id="privStill" type="checkbox"><i></i></span></label></div>
+        <p class="sec-note">Pintasan darurat di PC remote, yang tidak tertulis di layarnya: Ctrl+Alt+Shift+F12.</p>
+      </section>
+      <section>
+        <h3>Selama sesi</h3>
+        <label class="sec-row">Bisukan PC remote<span class="switch"><input id="secMute" type="checkbox"><i></i></span></label>
+        <label class="sec-pick">Putus otomatis saat idle<select class="dd" id="secIdle"><option value="0">Tidak pernah</option><option value="5">5 menit</option><option value="10">10 menit</option><option value="15">15 menit</option><option value="30">30 menit</option><option value="60">1 jam</option></select></label>
+        <h3>Setelah sesi selesai</h3>
+        <label class="sec-pick">Layar privasi<select class="dd" id="privAfter"><option value="">Layarnya terbuka lagi</option><option value="keep">Tetap menyala</option><option value="touch">Tetap menyala sampai disentuh</option></select></label>
+        <p class="sec-note" id="privAfterNote"></p>
+        <label class="sec-row" title="Windows di PC remote dikunci begitu sesi ini berakhir">Kunci PC remote<span class="switch"><input id="secLock" type="checkbox"><i></i></span></label>
+        <label class="sec-row">Kembalikan suara PC remote<span class="switch"><input id="secSound" type="checkbox"><i></i></span></label>
+      </section>
     </div>
   </div>
 </div>
@@ -1123,40 +1133,7 @@
         <button id="bFetch" title="Buka dialog pilih file di layar PC remote, lalu file itu diunduh ke perangkat ini" class="cm cm-act" type="button"><svg aria-hidden="true"><use href="#s-file"/></svg><span>Ambil file dari PC remote</span></button>
         <button id="bSound" class="cm cm-act cm-tog on" type="button"><svg aria-hidden="true"><use href="#s-sound"/></svg><span>Suara</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
         <button id="bLend" class="cm cm-act" type="button" title="Bicara di sini, terdengar di program PC remote"><svg aria-hidden="true"><use href="#s-mic"/></svg><span>Mikrofon &amp; kamera</span></button>
-        <div class="cm-item">
-          <button class="cm" type="button"><svg aria-hidden="true"><use href="#s-shield"/></svg><span>Keamanan</span><svg aria-hidden="true" class="cm-arrow"><use href="#s-right"/></svg></button>
-          <div class="cm-sub cm-sec">
-            <button id="bLockAfter" class="cm cm-act cm-tog" type="button" title="Windows di PC remote dikunci begitu sesi ini berakhir"><span>Kunci PC remote setelah sesi</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
-            <div class="cm-item">
-              <button class="cm" type="button"><span>Mode privasi PC remote</span><svg aria-hidden="true" class="cm-arrow"><use href="#s-right"/></svg></button>
-              <div class="cm-sub">
-                <button id="bPrivNone" class="cm cm-act cm-tog on" type="button"><span>Tidak ada</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
-                <button id="bPrivBlack" class="cm cm-act cm-tog" type="button" title="Semua monitor PC remote ditutup hitam, dan keyboard serta mouse di sana diblokir. Monitornya tetap menyala; menu Start dan notifikasi Windows masih bisa terlihat di sana. Pintasan darurat di PC remote, yang tidak tertulis di layarnya: Ctrl+Alt+Shift+F12."><span>Gelapkan layar</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
-                <button id="bPrivOff" class="cm cm-act cm-tog" type="button" title="Monitor PC remote sungguh dimatikan, dan keyboard serta mouse di sana diblokir. Dari sini PC-nya tetap terlihat dan bisa dipakai. Untuk layar laptop dan monitor DisplayPort perlu layar virtual, yang dipasang sekali dari sini. Pintasan darurat di PC remote, yang menyalakannya lagi: Ctrl+Alt+Shift+F12."><span>Matikan layar</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
-                <button id="bPrivCustom" class="cm cm-act cm-tog" type="button"><span>Atur overlay…</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
-                <hr>
-                <h3>Setelah sesi selesai</h3>
-                <button data-after="" class="cm cm-act cm-tog" type="button"><span>Layarnya terbuka lagi</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
-                <button data-after="keep" class="cm cm-act cm-tog" type="button" title="Layar privasi PC remote tidak dibuka waktu sesinya selesai atau putus, dan keyboard serta mouse di sana tetap diblokir. Yang membukanya: &quot;Tidak ada&quot; di sesi berikutnya, Ctrl+Alt+Shift+F12 di PC remote, atau PC itu dimulai ulang. Bila &quot;Kunci PC remote setelah sesi&quot; menyala, PC-nya dikunci begitu layarnya dibuka."><span>Tetap menyala</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
-                <button data-after="touch" class="cm cm-act cm-tog" type="button" title="Sesudah sesinya selesai, siapa pun yang mengetik atau mengklik di PC remote membuka layarnya lagi. Menggerakkan mouse saja tidak. Bila &quot;Kunci PC remote setelah sesi&quot; menyala, yang muncul layar kunci Windows, bukan desktopnya."><span>Tetap menyala sampai disentuh</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
-              </div>
-            </div>
-            <div class="cm-item">
-              <button class="cm" type="button"><span>Putus otomatis saat idle</span><span class="cm-val" id="idleVal">Tidak pernah</span><svg aria-hidden="true" class="cm-arrow"><use href="#s-right"/></svg></button>
-              <div class="cm-sub" id="idleSub">
-              <button data-idle="0" class="cm cm-act cm-tog" type="button"><span>Tidak pernah</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
-              <button data-idle="5" class="cm cm-act cm-tog" type="button"><span>5 menit</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
-              <button data-idle="10" class="cm cm-act cm-tog" type="button"><span>10 menit</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
-              <button data-idle="15" class="cm cm-act cm-tog" type="button"><span>15 menit</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
-              <button data-idle="30" class="cm cm-act cm-tog" type="button"><span>30 menit</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
-              <button data-idle="60" class="cm cm-act cm-tog" type="button"><span>1 jam</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
-              </div>
-            </div>
-            <button id="bHostMute" class="cm cm-act cm-tog" type="button"><span>Bisukan PC remote</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
-            <p class="cm-note" id="hostMuteNote" hidden>PC remote sedang dibisukan. Matikan untuk mengembalikan suaranya.</p>
-            <button id="bMuteRestore" class="cm cm-act cm-tog on" type="button"><span>Kembalikan suara setelah sesi</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
-          </div>
-        </div>
+        <button id="bSec" class="cm cm-act" type="button"><svg aria-hidden="true"><use href="#s-shield"/></svg><span>Keamanan</span></button>
         <div class="cm-item">
           <button class="cm" type="button"><svg aria-hidden="true"><use href="#s-power"/></svg><span>Daya PC remote</span><svg aria-hidden="true" class="cm-arrow"><use href="#s-right"/></svg></button>
           <div class="cm-sub">

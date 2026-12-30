@@ -1697,27 +1697,27 @@ const SCENARIOS = {
       && !(await page.evaluate(() => document.body.classList.contains('dash')));
     const openPriv = async () => {
       await page.click('#ccBtn');
-      await page.evaluate(() => document.querySelector('#bPrivCustom').click()); // di dalam submenu Keamanan › Mode privasi
-      await waitFor(page, () => visible(page, '#privModal'));
-      expect(await visible(page, '#privModal') && (await page.$$('#privGrid .priv-card')).length === 16, 'dialog Overlay Privasi tidak terbuka');
+      await page.click('#bSec');
+      await waitFor(page, () => visible(page, '#secModal'));
+      expect(await visible(page, '#secModal') && (await page.$$('#privGrid .priv-card')).length === 18, 'jendela Keamanan tidak terbuka');
     };
     const bad = [];
     // tema terang: sesi tetap gelap, dialognya terang
     expect((await theme()) === 'light' && await sessionDark(), 'jendela sesi tidak gelap di tema terang: body ' + await bgOf('body'));
     await openPriv();
-    expect((await bgOf('#privModal .modal-box')) === 'rgb(255, 255, 255)', 'dialog sesi di tema terang: ' + await bgOf('#privModal .modal-box'));
-    for (const x of await contrastIssues(page, '#privModal', 2.3, true)) bad.push('terang: ' + x);
+    expect((await bgOf('#secModal .modal-box')) === 'rgb(255, 255, 255)', 'dialog sesi di tema terang: ' + await bgOf('#secModal .modal-box'));
+    for (const x of await contrastIssues(page, '#secModal', 2.3, true)) bad.push('terang: ' + x);
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'terang-sesi-dialog.png') });
     // tema diganti di dasbor selagi dialog terbuka: dialognya langsung ikut, tombolnya tidak sempat tak terbaca
     const anim = await themeFromOtherWindow(page, 'dark');
     expect((await theme()) === 'dark' && await sessionDark(), 'jendela sesi berubah saat tema diganti: body ' + await bgOf('body'));
     expect(anim === 0, 'warna dialog tidak berganti serentak: ' + anim + ' animasi masih berjalan setelah tema berganti');
-    expect((await bgOf('#privModal .modal-box')) === 'rgb(30, 33, 37)', 'dialog sesi tidak ikut tema gelap: ' + await bgOf('#privModal .modal-box'));
-    for (const x of await contrastIssues(page, '#privModal', 3, true)) bad.push('gelap: ' + x);
+    expect((await bgOf('#secModal .modal-box')) === 'rgb(30, 33, 37)', 'dialog sesi tidak ikut tema gelap: ' + await bgOf('#secModal .modal-box'));
+    for (const x of await contrastIssues(page, '#secModal', 3, true)) bad.push('gelap: ' + x);
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'gelap-sesi-dialog.png') });
     expect(!bad.length, 'teks dialog sesi sulit dibaca:\n        ' + bad.join('\n        '));
     await page.keyboard.press('Escape');
-    expect(!(await visible(page, '#privModal')), 'dialog tidak tertutup');
+    expect(!(await visible(page, '#secModal')), 'dialog tidak tertutup');
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'gelap-sesi.png') });
     // ke aplikasi: bingkai gelap saja, tanpa pilihan tema
     const t = await told();
@@ -5125,43 +5125,46 @@ const SCENARIOS = {
   },
 
   // Catatan di bawah "Bisukan PC remote" tetap di dalam submenunya, dan kartu dialog privasi utuh di HP (dua bahasa).
-  async 'sesi: catatan bisukan dan kartu dialog privasi tidak terpotong'(ctx) {
-    for (const lang of ['id', 'en']) for (const hp of [false, true]) {
+  async 'sesi: isi jendela Keamanan tidak terpotong'(ctx) {
+    for (const lang of ['id', 'en']) for (const hp of ['', 'hp', 'hp-datar']) {
       const st = baseState();
       st.storage = { 'bd.lang': lang };
-      const what = lang + (hp ? ', HP: ' : ', aplikasi: ');
+      const what = lang + ', ' + (hp || 'aplikasi') + ': ';
       const { page } = await openSession(hp ? phone(ctx) : ctx, st);
       if (hp) await page.evaluate(() => { connect('444555666', '', 'wss://hub.contoh.id'); });
       await waitFor(page, () => sessionUp(page), 8000);
       await page.evaluate((m) => window.__pcs[0].dcs.ctrl.push(m), hostInfo('ok'));
-      await page.click('#ccBtn');
-      const spill = await page.evaluate(() => {
-        const n = document.querySelector('#hostMuteNote'), item = n.closest('.cm-item'), rg = document.createRange();
-        n.hidden = false; item.classList.add('open');
-        rg.selectNodeContents(n);
-        const t = rg.getBoundingClientRect(), s = n.closest('.cm-sub').getBoundingClientRect();
-        item.classList.remove('open');
-        return { w: t.width, out: Math.max(s.left - t.left, t.right - s.right, t.bottom - s.bottom) };
-      });
-      expect(spill.w > 0 && spill.out <= 0, what + 'catatan bisukan keluar dari submenu ' + JSON.stringify(spill));
-      await page.evaluate(() => document.querySelector('#bPrivCustom').click());
-      await waitFor(page, () => visible(page, '#privModal'));
+      if (hp === 'hp-datar') await page.setViewportSize({ width: 844, height: 390 });
+      await page.evaluate(() => document.querySelector('#bSec').click());
+      await waitFor(page, () => visible(page, '#secModal'));
+      // di HP yang digulir naik turun hanya jendelanya; kartunya digeser ke samping
+      const inner = await page.$eval('#privGrid', (g) => g.scrollHeight - g.clientHeight);
+      expect(!hp || inner <= 0, what + 'daftar kartunya bergulir sendiri di dalam jendela: ' + inner);
       const cut = await page.evaluate(() => {
         const cards = [...document.querySelectorAll('#privGrid .priv-card')], out = [];
         const last = cards[cards.length - 1];
-        last.scrollIntoView({ block: 'nearest' });
+        last.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         for (const c of cards) {
           const box = c.getBoundingClientRect(), rg = document.createRange();
           rg.selectNodeContents(c.querySelector('.nm'));
           const t = rg.getBoundingClientRect();
           if (t.height && (t.top < box.top - 1 || t.bottom > box.bottom + 1 || t.right > box.right + 1)) out.push(c.dataset.id || 'terakhir');
         }
-        const l = last.getBoundingClientRect(), b = document.querySelector('#privModal .modal-body').getBoundingClientRect();
-        if (l.bottom > b.bottom + 1) out.push('kartu terakhir di luar dialog');
+        const l = last.getBoundingClientRect(), b = document.querySelector('#secModal .modal-body').getBoundingClientRect();
+        if (l.bottom > b.bottom + 1 || l.right > b.right + 1) out.push('kartu terakhir di luar jendela');
+        // pilihan di kolom sebelahnya: teks, sakelar, dan kotak pilihnya di dalam jendela, dan bisa digulir sampai yang terakhir
+        const body = document.querySelector('#secModal .modal-body');
+        if (body.scrollWidth > body.clientWidth) out.push('jendelanya melebar ' + (body.scrollWidth - body.clientWidth));
+        for (const e of document.querySelectorAll('#secModal :is(.sec-row, .sec-pick, .sec-foot, .sec-note)')) {
+          if (!e.checkVisibility()) continue; // keterangan yang kosong
+          e.scrollIntoView({ block: 'nearest' });
+          const r = e.getBoundingClientRect(), v = body.getBoundingClientRect();
+          if (e.scrollWidth > e.clientWidth + 1 || r.left < v.left || r.right > v.right || (r.height && r.bottom > v.bottom + 1)) out.push(e.textContent.trim().slice(0, 40));
+        }
         return out;
       });
-      expect(!cut.length, what + 'terpotong di dialog privasi: ' + cut.join(', '));
-      if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'privasi-' + lang + (hp ? '-hp' : '') + '.png') });
+      expect(!cut.length, what + 'terpotong di jendela Keamanan: ' + cut.join(', '));
+      if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'privasi-' + lang + (hp && '-' + hp) + '.png') });
     }
   },
 
@@ -6213,7 +6216,7 @@ const SCENARIOS = {
     // layanannya terpasang tapi versi lain: yang lama bisa layanannya, bisa juga FarGrip yang belum dimulai ulang sesudah update
     await page.evaluate((m) => window.__pcs[0].dcs.ctrl.push(m), hostInfo('stale'));
     accept = false;
-    for (const sel of ['[data-power="lock"]', '#bLockAfter']) {
+    for (const sel of ['[data-power="lock"]', '#secLock']) {
       await page.$eval(sel, (b) => b.click());
       const d = dialogs.pop();
       expect(/beda versi/.test(d) && /mulai ulang FarGrip/.test(d) && /perbarui layanannya/.test(d) && !/versi lama|tombol Pasang/.test(d), sel + ' dengan layanan versi lain: ' + d);
@@ -6225,7 +6228,7 @@ const SCENARIOS = {
     expect((await ctrl()).filter((m) => m.t === 'power' || m.t === 'lockafter').length === 1, 'PC itu tetap dikunci walau dibatalkan: ' + JSON.stringify(await ctrl()));
     // "Kunci setelah sesi" sudah menyala sejak sesi lain: diperingatkan saat tersambung, dengan sebab yang sama
     accept = true;
-    await page.$eval('#bLockAfter', (b) => b.click());
+    await page.$eval('#secLock', (b) => b.click());
     for (const [state, why] of [['stale', /beda versi/], ['other-session', /Remote Desktop/], ['none', /belum aktif/]]) {
       await page.evaluate((m) => window.__pcs[0].dcs.ctrl.push(m), hostInfo(state));
       await waitFor(page, async () => why.test(await page.textContent('#toast')));
@@ -6247,13 +6250,13 @@ const SCENARIOS = {
     const toast = async () => ((await visible(page, '#toast')) ? (await page.textContent('#toast')).trim() : '');
     const quiet = () => page.evaluate(() => { document.querySelector('#toast').hidden = true; });
     const badge = async () => ((await visible(page, '#privBadge')) ? (await page.textContent('#privBadge')).trim() : '');
-    const marks = () => page.$$eval('.cm-sub:has(> #bPrivNone) > button.on:not([data-after])', (l) => l.map((b) => b.textContent.trim()).join(' | '));
+    const marks = () => page.$$eval('#privGrid .priv-card.sel', (l) => l.map((b) => b.textContent.trim()).join(' | '));
     await page.click('#ccBtn');
-    await page.hover('#ccMenu .cm-item:has(> .cm-sec) > .cm');
-    await page.hover('#ccMenu .cm-item:has(> .cm-sub > #bPrivNone) > .cm');
-    expect(await visible(page, '#bPrivOff'), '"Matikan layar" tidak terlihat di menu');
+    await page.click('#bSec');
+    expect((await marks()) === 'Tidak ada' && await visible(page, '#privGrid [data-id="off"]'), '"Matikan layar" tidak terlihat di jendela Keamanan');
     if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'sesi-matikan-layar.png') });
-    await page.click('#bPrivOff');
+    await page.click('#privGrid [data-id="off"]');
+    expect((await marks()) === 'Matikan layar', 'yang diklik belum bertanda selagi PC itu ditunggu: ' + (await marks()));
     const [asked] = await privSent(page, 0);
     expect(JSON.stringify(asked) === '{"t":"privacy","on":true,"spec":{"bg":"#000000","fg":"#FFFFFF","title":"","sub":"","mono":false,"dark":true,"lang":"id","id":"off","keep":false}}', 'permintaannya: ' + JSON.stringify(asked));
     await quiet();
@@ -6272,7 +6275,7 @@ const SCENARIOS = {
     }
     // hasilnya sampai sebelum jawabannya
     for (const [off, said, tag] of [[0, 'Monitor PC remote tidak bisa dimatikan dari jauh, jadi hanya digelapkan.', 'Layar PC remote digelapkan'], [1, '', 'Monitor PC remote dimatikan']]) {
-      await page.evaluate(() => document.querySelector('#bPrivOff').click());
+      await page.evaluate(() => document.querySelector('#privGrid [data-id="off"]').click());
       await push({ t: 'privmon', n: 1, off });
       await quiet();
       await reply({ dark: true });
@@ -6288,12 +6291,12 @@ const SCENARIOS = {
     await push({ t: 'privmon', n: 1, off: 0 });
     expect((await toast()) === '' && (await badge()) === 'Layar PC remote digelapkan', 'pesan sesudah tersambung ulang: ' + (await toast()) + ' / ' + (await badge()));
     // preset lain: kabar monitor yang terlambat tidak berpengaruh
-    await page.evaluate(() => document.querySelector('#bPrivBlack').click());
+    await page.evaluate(() => document.querySelector('#privGrid [data-id="black"]').click());
     await reply({});
     await push({ t: 'privmon', n: 1, off: 1 });
     expect((await toast()) === '' && (await badge()) === 'Layar PC remote digelapkan' && (await marks()) === 'Gelapkan layar', 'preset lain: ' + (await toast()) + ' / ' + (await badge()) + ' / ' + (await marks()));
     // FarGrip di PC itu versi lama: layarnya hanya digelapkan, dan sebabnya disebut
-    await page.evaluate(() => document.querySelector('#bPrivOff').click());
+    await page.evaluate(() => document.querySelector('#privGrid [data-id="off"]').click());
     await reply({});
     expect((await toast()) === 'Layar PC remote digelapkan. Monitornya belum bisa dimatikan: FarGrip di sana versi lama. Perbarui dulu.'
       && (await badge()) === 'Layar PC remote digelapkan' && (await marks()) === 'Gelapkan layar', 'PC versi lama: ' + (await toast()) + ' / ' + (await badge()) + ' / ' + (await marks()));
@@ -6316,7 +6319,7 @@ const SCENARIOS = {
     const toast = async () => ((await visible(page, '#toast')) ? (await page.textContent('#toast')).trim() : '');
     const badge = async () => (await page.textContent('#privBadge')).trim();
     await push(hostInfo('ok'));
-    const off = async () => { await page.$eval('#bPrivOff', (b) => b.click()); await push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true, dark: true }); };
+    const off = async () => { await page.$eval('#privGrid [data-id="off"]', (b) => b.click()); await push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true, dark: true }); };
     await off();
     await push({ t: 'privmon', n: 1, off: 0, need: 'pasang' });
     expect((await toast()) === 'Monitor di PC itu baru digelapkan. Supaya sungguh mati, pasang layar virtual sekali di sana. Tidak perlu restart.Pasang' && (await badge()) === 'Layar PC remote digelapkan', 'belum terpasang: ' + (await toast()) + ' / ' + (await badge()));
@@ -6350,9 +6353,9 @@ const SCENARIOS = {
     expect((await setups()) === 2 && (await toast()) === 'Tidak bisa saat mode lihat saja', 'diminta dari sesi yang hanya melihat: ' + (await toast()));
   },
 
-  // "Matikan layar" tidak ada di dialog overlay, karena tampilannya sama dengan "Gelapkan layar": kalau itu yang terakhir dipakai, di sana
-  // terpilih layar privasi biasa. Permintaan "off" dari versi lama, yang menyuruh Windows mematikan layarnya, tidak pernah dikirim lagi.
-  async 'privasi: dialog overlay tanpa "Matikan layar", juga bila itu yang terakhir dipakai'(ctx) {
+  // Jendela Keamanan: semuanya di satu tempat, dan tiap kartu langsung berlaku di PC itu. Yang ditolak kembali ke yang sungguh tampil di sana.
+  // Permintaan "off" dari versi lama, yang menyuruh Windows mematikan layarnya, tidak pernah dikirim lagi.
+  async 'privasi: kartu di jendela Keamanan langsung berlaku'(ctx) {
     const st = baseState();
     st.storage = { 'bd.cc': JSON.stringify({ privLast: 'off' }) };
     const { page } = await openSession(ctx, st);
@@ -6362,50 +6365,131 @@ const SCENARIOS = {
     const reply = (m) => page.evaluate((x) => window.__pcs[0].dcs.ctrl.push(x), { t: 'privacy', ...m });
     const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('bd.cc')).privLast);
     const toastIs = async (re) => re.test(await page.textContent('#toast'));
+    const picked = () => page.$$eval('#privGrid .priv-card', (l) => l.filter((b) => b.classList.contains('sel') && b.getAttribute('aria-selected') === 'true').map((b) => b.dataset.id).join());
     const biasa = JSON.stringify({ t: 'privacy', on: true, spec: { bg: '#0A2540', fg: '#8EE0FF', title: 'Layar privasi aktif.', sub: 'PC ini sedang dipakai secara pribadi.', mono: false, scene: 'aurora', lang: 'id', id: 'privacy', keep: false } });
-    // menu: "Gelapkan layar" dan preset lain; pintasan darurat di PC remote tetap disebut
+    // satu klik dari Pusat Kontrol, tanpa submenu; isinya semua yang dulu tersebar di menu bertingkat
     await page.click('#ccBtn');
-    await page.hover('#ccMenu .cm-item:has(> .cm-sec) > .cm');
-    await page.hover('#ccMenu .cm-item:has(> .cm-sub > #bPrivNone) > .cm');
-    expect(await visible(page, '#bPrivBlack'), 'menu Mode privasi tidak terbuka');
-    const menu = await page.$$eval('.cm-sub:has(> #bPrivNone) > button', (l) => l.map((b) => b.textContent.trim()));
-    expect(menu.join(' | ') === 'Tidak ada | Gelapkan layar | Matikan layar | Atur overlay… | Layarnya terbuka lagi | Tetap menyala | Tetap menyala sampai disentuh', 'isi menu Mode privasi: ' + menu.join(' | '));
-    for (const id of ['#bPrivBlack', '#bPrivOff', '[data-after="keep"]']) expect(/Ctrl\+Alt\+Shift\+F12/.test(await page.$eval(id, (b) => b.title)), id + ': pintasan darurat tidak disebut');
+    await page.click('#bSec');
+    expect(await visible(page, '#secModal') && !(await visible(page, '#ccMenu')) && !(await page.$('#ccMenu .cm-item #bSec')), 'jendela Keamanan tidak terbuka, atau menunya masih menutupi');
+    const all18 = await page.$$eval('#privGrid .priv-card', (l) => l.map((b) => b.textContent.trim()));
+    expect(all18.slice(0, 4).join() === 'Tidak ada,Gelapkan layar,Matikan layar,Akuarium' && all18.pop() === 'Putih', 'kartunya: ' + all18.join());
+    const rows = await page.$$eval('#secModal section:last-child > *', (l) => l.map((e) => (e.querySelector('select') ? e.firstChild.textContent : e.textContent).trim()).filter(Boolean));
+    expect(rows.join(' | ') === 'Selama sesi | Bisukan PC remote | Putus otomatis saat idle | Setelah sesi selesai | Layar privasi | Kunci PC remote | Kembalikan suara PC remote', 'pilihannya: ' + rows.join(' | '));
+    expect(/Ctrl\+Alt\+Shift\+F12/.test(await page.textContent('#secModal')) && (await picked()) === 'none', 'pintasan darurat tidak disebut, atau yang terpilih ' + (await picked()));
     if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'sesi-mode-privasi.png') });
-    await page.click('#ccBtn');
-    // dialog: layar privasi biasa terpilih, pratinjaunya jalan, lalu dinyalakan; PC itu menolak, jadi simpanannya masih 'off'
-    await page.evaluate(() => document.querySelector('#bPrivCustom').click());
-    expect(!(await page.$('#privGrid [data-id="off"]')) && (await page.$('#privGrid [data-id="black"]')), 'isi dialognya salah');
-    await page.click('#privOn');
-    await waitFor(page, async () => (await sent()).length === 1);
-    expect(JSON.stringify((await sent())[0]) === biasa, 'dialog sesudah "Matikan layar": ' + JSON.stringify(await sent()));
+    // ditolak: disebut di sana juga, dan pilihannya kembali
+    await page.click('#privGrid [data-id="privacy"]');
+    expect(JSON.stringify((await sent())[0]) === biasa && (await picked()) === 'privacy', 'permintaannya: ' + JSON.stringify(await sent()) + ' ' + (await picked()));
     await reply({ ok: false, on: false, err: 'uji' });
-    expect(await toastIs(/tidak bisa dinyalakan: uji/) && (await saved()) === 'off', 'penolakan tidak dikabarkan: ' + (await page.textContent('#toast')));
-    await page.evaluate(() => document.querySelector('#bPrivCustom').click());
-    const picked = await page.$$eval('#privGrid .priv-card[aria-selected="true"]', (l) => l.map((b) => b.dataset.id).join());
-    expect(picked === 'privacy', 'preset terpilih di dialog: ' + JSON.stringify(picked));
+    expect(await toastIs(/tidak bisa dinyalakan: uji/) && (await page.textContent('#privErr')) === 'uji' && (await saved()) === 'off' && (await picked()) === 'none', 'penolakan tidak dikabarkan: ' + (await page.textContent('#toast')) + ' ' + (await picked()));
+    // pratinjau: yang menyala di sana, atau yang terakhir dipakai
     await page.click('#privPrev');
-    expect(await visible(page, '#privPreview') && /Layar privasi aktif/.test(await page.textContent('#privPreview')), 'pratinjau: ' + (await page.textContent('#privPreview')));
-    await page.click('#privPreview');
-    await page.click('#privOn');
-    await waitFor(page, async () => (await sent()).length === 2);
-    expect(JSON.stringify((await sent())[1]) === biasa, 'dialog dengan simpanan lama: ' + JSON.stringify(await sent()));
+    expect(await visible(page, '#privPreview') && (await page.$eval('#privPreview .pf', (e) => getComputedStyle(e).backgroundColor + e.children.length)) === 'rgb(0, 0, 0)0', 'pratinjau "Matikan layar", yang terakhir dipakai, tidak hitam seluruhnya');
+    await page.keyboard.press('Escape');
+    expect(!(await visible(page, '#privPreview')) && await visible(page, '#secModal'), 'Esc di pratinjau ikut menutup jendelanya');
+    await page.click('#privGrid [data-id="privacy"]');
+    expect((await sent()).length === 2 && JSON.stringify((await sent())[1]) === biasa && !(await page.textContent('#privErr')), 'dicoba lagi: ' + JSON.stringify(await sent()));
     await reply({ ok: true, on: true });
-    expect(await visible(page, '#privBadge') && (await page.textContent('#privBadge')).trim() === 'Overlay privasi aktif' && await toastIs(/^Overlay privasi aktif/), 'overlay yang menyala tidak ditandai');
+    expect(await visible(page, '#privBadge') && (await page.textContent('#privBadge')).trim() === 'Overlay privasi aktif' && await toastIs(/^Overlay privasi aktif/) && await visible(page, '#secModal'), 'overlay yang menyala tidak ditandai, atau jendelanya tertutup sendiri');
+    // dibuka lagi: yang menyala langsung terlihat dan terpilih; "Tidak ada" memperlihatkan desktop PC itu dari gambar sesinya
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 64; c.height = 36; const g = c.getContext('2d'); g.fillStyle = '#12a0ff'; g.fillRect(0, 0, 64, 36); window.__real = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function (src, ...a) { return window.__real.call(this, src === video ? c : src, ...a); }; Object.defineProperty(video, 'videoWidth', { configurable: true, get: () => 64 }); });
+    await page.click('#ccBtn');
+    await page.click('#bSec');
+    expect((await page.evaluate(() => document.activeElement.dataset.id)) === 'privacy', 'yang menyala tidak terpilih waktu dibuka lagi');
+    expect((await page.$eval('#privGrid [data-id="none"] canvas', (c) => [...c.getContext('2d').getImageData(90, 50, 1, 1).data].join())) === '18,160,255,255', '"Tidak ada" tidak memperlihatkan desktopnya');
+    await page.click('#privPrev');
+    expect(/Layar privasi aktif/.test(await page.textContent('#privPreview')), 'pratinjau: ' + (await page.textContent('#privPreview')));
+    await page.click('#privPreview');
     // PC itu tidak menyebut overlay-nya tembus klik: versi lama, jadi kliknya memang belum sampai
     expect(await toastIs(/klik dan scroll dari sini belum sampai; keyboard tetap jalan/), 'tidak diberi tahu bahwa klik belum sampai: ' + (await page.textContent('#toast')));
     expect((await saved()) === 'privacy', 'preset terakhir tersimpan: ' + (await saved()));
     // Tidak ada, lalu Gelapkan layar
-    await page.evaluate(() => { document.querySelector('#toast').hidden = true; document.querySelector('#bPrivNone').click(); });
+    await page.evaluate(() => { document.querySelector('#toast').hidden = true; });
+    await page.click('#privGrid [data-id="none"]');
     await reply({ ok: true, on: false });
     expect(!(await visible(page, '#privBadge')) && !(await visible(page, '#toast')), 'mode privasi tidak mati, atau diberitahukan: ' + (await page.textContent('#toast')));
-    await page.evaluate(() => document.querySelector('#bPrivBlack').click());
+    await page.click('#privGrid [data-id="black"]');
     await reply({ ok: true, on: true });
-    expect(await page.$eval('#bPrivBlack', (b) => b.classList.contains('on')) && (await saved()) === 'black', 'Gelapkan layar tidak ditandai menyala');
+    expect((await picked()) === 'black' && (await saved()) === 'black', 'Gelapkan layar tidak ditandai menyala');
+    // PC itu tidak menjawab: tandanya kembali ke yang sungguh tampil di sana
+    await page.click('#privGrid [data-id="tv"]');
+    expect((await picked()) === 'tv', 'yang diklik: ' + (await picked()));
+    await waitFor(page, async () => (await picked()) === 'black', 8000);
+    expect(await toastIs(/tidak menjawab perintah privasi/), 'tidak dijawab: ' + (await page.textContent('#toast')));
     const all = await sent();
-    expect(all.length === 4 && JSON.stringify(all[3].spec) === '{"bg":"#000000","fg":"#FFFFFF","title":"","sub":"","mono":false,"lang":"id","id":"black","keep":false}', 'Gelapkan layar: ' + JSON.stringify(all));
+    expect(all.length === 5 && JSON.stringify(all[3].spec) === '{"bg":"#000000","fg":"#FFFFFF","title":"","sub":"","mono":false,"lang":"id","id":"black","keep":false}', 'Gelapkan layar: ' + JSON.stringify(all));
     expect((await page.textContent('#privBadge')).trim() === 'Layar PC remote digelapkan', 'lencana: ' + (await page.textContent('#privBadge')));
     expect(!all.some((m) => m.spec && 'off' in m.spec), 'permintaan off masih dikirim: ' + JSON.stringify(all));
+  },
+
+  // Selama jendela Keamanan terbuka, keyboard-nya untuk PC ini: Enter dan Esc di sana tidak ikut tertekan di PC remote, juga Win dan Alt+Tab.
+  // Jendelanya tertutup bersama sesinya, dan gambar desktop PC itu tidak tertinggal di halaman ini.
+  async 'privasi: jendela Keamanan memegang keyboard, dan tertutup bersama sesinya'(ctx) {
+    const { page } = await openSession(ctx, baseState());
+    await waitFor(page, () => sessionUp(page));
+    await page.evaluate((m) => window.__pcs[0].dcs.ctrl.push(m), hostInfo('ok'));
+    const keys = () => page.evaluate(() => window.__pcs[0].dcs.input.sent.filter((m) => m[0] === 'k').map((m) => m.slice(1, 3).join(':')).join(' '));
+    const hook = async () => (await posts(page)).filter((m) => m && m.cmd === 'capture').pop().on;
+    expect((await hook()) === true, 'tombol sistem belum untuk PC remote di awal sesi');
+    await page.keyboard.down('Shift'); // masih ditahan waktu jendelanya dibuka: dilepas di sana
+    await page.click('#ccBtn');
+    await page.click('#bSec');
+    await page.keyboard.up('Shift');
+    expect((await keys()) === 'ShiftLeft:1 ShiftLeft:0' && (await hook()) === false, 'waktu dibuka: ' + (await keys()) + ', tombol sistem ' + (await hook()));
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    expect((await privSent(page, 0)).map((m) => m.spec.id).join() === 'black', 'Enter di kartu: ' + JSON.stringify(await privSent(page, 0)));
+    await page.evaluate(() => window.__pcs[0].dcs.ctrl.push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true }));
+    await page.click('#privPrev');
+    await page.keyboard.press('Escape');
+    expect(!(await visible(page, '#privPreview')) && await visible(page, '#secModal'), 'Esc di pratinjau ikut menutup jendelanya');
+    for (let i = 0; i < 3; i++) await page.keyboard.down('Escape'); // ditahan: ulangannya datang sesudah jendelanya tertutup
+    await page.keyboard.up('Escape');
+    expect(!(await visible(page, '#secModal')) && (await hook()) === true, 'Esc tidak menutupnya, atau tombol sistemnya tidak kembali');
+    expect((await keys()) === 'ShiftLeft:1 ShiftLeft:0', 'tombol di jendela itu sampai ke PC remote: ' + (await keys()));
+    await page.keyboard.press('a');
+    expect((await keys()) === 'ShiftLeft:1 ShiftLeft:0 KeyA:1 KeyA:0', 'sesudah ditutup: ' + (await keys()));
+    await page.keyboard.press('Escape'); // yang berikutnya untuk PC itu lagi, juga lepasnya
+    expect((await keys()).endsWith('KeyA:0 Escape:1 Escape:0'), 'Esc sesudahnya: ' + (await keys()));
+    for (const [how, close] of [['tombol ×', () => page.click('#secModal .sec-x')], ['klik di luarnya', () => page.mouse.click(4, 300)]]) {
+      await page.click('#ccBtn');
+      await page.click('#bSec');
+      expect(await visible(page, '#secModal') && (await hook()) === false, how + ': dibuka lagi, tombol sistem ' + (await hook()));
+      await close();
+      expect(!(await visible(page, '#secModal')) && (await hook()) === true, how + ' tidak menutupnya, atau tombol sistemnya tidak kembali');
+    }
+    // sesinya berakhir selagi jendela dan pratinjaunya terbuka
+    await page.evaluate(() => { const c = document.querySelector('#privGrid .self canvas').getContext('2d'); c.fillStyle = '#12a0ff'; c.fillRect(0, 0, 192, 108); document.querySelector('#bSec').click(); document.querySelector('#privPrev').click(); });
+    expect(await visible(page, '#privPreview'), 'pratinjau tidak terbuka');
+    await page.evaluate(() => document.querySelector('#bQuit').click());
+    expect(!(await visible(page, '#privPreview')) && !(await visible(page, '#secModal')) && (await hook()) !== true, 'masih terbuka sesudah sesinya berakhir');
+    expect((await page.$eval('#privGrid .self canvas', (c) => [...c.getContext('2d').getImageData(90, 50, 1, 1).data].join())) === '0,0,0,0', 'gambar desktop PC itu tertinggal');
+  },
+
+  // Tombol fungsi dijalankan di sini. Ctrl dan Alt-nya sering dilepas lebih dulu selagi hurufnya masih ditahan: ulangan hurufnya tidak
+  // diteruskan, karena lepasnya juga tidak, dan tombolnya akan tersangkut di PC remote.
+  async 'sesi: tombol fungsi yang ditahan tidak tersangkut di PC remote'(ctx) {
+    const st = baseState();
+    st.storage = { 'bd.hotkeys': JSON.stringify({ priv: 'Ctrl+Alt+KeyP' }) };
+    const { page } = await openSession(ctx, st);
+    await waitFor(page, () => sessionUp(page));
+    await page.evaluate((m) => window.__pcs[0].dcs.ctrl.push(m), hostInfo('ok'));
+    const held = () => page.evaluate(() => { const down = new Set(); for (const m of window.__pcs[0].dcs.input.sent) if (m[0] === 'k') down[m[2] ? 'add' : 'delete'](m[1]); return [...down].join(); });
+    const p = () => page.evaluate(() => window.__pcs[0].dcs.input.sent.filter((m) => m[0] === 'k' && m[1] === 'KeyP').map((m) => m[2]).join());
+    for (const k of ['Control', 'Alt', 'p', 'p']) await page.keyboard.down(k);
+    for (const k of ['Alt', 'Control']) await page.keyboard.up(k);
+    await page.keyboard.down('p'); // masih ditahan
+    await page.keyboard.up('p');
+    expect((await privSent(page, 0)).length === 1, 'tombol fungsinya jalan ' + (await privSent(page, 0)).length + ' kali');
+    expect((await held()) === '' && (await p()) === '', 'tersangkut di PC remote: ' + (await held()) + ', P: ' + (await p()));
+    await page.keyboard.press('p'); // sesudahnya huruf biasa lagi
+    expect((await p()) === '1,0', 'P sesudahnya: ' + (await p()));
+    // lepasnya terlewat karena jendela lain di depan: huruf yang sama sesudahnya tetap dilepas di sana
+    await page.evaluate(() => { S.hkUp = 'KeyP'; });
+    await page.keyboard.press('p');
+    expect((await p()) === '1,0,1,0' && (await held()) === '', 'P sesudah lepas yang terlewat: ' + (await p()));
   },
 
   // Teks layar privasi ditulis dalam bahasa pengontrol, dan permintaannya menyebut bahasa itu (spec.lang) supaya PC itu menulis
@@ -6441,7 +6525,7 @@ const SCENARIOS = {
       ['versi lama tanpa daftar fitur', { caps: undefined, system: undefined }, (f) => `PC remote masih memakai FarGrip versi lama, jadi belum ada ${f}. Salin versi terbaru ke PC itu.`],
     ]) {
       await page.evaluate((m) => window.__pcs[0].dcs.ctrl.push(m), Object.assign(hostInfo('ok'), info));
-      for (const [sel, fitur] of [['#bPrivBlack', 'mode privasi'], ['#bHostMute', 'bisukan PC remote']]) {
+      for (const [sel, fitur] of [['#privGrid [data-id="black"]', 'mode privasi'], ['#secMute', 'bisukan PC remote']]) {
         await page.evaluate((s) => { document.querySelector('#toast').textContent = ''; document.querySelector(s).click(); }, sel);
         const t = await page.textContent('#toast');
         expect(t.includes(sebab(fitur)), `${nama}, ${sel}: ${t}`);
@@ -6460,7 +6544,7 @@ const SCENARIOS = {
     const reply = (m) => page.evaluate((x) => window.__pcs[0].dcs.ctrl.push(x), { t: 'privacy', ...m });
     const toast = async () => ((await visible(page, '#toast')) ? (await page.textContent('#toast')).trim() : '');
     const badge = async () => ((await visible(page, '#privBadge')) ? (await page.textContent('#privBadge')).trim() : '');
-    const black = () => page.evaluate(() => { document.querySelector('#toast').hidden = true; document.querySelector('#bPrivBlack').click(); });
+    const black = () => page.evaluate(() => { document.querySelector('#toast').hidden = true; document.querySelector('#privGrid [data-id="black"]').click(); });
     await black();
     await reply({ ok: true, on: true, clicks: true, guard: true });
     expect((await toast()) === '', 'menyala, diberitahukan padahal sudah ada lencananya: ' + (await toast()));
@@ -6470,16 +6554,16 @@ const SCENARIOS = {
     await reply({ ok: true, on: true, clicks: true, guard: false });
     expect((await toast()) === 'Layar PC remote digelapkan. Keyboard dan mouse di sana tidak diblokir.', 'input tidak diblokir: ' + (await toast()));
     // ganti preset ditolak: yang lama masih tampil di sana
-    await page.evaluate(() => { document.querySelector('#bPrivCustom').click(); document.querySelector('#privGrid [data-id="afk"]').click(); document.querySelector('#privOn').click(); });
+    await page.evaluate(() => { document.querySelector('#bSec').click(); document.querySelector('#privGrid [data-id="afk"]').click(); });
     await reply({ ok: false, on: true, err: 'uji' });
     expect(/tidak bisa dinyalakan: uji$/.test(await toast()) && (await badge()) === 'Layar PC remote digelapkan', 'preset ditolak: ' + (await toast()) + ' / ' + (await badge()));
-    await page.evaluate(() => document.querySelector('#bPrivNone').click());
+    await page.evaluate(() => document.querySelector('#privGrid [data-id="none"]').click());
     await reply({ ok: true, on: false, held: true });
     expect(/Pengontrol lain masih menyalakannya/.test(await toast()) && !(await badge()), 'masih dipakai pengontrol lain: ' + (await toast()));
     await black();
     await reply({ ok: false, on: false, err: 'Windows di PC itu terlalu lama' });
     expect((await toast()) === 'Mode privasi tidak bisa dinyalakan: Windows di PC itu terlalu lama' && !(await badge()), 'penolakan: ' + (await toast()));
-    expect(await page.$eval('#bPrivNone', (b) => b.classList.contains('on')), 'menu tidak kembali ke Tidak ada');
+    expect(await page.$eval('#privGrid [data-id="none"]', (b) => b.classList.contains('sel')), 'pilihannya tidak kembali ke Tidak ada');
     await black();
     await reply({ ok: true, on: true, clicks: true, guard: true });
     await reply({ ok: false, on: false, killed: true, err: 'Layar privasi dimatikan oleh orang di depan PC itu' });
@@ -6489,7 +6573,7 @@ const SCENARIOS = {
     const stopped = 'Orang di depan PC itu sudah mengakhiri mode privasi, jadi mode ini tidak bisa dinyalakan lagi selama sesi ini';
     await reply({ ok: false, on: false, err: stopped });
     expect((await toast()) === 'Mode privasi tidak bisa dinyalakan: ' + stopped && !(await badge()), 'penolakan setelah pintasan darurat: ' + (await toast()));
-    expect(await page.$eval('#bPrivNone', (b) => b.classList.contains('on')), 'menu tidak kembali ke Tidak ada setelah pintasan darurat');
+    expect(await page.$eval('#privGrid [data-id="none"]', (b) => b.classList.contains('sel')), 'pilihannya tidak kembali ke Tidak ada setelah pintasan darurat');
     if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'sesi-privasi-ditolak.png') });
     const asked = (await privSent(page, 0)).length;
     await page.evaluate((m) => window.__pcs[0].dcs.ctrl.push(m), hostInfo('ok'));
@@ -6506,7 +6590,7 @@ const SCENARIOS = {
     const { page } = await openSession(ctx, baseState());
     await waitFor(page, () => sessionUp(page));
     await page.evaluate((m) => window.__pcs[0].dcs.ctrl.push(m), hostInfo('ok'));
-    await page.evaluate(() => document.querySelector('#bPrivBlack').click());
+    await page.evaluate(() => document.querySelector('#privGrid [data-id="black"]').click());
     await page.evaluate(() => { window.__pcs[0].dcs.ctrl.push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true }); setViewOnly(true); });
     await failPc(page);
     await waitFor(page, () => page.evaluate(() => window.__pcs.length > 1 && S.connected), 8000);
@@ -6522,11 +6606,25 @@ const SCENARIOS = {
     await page.evaluate(() => document.querySelector('#bQuit').click());
     const end = (await raw(1)).slice(1).map((m) => m.t + (m.t === 'privacy' ? ':' + m.on : ''));
     expect(end.join() === 'privacy:false,bye', 'urutan saat diakhiri: ' + end.join());
+    // putus selagi PC itu ditunggu, dan sesudahnya PC itu tidak bisa menyalakannya: tandanya tidak tertinggal di kartu yang diklik, juga
+    // bila kabar dari PC itu sampai sebelum sambungannya disebut tersambung
+    const q = (await openSession(ctx, baseState())).page;
+    await waitFor(q, () => sessionUp(q));
+    await q.evaluate((m) => { window.__pcs[0].dcs.ctrl.push(m); document.querySelector('#bSec').click(); document.querySelector('#privGrid [data-id="tv"]').click(); }, hostInfo('ok'));
+    await q.evaluate((m) => {
+      const was = new WeakMap();
+      Object.defineProperty(RTCPeerConnection.prototype, 'onconnectionstatechange', { configurable: true, set(f) { was.set(this, f); },
+        get() { return () => { if (this.connectionState === 'connected') this.dcs.ctrl.push(m); was.get(this)(); }; } });
+    }, { ...hostInfo('ok'), caps: ['secure'], system: true });
+    await failPc(q);
+    await waitFor(q, () => q.evaluate(() => window.__pcs.length > 1 && S.connected), 8000);
+    const left = await q.$$eval('#privGrid .priv-card.sel', (l) => l.map((b) => b.dataset.id).join());
+    expect(left === 'none', 'tanda yang tertinggal sesudah sambungan putus: ' + left);
     // sama bila jendela sesinya yang ditutup (tombol ×, Alt+F4)
     const w = (await openSession(ctx, baseState())).page;
     await waitFor(w, () => sessionUp(w));
     await w.evaluate((m) => window.__pcs[0].dcs.ctrl.push(m), hostInfo('ok'));
-    await w.evaluate(() => { document.querySelector('#bPrivBlack').click(); window.__pcs[0].dcs.ctrl.push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true }); window.__ctrl = window.__pcs[0].dcs.ctrl; bdApp.closing(); });
+    await w.evaluate(() => { document.querySelector('#privGrid [data-id="black"]').click(); window.__pcs[0].dcs.ctrl.push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true }); window.__ctrl = window.__pcs[0].dcs.ctrl; bdApp.closing(); });
     const shut = await w.evaluate(() => window.__ctrl.sent.filter((m) => m.t === 'privacy' || m.t === 'bye').slice(1).map((m) => m.t + (m.t === 'privacy' ? ':' + m.on : '')).join());
     expect(shut === 'privacy:false,bye', 'urutan saat jendela sesi ditutup: ' + shut);
   },
@@ -6544,7 +6642,7 @@ const SCENARIOS = {
         sent: (t) => page.evaluate((x) => { const l = window.__pcs; return l[l.length - 1].dcs.ctrl.sent.filter((m) => m.t === x); }, t),
         mem: () => page.evaluate(() => ({ ...localStorage })),
         state: () => page.evaluate(() => [document.querySelector('#audio').muted ? 'bisu' : 'bersuara', document.querySelector('#bSound').classList.contains('on') ? 'menyala' : 'mati',
-          document.querySelector('#stats').hidden ? 'tanpa statistik' : 'statistik', document.querySelector('#bHostMute').classList.contains('on') ? 'PC bisu' : 'PC bersuara'].join(', ')),
+          document.querySelector('#stats').hidden ? 'tanpa statistik' : 'statistik', document.querySelector('#secMute').checked ? 'PC bisu' : 'PC bersuara'].join(', ')),
       });
     };
     const chip = (page, box, text) => page.$$eval(box + ' .qchip', (l, t) => l.find((b) => b.textContent.startsWith(t)).click(), text);
@@ -6558,7 +6656,7 @@ const SCENARIOS = {
     await p.push(info({ fps: 30, maxWidth: 1280 }));
     await p.$$eval('#mScreen button', (l) => l[1].click());
     await p.push(info({ fps: 30, maxWidth: 1280, monitor: 1, bitrate: 20000 })); // bitrate-nya diganti penonton lain: bukan pilihan di sini
-    for (const id of ['#bHostMute', '#bSound', '#bStats']) await p.$eval(id, (b) => b.click());
+    for (const id of ['#secMute', '#bSound', '#bStats']) await p.$eval(id, (b) => b.click());
     expect((await p.state()) === mine, 'pilihannya tidak jalan: ' + (await p.state()));
     const mem = await p.mem();
     // FarGrip di sana baru dimulai ulang
@@ -6644,7 +6742,7 @@ const SCENARIOS = {
     };
     let p = await open({});
     expect(!(await privSent(p, 0)).length, 'menyala tanpa pernah diminta');
-    await p.evaluate(() => { window.__ctrl = window.__pcs[0].dcs.ctrl; document.querySelector('#bPrivBlack').click(); });
+    await p.evaluate(() => { window.__ctrl = window.__pcs[0].dcs.ctrl; document.querySelector('#privGrid [data-id="black"]').click(); });
     await p.reply({ at: 5000 });
     const mem = await p.mem();
     await p.evaluate(() => document.querySelector('#bQuit').click());
@@ -6659,7 +6757,7 @@ const SCENARIOS = {
     await p.reply({ at: 6000 });
     expect((await p.toast()) === '' && (await p.badge()) === 'Layar PC remote digelapkan', 'cukup lencananya: ' + (await p.toast()) + ' / ' + (await p.badge()));
     if (process.env.BD_SHOT_DIR) await p.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'sesi-privasi-lagi.png') });
-    await p.evaluate(() => document.querySelector('#bPrivNone').click());
+    await p.evaluate(() => document.querySelector('#privGrid [data-id="none"]').click());
     expect(JSON.stringify((await privSent(p, 0)).pop()) === '{"t":"privacy","on":false}', '"Tidak ada": ' + JSON.stringify((await privSent(p, 0)).pop()));
     await p.reply({ on: false });
     expect((await p.priv()) === '' && !(await p.badge()), 'masih diingat sesudah dimatikan: ' + (await p.priv()));
@@ -6689,7 +6787,7 @@ const SCENARIOS = {
   // "Setelah sesi selesai": layarnya terbuka lagi, atau dipegang PC itu, seterusnya atau sampai disentuh. Sesi berikutnya, juga dari
   // perangkat lain, menyebutnya dan bisa mematikannya. PC versi lama tidak bisa, dan pilihannya menyebut itu.
   async 'privasi: tetap menyala setelah sesi'(ctx) {
-    const caps = [...hostInfo('ok').caps, 'privkeep', 'privtouch'], keep = '[data-after="keep"]', open_ = '[data-after=""]', touch = '[data-after="touch"]';
+    const caps = [...hostInfo('ok').caps, 'privkeep', 'privtouch'], keep = 'keep', open_ = '';
     const open = async (storage, more) => {
       const { page } = await openSession(ctx, Object.assign(baseState(), { storage }));
       await waitFor(page, () => sessionUp(page));
@@ -6699,41 +6797,36 @@ const SCENARIOS = {
       return Object.assign(page, { push, reply: (m) => push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true, at: 5000, ...m }),
         toast: async () => ((await visible(page, '#toast')) ? (await page.textContent('#toast')).trim() : ''),
         badge: async () => ((await visible(page, '#privBadge')) ? (await page.textContent('#privBadge')).trim() : ''),
-        // pilihannya di menu, dan sama di dialog
-        after: () => page.evaluate(() => { const on = [...document.querySelectorAll('[data-after].on')].map((b) => b.dataset.after).join('+'); return on === document.querySelector('#privAfter').value ? on || 'buka' : 'menu ' + on + ', dialog ' + document.querySelector('#privAfter').value; }),
+        after: () => page.$eval('#privAfter', (b) => b.value || 'buka'),
+        pick: (v) => page.$eval('#privAfter', (b, x) => { b.value = x; b.dispatchEvent(new Event('change', { bubbles: true })); }, v),
         press: (id) => page.$eval(id, (b) => b.click()),
         quit: async () => { await page.evaluate(() => document.querySelector('#bQuit').click()); return [await page.evaluate(() => window.__ctrl.sent.filter((m) => m.t === 'privacy' || m.t === 'bye').pop().t + ' ' + window.__ctrl.sent.filter((m) => m.t === 'privacy' && !m.on).length), (await relays(page)).filter((r) => r.name === 'ended')[0].args[2]].join(); },
         mem: () => page.evaluate(() => ({ ...localStorage })) });
     };
     let p = await open({});
     expect((await p.after()) === 'buka', 'menyala tanpa diminta: ' + (await p.after()));
-    await p.press(keep);
+    await p.pick(keep);
     expect((await p.after()) === 'keep' && (await p.toast()) === '' && !(await privSent(p, 0)).length, 'dinyalakan sebelum layarnya gelap: ' + (await p.toast()));
-    await p.press('#bPrivOff');
+    await p.press('#privGrid [data-id="off"]');
     await p.reply({ dark: true });
     await p.push({ t: 'privmon', n: 1, off: 1 });
-    await p.press(open_);
+    await p.pick(open_);
     await p.reply({ dark: true });
     expect((await p.toast()) === '' && (await p.badge()) === 'Monitor PC remote dimatikan' && (await p.after()) === 'buka', 'dimatikan selagi layarnya gelap: ' + (await p.toast()) + ' / ' + (await p.badge()));
     // dari dialognya, sampai disentuh
-    await p.press('#bPrivCustom');
+    await p.press('#bSec');
     await p.selectOption('#privAfter', 'touch');
     await p.reply({ dark: true });
+    expect(/mengetik atau mengklik/.test(await p.textContent('#privAfterNote')), 'keterangannya: ' + (await p.textContent('#privAfterNote')));
     if (process.env.BD_SHOT_DIR) await p.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'sesi-overlay-dialog.png') });
     await p.keyboard.press('Escape');
     expect((await p.toast()) === '' && (await p.after()) === 'touch', 'sampai disentuh: ' + (await p.toast()) + ' / ' + (await p.after()));
-    await p.press(keep);
-    await p.press(keep); // sudah terpilih: tidak dikirim lagi
+    await p.pick(keep);
+    await p.pick(keep); // sudah terpilih: tidak dikirim lagi
     await p.reply({ dark: true });
     expect((await p.toast()) === '' && (await p.after()) === 'keep', 'dinyalakan lagi: ' + (await p.toast()));
     const sent = (await privSent(p, 0)).map((m) => [m.spec.id, m.spec.keep, m.spec.touch, !!m.again].join());
     expect(sent.join(' ') === 'off,true,,false off,false,,true off,true,true,true off,true,,true', 'permintaannya: ' + sent.join(' '));
-    if (process.env.BD_SHOT_DIR) {
-      await p.click('#ccBtn');
-      await p.hover('#ccMenu .cm-item:has(> .cm-sec) > .cm');
-      await p.hover('#ccMenu .cm-item:has(> .cm-sub > #bPrivNone) > .cm');
-      await p.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'sesi-tetap-menyala.png') });
-    }
     const mem = await p.mem();
     expect((await p.quit()) === 'bye 0,keep', 'layarnya dibuka saat sesi selesai');
     // sama bila jendelanya yang ditutup
@@ -6753,25 +6846,25 @@ const SCENARIOS = {
     expect(asked && asked.again === true && asked.spec.id === 'black' && asked.spec.keep === true && asked.spec.touch === undefined && (await p.after()) === 'keep', 'dari perangkat lain: ' + JSON.stringify(asked));
     await p.reply();
     expect((await p.toast()) === '' && (await p.badge()) === 'Layar PC remote digelapkan', 'cukup lencananya: ' + (await p.toast()) + ' / ' + (await p.badge()));
-    await p.press('#bPrivNone');
+    await p.press('#privGrid [data-id="none"]');
     await p.reply({ on: false });
     expect(!(await p.badge()) && (await p.quit()) === 'bye 1,', 'dimatikan dari sana: ' + (await p.badge()));
     // preset yang belum dikenal di sini tetap dipegang PC itu, dan bisa dimatikan
     p = await open({}, { kept: 'baru' });
     expect(!(await privSent(p, 0)).length && (await p.badge()) === 'Overlay privasi aktif', 'preset yang tidak dikenal: ' + (await p.badge()));
-    await p.press('#bPrivNone');
+    await p.press('#privGrid [data-id="none"]');
     expect(JSON.stringify((await privSent(p, 0)).pop()) === '{"t":"privacy","on":false}', 'preset yang tidak dikenal tidak bisa dimatikan');
 
     // PC versi lama: layarnya dibuka seperti biasa
     p = await open(mem, { caps: hostInfo('ok').caps });
     await p.reply({ dark: true });
     expect((await p.after()) === 'buka', 'terpilih di PC versi lama: ' + (await p.after()));
-    await p.press(keep);
+    await p.pick(keep);
     expect((await p.toast()) === 'PC remote masih memakai FarGrip versi lama, jadi layar privasinya selalu terbuka lagi setelah sesi. Perbarui FarGrip di sana dulu.' && (await p.after()) === 'buka', 'PC versi lama: ' + (await p.toast()));
     expect((await p.quit()) === 'bye 1,', 'PC versi lama: layarnya tidak dibuka saat sesi selesai');
     // 2.0.8: bisa tetap menyala, belum bisa sampai disentuh
     p = await open({}, { caps: [...hostInfo('ok').caps, 'privkeep'] });
-    await p.press('#bPrivCustom');
+    await p.press('#bSec');
     await p.selectOption('#privAfter', 'touch');
     expect(/^PC remote masih memakai FarGrip versi lama, jadi layar privasinya belum bisa dibuka dengan menyentuh PC-nya/.test(await p.toast()) && (await p.after()) === 'buka', 'FarGrip 2.0.8 di sana: ' + (await p.toast()) + ' / ' + (await p.after()));
 
@@ -6789,16 +6882,18 @@ const SCENARIOS = {
     const { page } = await openSession(ctx, baseState());
     await waitFor(page, () => sessionUp(page));
     await page.evaluate((m) => window.__pcs[0].dcs.ctrl.push(m), hostInfo('ok'));
-    const look = () => page.$$eval('#privGrid canvas', (l) => l.map((c) => c.toDataURL()));
+    const look = () => page.$$eval('#privGrid canvas[data-scene]', (l) => l.map((c) => c.toDataURL()));
     const drawn = () => page.evaluate(() => { const real = Pemandangan.paint; window.__paints = 0; if (!Pemandangan.real) { Pemandangan.real = real; Pemandangan.paint = (...a) => { window.__paints++; return real(...a); }; } });
     await drawn();
-    await page.evaluate(() => document.querySelector('#bPrivCustom').click());
+    await page.evaluate(() => document.querySelector('#bSec').click());
     const first = await look(), names = await page.$$eval('#privGrid .priv-card', (l) => l.map((b) => b.textContent.trim()));
     expect(first.length === 14 && new Set(first).size === 14, 'gambar kartunya: ' + first.length + ', berbeda ' + new Set(first).size);
-    expect(names.slice(0, 3).join() === 'Akuarium,Hujan malam,Perapian' && names.every(Boolean), 'nama kartunya: ' + names.join());
+    expect(names.slice(3, 6).join() === 'Akuarium,Hujan malam,Perapian' && names.every(Boolean), 'nama kartunya: ' + names.join());
     await waitFor(page, async () => (await look()).every((s, i) => s !== first[i] || i === 12 || i === 13)); // layar biru dan pembaruan: persennya naik pelan
     // pratinjau: kanvas selebar layar, tiap titik kotak bulat; kartunya berhenti digambar di belakangnya
+    const yes = () => page.evaluate(() => window.__pcs[0].dcs.ctrl.push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true }));
     await page.click('#privGrid [data-id="kucing"]');
+    await yes();
     await page.click('#privPrev');
     const big = await page.$eval('#privPreview canvas', (c) => { const r = c.getBoundingClientRect(); return { dot: r.width / c.width, tall: r.height / c.height, over: [r.width - innerWidth, r.height - innerHeight], text: c.textContent, w: c.width }; });
     expect(big.dot === big.tall && Number.isInteger(big.dot * 100) && big.over.every((x) => x >= 0 && x < big.dot) && /Sst, lagi tidur/.test(big.text), 'pratinjaunya: ' + JSON.stringify(big));
@@ -6806,19 +6901,20 @@ const SCENARIOS = {
     // pratinjau yang polos tidak menghentikan kartunya
     await page.click('#privPreview');
     await page.click('#privGrid [data-id="white"]');
+    await yes();
     await page.click('#privPrev');
     await page.waitForTimeout(60);
     await page.click('#privPreview');
     const after = await look();
     await waitFor(page, async () => (await look())[0] !== after[0]);
     await page.keyboard.press('Escape');
-    expect(!(await visible(page, '#privPreview')) && !(await visible(page, '#privModal')), 'Esc tidak menutupnya');
+    expect(!(await visible(page, '#privPreview')) && !(await visible(page, '#secModal')), 'Esc tidak menutupnya');
     await page.waitForTimeout(100);
     await page.evaluate(() => { window.__paints = 0; });
     await page.waitForTimeout(300);
     expect((await page.evaluate(() => window.__paints)) === 0, 'masih digambar sesudah dialognya ditutup');
     // "Jangan putar animasi": semuanya diam, juga di PC itu; hanya jamnya yang tetap berganti
-    const others = () => page.$$eval('#privGrid .priv-card:not([data-id="jam"]) canvas', (l) => l.map((c) => c.toDataURL()).join());
+    const others = () => page.$$eval('#privGrid .priv-card:not([data-id="jam"]) canvas[data-scene]', (l) => l.map((c) => c.toDataURL()).join());
     const calm = async (why) => {
       const a = await others(), clock = await page.$eval('#privGrid [data-id="jam"] canvas', (c) => c.toDataURL());
       await page.evaluate(() => { window.__paints = 0; });
@@ -6826,19 +6922,23 @@ const SCENARIOS = {
       const n = await page.evaluate(() => window.__paints);
       expect((await others()) === a && n > 0 && n < 5, why + ': digambar ' + n + ' kali, atau ada kartu yang bergerak');
     };
-    await page.evaluate(() => { document.querySelector('#bPrivBlack').click(); window.__pcs[0].dcs.ctrl.push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true }); document.querySelector('#bPrivCustom').click(); });
+    await page.evaluate(() => document.querySelector('#bSec').click());
+    await page.click('#privGrid [data-id="black"]');
+    await yes();
+    const before = (await privSent(page, 0)).length;
     expect(!(await page.isChecked('#privStill')), 'bawaannya animasinya diputar');
     await page.click('label:has(> .switch > #privStill)');
     await calm('dimatikan');
     if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'sesi-overlay-diam.png') });
-    let sent = await privSent(page, 0);
+    let sent = (await privSent(page, 0)).slice(before - 1);
     expect(sent.length === 1 && sent[0].spec.still === undefined, 'layar hitam dikirim lagi, atau disebut diam: ' + JSON.stringify(sent));
     await page.click('#privGrid [data-id="tv"]');
-    await page.click('#privOn');
-    await page.evaluate(() => { window.__pcs[0].dcs.ctrl.push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true }); document.querySelector('#bPrivCustom').click(); });
+    await yes();
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => document.querySelector('#bSec').click());
     expect(await page.isChecked('#privStill'), 'pilihannya tidak diingat');
     await page.click('label:has(> .switch > #privStill)');
-    sent = await privSent(page, 0);
+    sent = (await privSent(page, 0)).slice(before - 1);
     expect(sent.length === 3 && sent[1].spec.still === true && sent[1].spec.scene === 'tv' && sent[2].spec.still === undefined && sent[2].again === true, 'permintaannya: ' + JSON.stringify(sent.slice(1)));
     const moving = await look();
     await waitFor(page, async () => (await look())[10] !== moving[10]); // TV-nya bergerak lagi
@@ -7372,7 +7472,7 @@ const SCENARIOS = {
       const { page, connect, sent, tap, move, shot } = await openTouch(ctx, { storage: { 'bd.lang': lang } });
       await connect();
       const box = (s) => page.evaluate((x) => { const r = document.querySelector(x).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); }, s);
-      await page.evaluate(() => { document.querySelector('#bPrivBlack').click(); window.__pcs[0].dcs.ctrl.push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true }); });
+      await page.evaluate(() => { document.querySelector('#privGrid [data-id="black"]').click(); window.__pcs[0].dcs.ctrl.push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true }); });
       for (const [width, height] of [[320, 568], [390, 800], [600, 960], [568, 320], [800, 360], [1280, 720]]) {
         await page.setViewportSize({ width, height });
         const what = lang + ' ' + width + 'x' + height + ': ';
@@ -9059,7 +9159,7 @@ const SCENARIOS = {
     const { page } = await openSession(ctx, baseState());
     await waitFor(page, () => sessionUp(page));
     await page.evaluate((m) => window.__pcs[0].dcs.ctrl.push(m), hostInfo('ok'));
-    await page.evaluate(() => { document.querySelector('#bPrivBlack').click(); window.__pcs[0].dcs.ctrl.push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true }); });
+    await page.evaluate(() => { document.querySelector('#privGrid [data-id="black"]').click(); window.__pcs[0].dcs.ctrl.push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true }); });
     for (const [label, app] of [['LAN · 3 ms', false], ['Relay · 1200 ms', false], ['Relay · 1200 ms', true]]) {
       for (const w of app ? [640, 700, 760, 820, 860, 861, 940, 1100] : [320, 360, 375, 390, 414, 480, 481, 600, 700]) {
         await page.setViewportSize({ width: w, height: 844 });
@@ -10083,10 +10183,10 @@ const SCENARIOS = {
     expect(await page.evaluate(() => window.__pcs[0].dcs.ctrl.sent.filter((m) => m.t === 'launch').pop().target) === 'ms-settings:privacy-microphone', 'izin mikrofon PC remote tidak dibuka');
     await state({ quiet: 'muted' });
     await must(page, async () => /dibisukan di PC itu, jadi suaramu tidak terdengar di sana\. Nyalakan lagi suaranya di Settings › System › Sound di PC itu/.test(await L.text()) && await visible(page, '#lendMicFix'));
-    await page.evaluate(() => document.querySelector('#bHostMute').click()); // FarGrip sendiri yang membisukannya
+    await page.evaluate(() => document.querySelector('#secMute').click()); // FarGrip sendiri yang membisukannya
     await state({ quiet: 'muted' });
     await must(page, async () => /tidak terdengar di sana\. Matikan Bisukan PC remote di Pusat Kontrol/.test(await L.text()) && !(await visible(page, '#lendMicFix')));
-    await page.evaluate(() => document.querySelector('#bHostMute').click());
+    await page.evaluate(() => document.querySelector('#secMute').click());
     await state({ quiet: '' });
     await must(page, async () => !/dibisukan/.test(await L.text()) && !(await visible(page, '#lendMicFix')));
     await page.click('#lendClose');

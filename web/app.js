@@ -989,7 +989,8 @@ function cleanup(again) {
   S.pc = null; S.ch = {}; S.connected = false; S.game = false; S.last = null; S.net = null; S.src = null; S.slowFor = 0; S.audioRx = null; S.lastA = null; S.lossAvg = 0;
   if (S.pasteWait) clearTimeout(S.pasteWait.timer);
   S.clipIn = null; S.pasteWait = null; S.remoteImg = null; S.secure = false; S.clipInit = false; S.clipBase = null;
-  clearTimeout(S.privT);
+  clearTimeout(S.privT); S.privBusy = '';
+  if (!again) privForget();
   fmReset();
   if (document.pointerLockElement) document.exitPointerLock();
 }
@@ -1042,7 +1043,7 @@ function onConnected() {
   S.pulseTimer = setInterval(pulse, 500);
   S.lastIn = Date.now();
   S.idleTimer = setInterval(idleCheck, 10000);
-  if (!S.clipInit) { S.hostMute = false; S.priv = ''; S.privSel = ''; S.privKeep = pcGet().keep || false; } // selain itu info PC itu sudah mengisinya (pcStart)
+  if (!S.clipInit) { S.hostMute = false; S.priv = ''; S.privKeep = pcGet().keep || false; } // selain itu info PC itu sudah mengisinya (pcStart)
   renderSecurity(); renderPriv();
   $('#bSound').classList.toggle('on', !audio.muted);
 }
@@ -1633,7 +1634,7 @@ stage.addEventListener('wheel', (e) => {
 
 function isOurField(e) {
   const t = e.target;
-  if (t && t.closest && t.closest('#lend, #lendSign')) return true; // panel Mikrofon & kamera
+  if (!$('#secModal').hidden || (t && t.closest && t.closest('#lend, #lendSign'))) return true; // jendela Keamanan, panel Mikrofon & kamera
   return t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || (t.tagName === 'TEXTAREA' && t.id !== 'kbd'));
 }
 
@@ -1721,8 +1722,8 @@ function lkHas(c) {
   const l = lkList();
   return l.includes(c) || l.includes(c.replace('Shift+', '')) || (c.includes('Win+') && l.includes('MetaLeft'));
 }
-function postCapture() {
-  post({ cmd: 'capture', on: localStorage.getItem('bd.syskeys') !== '0', text: lkList().join(',') });
+function postCapture() { // selama jendela Keamanan terbuka, Win dan Alt+Tab untuk PC ini
+  post({ cmd: 'capture', on: $('#secModal').hidden && localStorage.getItem('bd.syskeys') !== '0', text: lkList().join(',') });
 }
 window.addEventListener('storage', (e) => { if (e.key === 'bd.localkeys' && S.connected) postCapture(); });
 function stepScreen(d) {
@@ -1747,6 +1748,10 @@ window.addEventListener('keydown', (e) => {
   if (FM.open) { if (e.key === 'Escape' && !e.repeat) { e.preventDefault(); fmClose(); } return; } // jendela Transfer file: tombol untuk PC ini
   if (!S.connected || isOurField(e)) return;
   if (e.target.id === 'kbd' && (!e.code || e.keyCode === 229)) return; // keyboard HP: lewat event input
+  if (S.hkUp && e.code === S.hkUp) { // masih ditahan sejak tombol fungsi, atau Esc yang menutup jendela Keamanan
+    if (e.repeat) { e.preventDefault(); return; }
+    S.hkUp = ''; // ditekan lagi: lepasnya yang dulu terlewat
+  }
   if (MODS.size && e.code && !HK_MODS.has(e.code)) { // Ctrl/Alt/Shift/Win dari bilah tombol + tombol keyboard sungguhan
     e.preventDefault(); S.hkUp = e.code;
     if (!e.repeat) modTap(e.code);
@@ -1842,16 +1847,13 @@ $('#bKbd').onclick = () => { closeMenus(); $('#kbd').focus(); };
 const CC_DEF = { lockAfter: false, idle: 0, restore: true, privLast: '' };
 const ccGet = () => { try { return { ...CC_DEF, ...JSON.parse(localStorage.getItem('bd.cc') || '{}') }; } catch { return { ...CC_DEF }; } };
 const ccSet = (patch) => localStorage.setItem('bd.cc', JSON.stringify({ ...ccGet(), ...patch }));
-const IDLE_TXT = { 0: tr('Tidak pernah'), 5: tr('5 menit'), 10: tr('10 menit'), 15: tr('15 menit'), 30: tr('30 menit'), 60: tr('1 jam') };
 
 function renderSecurity() {
   const c = ccGet();
-  $('#bLockAfter').classList.toggle('on', c.lockAfter);
-  $('#bMuteRestore').classList.toggle('on', c.restore);
-  $('#bHostMute').classList.toggle('on', !!S.hostMute);
-  $('#hostMuteNote').hidden = !S.hostMute;
-  $('#idleVal').textContent = IDLE_TXT[c.idle] || tr('Tidak pernah');
-  document.querySelectorAll('#idleSub [data-idle]').forEach((b) => b.classList.toggle('on', +b.dataset.idle === c.idle));
+  $('#secLock').checked = c.lockAfter;
+  $('#secSound').checked = c.restore;
+  $('#secMute').checked = !!S.hostMute;
+  $('#secIdle').value = c.idle;
 }
 // dikirim ke host begitu kanal kendali terbuka
 function applyHostOpts() { // sesudah menyambung ulang PC itu masih memegang pilihan sesi yang putus
@@ -1866,30 +1868,28 @@ function idleCheck() {
   endSession(m === 60 ? tr('Sesi diputus otomatis karena tidak ada aktivitas selama 1 jam') : tr('Sesi diputus otomatis karena tidak ada aktivitas selama {n} menit', { n: m }));
 }
 
-$('#bLockAfter').onclick = () => {
-  if (S.hostViewOnly) return toast(tr('PC itu hanya mengizinkan melihat'));
-  const on = !ccGet().lockAfter;
-  if (on && !lockReachable() && !confirm(lockWarn() + '\n\n' + tr('Tetap kunci PC itu setiap sesi selesai?'))) return;
-  ccSet({ lockAfter: on });
-  sendCtrl({ t: 'lockafter', on });
+$('#secLock').onchange = (e) => {
+  const on = e.target.checked;
+  if (S.hostViewOnly) toast(tr('PC itu hanya mengizinkan melihat'));
+  else if (!on || lockReachable() || confirm(lockWarn() + '\n\n' + tr('Tetap kunci PC itu setiap sesi selesai?'))) {
+    ccSet({ lockAfter: on });
+    sendCtrl({ t: 'lockafter', on });
+  }
+  renderSecurity(); // juga bila ditolak: pilihannya kembali
+};
+$('#secIdle').onchange = (e) => { ccSet({ idle: +e.target.value }); S.lastIn = Date.now(); };
+$('#secMute').onchange = (e) => {
+  if (S.viewOnly) toast(tr('Tidak bisa saat mode lihat saja'));
+  else if (hostCan('hostmute')) {
+    S.hostMute = e.target.checked;
+    pcSet({ mute: S.hostMute });
+    sendCtrl({ t: 'hostmute', on: S.hostMute, restore: ccGet().restore });
+  }
   renderSecurity();
 };
-document.querySelectorAll('#idleSub [data-idle]').forEach((b) => {
-  b.onclick = () => { ccSet({ idle: +b.dataset.idle }); S.lastIn = Date.now(); renderSecurity(); };
-});
-$('#bHostMute').onclick = () => {
-  if (S.viewOnly) return toast(tr('Tidak bisa saat mode lihat saja'));
-  if (!hostCan('hostmute')) return;
-  S.hostMute = !S.hostMute;
-  pcSet({ mute: S.hostMute });
-  sendCtrl({ t: 'hostmute', on: S.hostMute, restore: ccGet().restore });
-  renderSecurity();
-};
-$('#bMuteRestore').onclick = () => {
-  const restore = !ccGet().restore;
-  ccSet({ restore });
-  if (S.hostMute) sendCtrl({ t: 'hostmute', on: true, restore });
-  renderSecurity();
+$('#secSound').onchange = (e) => {
+  ccSet({ restore: e.target.checked });
+  if (S.hostMute) sendCtrl({ t: 'hostmute', on: true, restore: e.target.checked });
 };
 renderSecurity();
 
@@ -1897,6 +1897,9 @@ renderSecurity();
 // Digambar PC itu sendiri, jadi tidak ada gambar yang dikirim: hanya nama pemandangannya (pemandangan.js di sini, pemandangan.go di sana)
 // beserta tulisannya. Warnanya untuk FarGrip versi lama, yang belum mengenal pemandangan dan menampilkan tulisannya saja.
 const PRIV = [
+  { id: 'black', name: tr('Gelapkan layar'), bg: '#000000', fg: '#FFFFFF', title: '', sub: '', tip: tr('Semua monitor PC remote ditutup hitam. Monitornya tetap menyala, dan menu Start serta notifikasi Windows masih bisa terlihat di sana.') },
+  { id: 'off', name: tr('Matikan layar'), bg: '#000000', fg: '#FFFFFF', title: '', sub: '', dark: true, // hitam, dan monitornya dimatikan
+    tip: tr('Monitor PC remote sungguh dimatikan. Dari sini PC-nya tetap terlihat dan bisa dipakai. Layar laptop dan monitor DisplayPort perlu layar virtual, yang dipasang sekali dari sini.') },
   { id: 'akuarium', scene: 'akuarium', name: tr('Akuarium'), bg: '#0B3A5C', fg: '#FFFFFF', title: tr('Jangan diketuk kacanya.'), sub: tr('Ikannya lagi sibuk. PC ini juga.') },
   { id: 'hujan', scene: 'hujan', name: tr('Hujan malam'), bg: '#17193A', fg: '#FFFFFF', title: tr('Nunggu hujan reda.'), sub: tr('PC ini dipakai lagi sebentar lagi.') },
   { id: 'perapian', scene: 'perapian', name: tr('Perapian'), bg: '#2B1512', fg: '#FFE6BD', title: tr('Menghangatkan prosesor.'), sub: tr('Duduk saja dulu.') },
@@ -1911,22 +1914,21 @@ const PRIV = [
   { id: 'terminal', scene: 'terminal', name: tr('Terminal'), bg: '#031403', fg: '#33FF66', mono: true, title: '', sub: '[04:03:02] SYSTEM LOG: IDLE MONITORING ACTIVE.\n[04:03:05] ALERT: PERIPHERAL MOTION DETECTED.\n[04:03:10] WARNING: SUBJECT APPROACHING.\n[04:03:16] PROXIMITY CRITICAL. ENGAGING DEFENSIVE PROTOCOL.' },
   { id: 'bsod', scene: 'bsod', name: tr('Layar biru'), bg: '#0B67C2', fg: '#FFFFFF', title: tr(':( Terjadi masalah pada PC ini'), sub: tr('Kami sedang mengumpulkan informasi galat, lalu PC akan dimulai ulang.\n\n42% selesai') },
   { id: 'update', scene: 'update', name: tr('Pembaruan'), bg: '#0F6CC8', fg: '#FFFFFF', title: tr('Sedang mengerjakan pembaruan'), sub: tr('Selesai 30%. Jangan matikan komputer Anda.') },
-  { id: 'black', name: tr('Gelapkan layar'), bg: '#000000', fg: '#FFFFFF', title: '', sub: '' },
   { id: 'white', name: tr('Putih'), bg: '#FFFFFF', fg: '#222222', title: '', sub: '' },
-  { id: 'off', name: tr('Matikan layar'), bg: '#000000', fg: '#FFFFFF', title: '', sub: '', dark: true }, // hitam, dan monitornya dimatikan
 ];
 const privOf = (id) => PRIV.find((p) => p.id === id);
-// preset yang dipakai tombol fungsinya: pilihan di dialog, lalu yang terakhir dipakai. Simpanan yang presetnya sudah tidak ada jatuh ke
-// layar privasi biasa.
-const privPick = () => (privOf(S.privSel) || privOf(ccGet().privLast) || privOf('privacy')).id;
-// preset yang terpilih di dialog: "Matikan layar" tidak ada di sana, karena tampilannya sama dengan "Gelapkan layar"
-const privCard = () => { const id = privPick(); return privOf(id).dark ? 'privacy' : id; };
+// preset yang dipakai tombol fungsinya: yang terakhir dipakai. Simpanan yang presetnya sudah tidak ada jatuh ke layar privasi biasa.
+const privPick = () => (privOf(ccGet().privLast) || privOf('privacy')).id;
 
 // privFace = gambar preset p: kartu kecil, atau (big) sebesar layar ini, sama dengan yang tampil di PC itu (sceneGrid di pemandangan.go)
 function privFace(p, big) {
   const c = document.createElement(p.scene ? 'canvas' : 'div'), d = big ? devicePixelRatio : 1, W = big ? innerWidth * d : 192, H = big ? innerHeight * d : 108;
   c.className = 'pf';
-  if (!p.scene) { c.style.background = p.bg; return c; }
+  if (!p.scene) {
+    c.style.background = p.bg;
+    if (p.dark && !big) c.append(svgIcon('s-power'));
+    return c;
+  }
   const z = big ? Math.max(1, Math.floor(Math.min(W / 480, H / 270))) : 1;
   c.width = Math.ceil(W / z); c.height = Math.ceil(H / z); c.dataset.scene = p.scene;
   if (big) {
@@ -1949,7 +1951,7 @@ let privRaf = 0, privClock = 0, privTurn = 0, privRest = 0;
 function privMove() {
   cancelAnimationFrame(privRaf);
   clearTimeout(privClock);
-  const big = $('#privPreview'), list = !big.hidden ? big.querySelectorAll('canvas') : $('#privModal').hidden ? [] : $('#privGrid').querySelectorAll('canvas');
+  const big = $('#privPreview'), list = !big.hidden ? big.querySelectorAll('canvas') : $('#secModal').hidden ? [] : $('#privGrid').querySelectorAll('canvas[data-scene]');
   if (!list.length) return;
   const still = privCalm.matches || !!ccGet().still, now = performance.now(), clocks = [...list].filter((c) => c.dataset.scene === 'jam');
   if ([...list].some((c) => c.still !== still)) list.forEach((c) => { c.still = still; c.privDraw(now, still); });
@@ -1971,39 +1973,52 @@ function privAfter() {
 }
 
 function renderPriv() {
-  const cur = S.priv, last = ccGet().privLast, mon = S.privMon;
+  const cur = S.priv, mon = S.privMon;
   const pb = $('#privBadge');
   pb.hidden = !cur;
   const txt = cur === 'off' && mon && mon.off && mon.off === mon.n ? tr('Monitor PC remote dimatikan')
     : cur === 'black' || cur === 'off' ? tr('Layar PC remote digelapkan') : tr('Overlay privasi aktif');
   pb.querySelector('span').textContent = txt; pb.title = txt; // layar sempit: tinggal ikonnya
-  $('#bPrivNone').classList.toggle('on', !cur);
-  $('#bPrivBlack').classList.toggle('on', cur === 'black');
-  $('#bPrivOff').classList.toggle('on', cur === 'off');
-  $('#bPrivCustom').classList.toggle('on', !!cur && cur !== 'black' && cur !== 'off');
-  document.querySelectorAll('[data-after]').forEach((b) => b.classList.toggle('on', b.dataset.after === privAfter()));
-  $('#privAfter').value = privAfter();
+  const after = privAfter();
+  $('#privAfter').value = after;
+  $('#privAfterNote').textContent = after === 'keep' ? tr('Yang membukanya: "Tidak ada" di sesi berikutnya, pintasan darurat, atau PC itu dimulai ulang.')
+    : after ? tr('Siapa pun yang mengetik atau mengklik di PC remote membukanya. Kalau PC-nya juga dikunci, yang muncul layar kunci Windows.') : '';
   $('#privStill').checked = !!ccGet().still;
   const g = $('#privGrid');
   if (!g.children.length) {
-    for (const p of PRIV) {
-      if (p.dark) continue;
-      const b = document.createElement('button');
-      b.type = 'button'; b.className = 'priv-card'; b.dataset.id = p.id; b.setAttribute('role', 'option');
-      const pic = document.createElement('span'), nm = document.createElement('span');
-      pic.className = 'pic'; pic.append(privFace(p)); nm.className = 'nm'; nm.textContent = p.name;
+    for (const p of [{ id: 'none', name: tr('Tidak ada') }, ...PRIV]) {
+      const b = document.createElement('button'), pic = document.createElement('span'), nm = document.createElement('span');
+      b.type = 'button'; b.className = 'priv-card'; b.dataset.id = p.id; b.title = p.tip || ''; b.setAttribute('role', 'option');
+      pic.className = 'pic'; pic.append(p.id === 'none' ? privSelf() : privFace(p)); nm.className = 'nm'; nm.textContent = p.name;
       b.append(pic, nm);
-      b.onclick = () => { S.privSel = p.id; renderPriv(); };
+      b.onclick = () => { $('#privErr').textContent = ''; privSend(p.id !== 'none', p.id); };
       g.append(b);
     }
   }
-  const sel = privCard();
-  g.querySelectorAll('.priv-card[data-id]').forEach((b) => {
+  const sel = S.privBusy || cur || 'none'; // yang baru diklik langsung bertanda; jawaban PC itu yang menentukan
+  g.querySelectorAll('.priv-card').forEach((b) => {
     b.classList.toggle('sel', b.dataset.id === sel);
     b.setAttribute('aria-selected', String(b.dataset.id === sel));
-    let tag = b.querySelector('.last');
-    if (b.dataset.id === last && !tag) { tag = document.createElement('i'); tag.className = 'last'; tag.textContent = tr('Terakhir dipakai'); b.querySelector('.pic').append(tag); }
   });
+}
+
+// "Tidak ada": desktop PC itu apa adanya, dari gambar sesinya (privSnap)
+function privSelf() {
+  const d = document.createElement('div'), c = document.createElement('canvas');
+  d.classList.add('pf', 'self'); c.width = 192; c.height = 108; c.setAttribute('aria-hidden', 'true');
+  d.append(svgIcon('s-eye'), c);
+  return d;
+}
+function privSnap() {
+  const c = $('#privGrid .self canvas');
+  if (c && video.videoWidth) c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+}
+// sesi berakhir: jendela Keamanan tertutup, dan gambar desktop PC itu tidak tertinggal di sini
+function privForget() {
+  const c = $('#privGrid .self canvas');
+  if (c) c.getContext('2d').clearRect(0, 0, c.width, c.height);
+  privPreview(false);
+  secClose();
 }
 
 // host lama dan host SYSTEM tidak punya semua fitur Keamanan: beri tahu sebabnya, jangan diam saja
@@ -2050,11 +2065,17 @@ function privSend(on, id, why) {
   const p = privOf(id);
   if (on && !p) return;
   S.privPending = S.privWant = on ? id : '';
+  S.privBusy = on ? id : 'none';
   S.privWhy = why || '';
   if (why !== 'keep') S.privMon = null;
   clearTimeout(S.privT);
-  S.privT = setTimeout(() => toast(tr('PC remote tidak menjawab perintah privasi. Pastikan FarGrip di sana versi terbaru.'), null, null, 6000), 5000);
+  S.privT = setTimeout(() => {
+    S.privBusy = '';
+    renderPriv();
+    toast(tr('PC remote tidak menjawab perintah privasi. Pastikan FarGrip di sana versi terbaru.'), null, null, 6000);
+  }, 5000);
   privPost(on ? { on: true, spec: { bg: p.bg, fg: p.fg, title: p.title, sub: p.sub, mono: !!p.mono, scene: p.scene, still: (!!p.scene && !!ccGet().still) || undefined, dark: p.dark, lang: bdLang.lang, id: p.id, keep: !!S.privKeep, touch: privAfter() === 'touch' || undefined }, ...(why ? { again: true } : {}) } : { on: false });
+  renderPriv();
 }
 // privStart: layar privasi di awal sambungan. m = info dari PC itu, c = yang diingat tentang PC itu.
 function privStart(m, c) {
@@ -2085,6 +2106,7 @@ function privDrop() {
 }
 function onPrivacy(m) {
   clearTimeout(S.privT);
+  S.privBusy = '';
   if (m.ok && m.on) {
     const old = S.privPending === 'off' && !m.dark; // FarGrip versi lama di PC itu hanya bisa menggelapkan
     S.priv = old ? 'black' : S.privPending;
@@ -2142,9 +2164,6 @@ function onPrivSetup(m) {
   if (m.ok) toastDone();
   else toast(tr('Layar virtual tidak bisa dipasang: {why}', { why: trHost(m.err) || tr('PC itu tidak menyebut sebabnya') }), null, null, 12000);
 }
-$('#bPrivNone').onclick = () => privSend(false);
-$('#bPrivBlack').onclick = () => privSend(true, 'black');
-$('#bPrivOff').onclick = () => privSend(true, 'off');
 // "Setelah sesi selesai": '' layarnya terbuka lagi, 'keep' tetap menyala, 'touch' tetap menyala sampai ada yang mengetik atau mengklik di
 // PC itu. S.privKeep = pilihannya untuk PC itu: false, true, atau 'touch'.
 function setPrivAfter(v) {
@@ -2156,7 +2175,6 @@ function setPrivAfter(v) {
   }
   renderPriv(); // juga bila ditolak: pilihannya kembali
 }
-document.querySelectorAll('[data-after]').forEach((b) => { b.onclick = () => setPrivAfter(b.dataset.after); });
 $('#privAfter').onchange = (e) => setPrivAfter(e.target.value);
 $('#privStill').onchange = (e) => { // "Jangan putar animasi", untuk semua PC
   ccSet({ still: e.target.checked });
@@ -2164,10 +2182,24 @@ $('#privStill').onchange = (e) => { // "Jangan putar animasi", untuk semua PC
   const p = privOf(S.priv);
   if (p && p.scene && !S.viewOnly) privSend(true, S.priv, 'keep');
 };
-$('#bPrivCustom').onclick = () => { ccClose(); $('#privErr').textContent = ''; renderPriv(); $('#privModal').hidden = false; privMove(); $('#privOn').focus(); };
-$('#privOn').onclick = () => { $('#privErr').textContent = ''; privSend(true, privCard()); $('#privModal').hidden = true; };
-document.querySelectorAll('#privModal [data-close]').forEach((b) => { b.onclick = () => { $('#privModal').hidden = true; }; });
-$('#privModal').addEventListener('mousedown', (e) => { if (e.target === $('#privModal')) $('#privModal').hidden = true; });
+$('#bSec').onclick = () => {
+  ccClose();
+  releaseKeys(); // yang masih ditahan: lepasnya tidak lagi sampai ke PC itu
+  $('#privErr').textContent = '';
+  renderSecurity(); renderPriv();
+  $('#secModal').hidden = false;
+  postCapture();
+  privSnap(); privMove();
+  ($('#privGrid .sel') || $('#privGrid .priv-card')).focus();
+};
+function secClose() {
+  if ($('#secModal').hidden) return;
+  $('#secModal').hidden = true;
+  if (S.connected) postCapture();
+  stage.focus();
+}
+document.querySelectorAll('#secModal [data-close]').forEach((b) => { b.onclick = secClose; });
+$('#secModal').addEventListener('mousedown', (e) => { if (e.target === $('#secModal')) secClose(); });
 // pratinjau layar penuh 10 detik di layar ini (klik atau Esc menutup)
 let privPrevT = 0;
 function privPreview(show) {
@@ -2176,13 +2208,17 @@ function privPreview(show) {
   v.hidden = !show;
   if (!show) return privMove(); // kartu di dialognya jalan lagi
   v.innerHTML = '';
-  v.append(privFace(privOf(privCard()), true));
+  v.append(privFace(privOf(S.priv) || privOf(privPick()), true));
   privMove();
   privPrevT = setTimeout(() => privPreview(false), 10000);
 }
 $('#privPrev').onclick = () => privPreview(true);
 $('#privPreview').onclick = () => privPreview(false);
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { privPreview(false); $('#privModal').hidden = true; } });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!$('#privPreview').hidden) privPreview(false); // pratinjaunya dulu, lalu jendelanya
+  else if (!$('#secModal').hidden) { S.hkUp = e.code; secClose(); } // lepasnya Esc tidak dikirim ke PC itu
+});
 
 // ---------------- mode game (pointer lock) ----------------
 function lockPointer() {

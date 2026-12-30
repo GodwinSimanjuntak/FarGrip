@@ -108,7 +108,7 @@
     }
     if (FM.open) { fmClose(); return true; }
     if (!$('#lend').hidden) { $('#lendClose').click(); return true; }
-    if (!$('#privPreview').hidden || !$('#privModal').hidden || !$('#ccMenu').hidden) { esc(document); return true; }
+    if (!$('#privPreview').hidden || !$('#secModal').hidden || !$('#ccMenu').hidden) { esc(document); return true; }
     if (!$('#modBar').hidden) { $('#kbd').blur(); modClear(); $('#modBar').hidden = true; return true; }
     if (Date.now() - asked < 3000) { asked = 0; endSession(''); return true; }
     asked = Date.now();

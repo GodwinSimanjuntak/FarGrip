@@ -283,9 +283,9 @@ func TestPrivEscapeFailClosed(t *testing.T) {
 	if privEscapeErr(false, false) == nil {
 		t.Error("dinyalakan tanpa pintasan darurat")
 	}
-	// overlay-nya sendiri tidak menyebut pintasannya: yang menyebutnya Pengaturan PC itu, dan dialog serta menu pengontrolnya
+	// overlay-nya sendiri tidak menyebut pintasannya: yang menyebutnya Pengaturan PC itu, dan jendela Keamanan pengontrolnya
 	html := goSource(t, "web/index.html")
-	for _, id := range []string{`<input id="setPrivBlock"`, `<div class="modal" id="privModal"`, `<button id="bPrivBlack"`} {
+	for _, id := range []string{`<input id="setPrivBlock"`, `<div class="modal" id="secModal"`} {
 		at := strings.Index(html, id)
 		if at < 0 || !strings.Contains(html[max(0, at-900):min(len(html), at+2600)], "Ctrl+Alt+Shift+F12") {
 			t.Errorf("pintasan daruratnya tidak disebut di sekitar %s", id)
