@@ -1,6 +1,7 @@
 # Dockerfile hanya butuh sumber Go dan halaman web yang ditanam di hub; data uji lokal, kunci, dan .git tidak ikut
 *
-!*.go
+!main.go
+!internal
 !go.mod
 !go.sum
 !web

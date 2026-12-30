@@ -2025,7 +2025,7 @@ function startShell() {
     e.preventDefault();
     localPost('/api/local/opensource').catch(() => toast(tr('Layanan lokal tidak menjawab')));
   };
-  // lisensi.txt (buatlisensi.go): tiap bagian diawali judul dan jenis lisensinya di antara dua garis "="
+  // lisensi.txt (tools/licences): tiap bagian diawali judul dan jenis lisensinya di antara dua garis "="
   $('#aboutLic').onclick = async () => {
     const box = $('#licList');
     closeModal('#aboutModal');

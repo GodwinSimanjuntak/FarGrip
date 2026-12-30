@@ -40,8 +40,8 @@ for v in BD_RELEASE_KEY BD_RELEASE_PUBKEY BD_PUBLISH_DIR BD_PUBLISH_URL; do
   fi
 done
 # GPL-3.0: kode versi ini harus sudah terbuka untuk umum sebelum programnya dibagikan (tag v<versi>)
-src=$(sed -n 's/^const sourceURL = "\([^"]*\)"$/\1/p' lisensi.go)
-if ! curl -fsSL --max-time 20 -o /dev/null "${src:?sourceURL tidak ditemukan di lisensi.go}/tree/v$VERSION"; then
+src=$(sed -n 's/^const SourceURL = "\([^"]*\)"$/\1/p' internal/common/lisensi.go)
+if ! curl -fsSL --max-time 20 -o /dev/null "${src:?SourceURL tidak ditemukan di internal/common/lisensi.go}/tree/v$VERSION"; then
   echo "Kode versi $VERSION belum bisa dibuka di $src/tree/v$VERSION. Terbitkan dulu kodenya. Berhenti." >&2
   exit 1
 fi

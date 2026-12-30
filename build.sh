@@ -31,7 +31,7 @@
 # Kamera virtual OBS (DLL-nya saja, ±0,8 MB) dari zip resmi OBS Studio versi patokan (obsCamVersion di camsetup.go, ±235 MB) ikut di
 # dalam kedua exe Windows. BD_NO_CAMERA=1: tanpa itu.
 # Driver layar virtual (Virtual Display Driver, ±0,2 MB) dari rilis resminya (vddVersion di virtscreen.go) juga. BD_NO_VIRT=1: tanpa itu.
-# BD_PREPARE_ONLY=1: hanya siapkan ffmpeg.exe (dist/ffmpeg), kamera virtualnya (kameraembed), dan layar virtualnya (layarembed), untuk
+# BD_PREPARE_ONLY=1: hanya siapkan ffmpeg.exe (dist/ffmpeg), kamera virtualnya (internal/lend/kameraembed), dan layar virtualnya (internal/privacy/layarembed), untuk
 # tes di Windows.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -41,12 +41,12 @@ if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]]; then
   echo "Isi VERSION berupa angka, mis. VERSION=1.2.0 ./build.sh (build tanpa versi = \"dev\", tidak ikut update otomatis)" >&2
   exit 1
 fi
-X="-X main.version=$VERSION"
-if [[ -n "${BD_DEFAULT_HUB:-}" ]]; then X+=" -X main.defaultHub=$BD_DEFAULT_HUB"; fi
-if [[ -n "${BD_FFMPEG_SHA256:-}" ]]; then X+=" -X main.ffmpegZipSHA256=$BD_FFMPEG_SHA256"; fi
+X="-X fargrip/internal/common.Version=$VERSION"
+if [[ -n "${BD_DEFAULT_HUB:-}" ]]; then X+=" -X fargrip/internal/common.DefaultHub=$BD_DEFAULT_HUB"; fi
+if [[ -n "${BD_FFMPEG_SHA256:-}" ]]; then X+=" -X fargrip/internal/media.ffmpegZipSHA256=$BD_FFMPEG_SHA256"; fi
 if [[ -n "${BD_RELEASE_PUBKEY:-}" ]]; then
   if [[ ! "$BD_RELEASE_PUBKEY" =~ ^[0-9a-f]{64}$ ]]; then echo "BD_RELEASE_PUBKEY harus 64 karakter hex" >&2; exit 1; fi
-  X+=" -X main.releasePubKey=$BD_RELEASE_PUBKEY"
+  X+=" -X fargrip/internal/release.ReleasePubKey=$BD_RELEASE_PUBKEY"
 else
   echo "PERINGATAN: BD_RELEASE_PUBKEY kosong, jadi FarGrip yang dipasang lewat installer tidak bisa update otomatis." >&2
 fi
@@ -82,9 +82,10 @@ ambil() {
 
 # Kamera virtual OBS untuk "FarGrip.exe setup kamera" (camsetup.go): DLL-nya tidak diubah; lisensi dan alamat kode sumbernya ikut.
 CAM=""
-rm -rf kameraembed
+CAMDIR=internal/lend/kameraembed
+rm -rf "$CAMDIR"
 if [[ -z "${BD_NO_CAMERA:-}" ]]; then
-  OBS_VERSION=$(sed -n 's/^const obsCamVersion = "\([^"]*\)".*$/\1/p' camsetup.go)
+  OBS_VERSION=$(sed -n 's/^const ObsCamVersion = "\([^"]*\)".*$/\1/p' internal/lend/camsetup.go)
   case "$OBS_VERSION" in
     33.0.3) want=18a68c325adbda6f6082d5281021a8d1e35a6432842800618e8690b71925c107 ;;
     *) want="${OBS_ZIP_SHA256:-}" ;;
@@ -95,10 +96,10 @@ if [[ -z "${BD_NO_CAMERA:-}" ]]; then
   fi
   unduh "obs-studio-$OBS_VERSION.zip" \
     "https://github.com/obsproject/obs-studio/releases/download/$OBS_VERSION/OBS-Studio-$OBS_VERSION-Windows-x64.zip" "$want"
-  mkdir -p kameraembed
-  for f in obs-virtualcam-module64.dll obs-virtualcam-module32.dll placeholder.png; do ambil "core/win-dshow/data/$f" "kameraembed/$f"; done
-  ambil data/obs-studio/license/gplv2.txt kameraembed/obs-LICENSE.txt
-  cat > kameraembed/obs-SUMBER.txt <<TXT
+  mkdir -p "$CAMDIR"
+  for f in obs-virtualcam-module64.dll obs-virtualcam-module32.dll placeholder.png; do ambil "core/win-dshow/data/$f" "$CAMDIR/$f"; done
+  ambil data/obs-studio/license/gplv2.txt "$CAMDIR/obs-LICENSE.txt"
+  cat > "$CAMDIR/obs-SUMBER.txt" <<TXT
 obs-virtualcam-module64.dll, obs-virtualcam-module32.dll, dan placeholder.png berasal dari OBS Studio $OBS_VERSION dan tidak diubah.
 Kode sumbernya: https://github.com/obsproject/obs-studio/tree/$OBS_VERSION
 Lisensinya GNU GPL versi 2: obs-LICENSE.txt
@@ -112,9 +113,10 @@ fi
 
 # Layar virtual untuk "Matikan layar" (virtscreen.go): drivernya tidak diubah, dan tanda tangannya ada di MttVDD.cat.
 VIRT=""
-rm -rf layarembed
+VIRTDIR=internal/privacy/layarembed
+rm -rf "$VIRTDIR"
 if [[ -z "${BD_NO_VIRT:-}" ]]; then
-  VDD_VERSION=$(sed -n 's/^\tvddVersion = "\([^"]*\)".*$/\1/p' virtscreen.go)
+  VDD_VERSION=$(sed -n 's/^\tvddVersion = "\([^"]*\)".*$/\1/p' internal/privacy/virtscreen.go)
   case "$VDD_VERSION" in
     26.12.3) want=9238068c6288e05445381e7bfb111d71e1a554d44f5f9293d5156d181c83c066 ;;
     *) want="${VDD_ZIP_SHA256:-}" ;;
@@ -125,10 +127,10 @@ if [[ -z "${BD_NO_VIRT:-}" ]]; then
   fi
   unduh "VirtualDisplayDriver-$VDD_VERSION-x64.zip" \
     "https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/$VDD_VERSION/VirtualDisplayDriver-x64.Driver.Only.zip" "$want"
-  mkdir -p layarembed
-  for f in MttVDD.inf MttVDD.cat MttVDD.dll; do ambil "$f" "layarembed/$f"; done
-  cp lisensi/MttVDD.txt layarembed/MttVDD-LICENSE.txt
-  cat > layarembed/MttVDD-SUMBER.txt <<TXT
+  mkdir -p "$VIRTDIR"
+  for f in MttVDD.inf MttVDD.cat MttVDD.dll; do ambil "$f" "$VIRTDIR/$f"; done
+  cp lisensi/MttVDD.txt "$VIRTDIR/MttVDD-LICENSE.txt"
+  cat > "$VIRTDIR/MttVDD-SUMBER.txt" <<TXT
 MttVDD.inf, MttVDD.cat, dan MttVDD.dll berasal dari Virtual Display Driver $VDD_VERSION dan tidak diubah.
 Kode sumbernya: https://github.com/VirtualDrivers/Virtual-Display-Driver/tree/$VDD_VERSION
 Lisensinya MIT: MttVDD-LICENSE.txt
@@ -144,12 +146,13 @@ EMBED+="${VIRT:+${EMBED:+,}layarembed}"
 
 mkdir -p dist
 rm -f dist/FarGrip-Setup-*.exe dist/FarGrip-portable.exe
-rm -rf dist/ffmpeg ffembed
+FFDIR=internal/media/ffembed
+rm -rf dist/ffmpeg "$FFDIR"
 # ffmpeg (komponen video) untuk installer dan exe portable: pasang tanpa unduhan terpisah dan tanpa internet.
 HAVE_FF=""
 if [[ -z "${BD_NO_FFMPEG:-}" ]]; then
-  FFMPEG_VERSION=$(sed -n 's/^var ffmpegPinnedVersion = "\(.*\)"$/\1/p' ffmpeg_windows.go)
-  want="${FFMPEG_ZIP_SHA256:-$(sed -n 's/^var ffmpegZipSHA256 = "\(.*\)"$/\1/p' ffmpeg_windows.go)}"
+  FFMPEG_VERSION=$(sed -n 's/^var ffmpegPinnedVersion = "\(.*\)"$/\1/p' internal/media/ffmpeg_windows.go)
+  want="${FFMPEG_ZIP_SHA256:-$(sed -n 's/^var ffmpegZipSHA256 = "\(.*\)"$/\1/p' internal/media/ffmpeg_windows.go)}"
   if [[ -z "$want" ]]; then
     echo "Isi FFMPEG_ZIP_SHA256 untuk zip ffmpeg $FFMPEG_VERSION (atau BD_NO_FFMPEG=1)" >&2
     exit 1
@@ -163,7 +166,7 @@ if [[ -z "${BD_NO_FFMPEG:-}" ]]; then
 fi
 if [[ -n "${BD_PREPARE_ONLY:-}" ]]; then exit 0; fi
 
-go run buatlisensi.go -cek # teks lisensi di dalam program = yang benar-benar dibawanya
+go run ./tools/licences -cek # teks lisensi di dalam program = yang benar-benar dibawanya
 go run github.com/akavel/rsrc@v0.10.2 -ico assets/app.ico -arch amd64 -o rsrc_windows_amd64.syso
 GOOS=windows GOARCH=amd64 go build ${EMBED:+-tags $EMBED} -trimpath -ldflags "-H windowsgui -s -w $X" -o dist/FarGrip.exe .
 # hub: statis (tanpa glibc), jadi jalan di VPS Linux mana pun, termasuk yang glibc-nya lebih lama dari mesin build
@@ -174,9 +177,9 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=5 go build -trimpath -ldflags "-s -w $
 if [[ -n "$HAVE_FF" ]]; then
   # exe portable: ffmpeg.exe (gzip) + SHA-256-nya ditanam lewat build tag ffembed (ffembed_windows.go); di PC
   # pengguna dibongkar sekali ke %LOCALAPPDATA%\FarGrip\ffmpeg dan dicek dulu hash-nya (ffembed.go)
-  mkdir -p ffembed
-  gzip -9 -n -c dist/ffmpeg/ffmpeg.exe > ffembed/ffmpeg.exe.gz
-  sha256sum dist/ffmpeg/ffmpeg.exe | cut -d' ' -f1 > ffembed/ffmpeg.exe.sha256
+  mkdir -p "$FFDIR"
+  gzip -9 -n -c dist/ffmpeg/ffmpeg.exe > "$FFDIR/ffmpeg.exe.gz"
+  sha256sum dist/ffmpeg/ffmpeg.exe | cut -d' ' -f1 > "$FFDIR/ffmpeg.exe.sha256"
   GOOS=windows GOARCH=amd64 go build -tags "ffembed${EMBED:+,$EMBED}" -trimpath -ldflags "-H windowsgui -s -w $X" -o dist/FarGrip-portable.exe .
 fi
 

@@ -49,6 +49,20 @@ The results are in `dist/`: the Windows installer, a portable Windows app, and `
 
 Run the tests with `go test ./...`. The comments in the code are in Indonesian, and those that mention `rencana/` point to design notes that are not published.
 
+## Where things are
+
+| Place | What it holds |
+|---|---|
+| [`main.go`](main.go) | The start. It picks the part to run: the app, the server, the Windows service or the wake helper |
+| [`internal/`](internal) | The program, one folder per subject |
+| [`web/`](web) | The pages: the window of the app, the browser client and the website |
+| [`android/`](android) | The Android app |
+| [`installer/`](installer) | The Windows installer |
+| [`tests/`](tests) | Tests of the pages. The tests of the Go code stand next to it |
+| [`docs/`](docs) | Guides |
+
+In `internal/`, start with [`app`](internal/app), the window on your PC, [`host`](internal/host), the PC being controlled, and [`hub`](internal/hub), the server. [`media`](internal/media) captures the screen and sound, [`network`](internal/network) finds the path and keeps the picture smooth on it, and [`proto`](internal/proto) is what they all say to each other. The `doc.go` in each folder says what it is for.
+
 ## Run your own server
 
 The server at fargrip.com is free to use, but you do not depend on it. Yours is a single file without dependencies: [how to set it up](docs/server.md).

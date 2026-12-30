@@ -10,6 +10,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const goFile = require('../go-file');
 const { run, WEB, baseState, openSession, openLend, fakePrep, phone, fakeLocalFS, fakeFeedback, relays, posts, stored, hostInfo, sessionUp, fmIdle, visible, waitFor,
   settled, contrastIssues, expect } = require('./smoke.js');
 const { parseCatalog, technical } = require('../i18n.test.js');
@@ -1072,7 +1073,7 @@ const STRICT_SCENARIOS = {
   // Kalimat yang dikirim Go, layanan, dan PC lain, diambil dari sumbernya; yang tidak dikenal tampil apa adanya
   async 'ketat: teks dari aplikasi dan PC lain berbahasa Inggris'(ctx) {
     const cats = catalogs(mark), bad = [], odd = 'Kalimat baru dari versi lain 7';
-    const go = (file, re) => { const m = re.exec(fs.readFileSync(path.join(WEB, '..', file), 'utf8')); expect(m, file + ': kalimatnya tidak ditemukan ' + re); return m[1]; };
+    const go = (file, re) => { const m = new RegExp(re.source, 'i').exec(goFile(file)); expect(m, file + ': kalimatnya tidak ditemukan ' + re); return m[1]; };
     const check = (what, text, raw) => { if (raw ? !text.includes(raw) || /⟦[^⟧]*Kalimat/.test(text) : !text.includes('⟦') || leftover(text)) bad.push(what + ': ' + text); };
     const st = serve(english(quiet(baseState())), cats);
     const wrong = go('host_windows.go', /return "(Alamat hub harus[^"]*)"/);

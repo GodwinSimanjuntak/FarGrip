@@ -16,6 +16,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const ROOT = path.join(__dirname, '..');
+const goFile = require('./go-file');
 const WEB = path.join(ROOT, 'web');
 const lf = (s) => s.replace(/\r\n/g, '\n'); // runner Windows mengambil sumber dengan CRLF
 const read = (name) => lf(fs.readFileSync(path.join(WEB, name), 'utf8'));
@@ -244,7 +245,7 @@ function checkStyle(entries) { // entries: [[tempat, teks Inggris]]
   return out;
 }
 // teks Inggris di luar katalog: lt("Indonesia", "Inggris") di Go dan LangString di installer
-const nativeTexts = (go, nsi) => [...go.matchAll(/\blt\("(?:[^"\\]|\\.)*",\s*"((?:[^"\\]|\\.)*)"\)/g)].map((m) => ['app_windows.go', m[1]])
+const nativeTexts = (go, nsi) => [...go.matchAll(/\bLt\("(?:[^"\\]|\\.)*",\s*"((?:[^"\\]|\\.)*)"\)/g)].map((m) => ['app_windows.go', m[1]])
   .concat([...nsi.matchAll(/^LangString (\w+) \$\{LANG_ENGLISH\} "(.*)"$/gm)].map((m) => ['fargrip.nsi ' + m[1], m[2]]));
 
 // ---------- isi REASONS dan PRIV di app.js ----------
@@ -699,7 +700,7 @@ function main() {
   }
   strict('satu teks Indonesia, satu teks Inggris di semua katalog', clash);
   strict('istilah mengikuti tests/i18n-glossary.json', checkGlossary(g, all));
-  const root = (f) => lf(fs.readFileSync(path.join(ROOT, f), 'utf8')), native = nativeTexts(root('app_windows.go'), root('installer/fargrip.nsi'));
+  const root = (f) => lf(fs.readFileSync(path.join(ROOT, f), 'utf8')), native = nativeTexts(goFile('app_windows.go') + goFile('pick_windows.go'), root('installer/fargrip.nsi'));
   assert.ok(native.length > 20, 'teks Inggris di app_windows.go dan installer tidak terbaca: ' + native.length);
   strict('gaya bahasa Inggris', checkStyle(all.concat(cats.host.patterns.map(([k, v]) => [k, v, 'host'])).flatMap(([, v, c]) => [].concat(v).map((x) => ['i18n-en-' + c + '.js', x])).concat(native)));
   const known = new Set(all.filter(([k, v]) => k !== v).map(([k]) => k.replace(/^\[[^\]]*\] /, '')));

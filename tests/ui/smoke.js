@@ -12,6 +12,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const goFile = require('../go-file');
 const { chromium } = require('playwright');
 
 const WEB = path.join(__dirname, '..', '..', 'web');
@@ -181,16 +182,16 @@ function fakeLocalFS(st, tree) {
 
 // CSP halaman /admin persis seperti hub (adminCSP di reports.go)
 const ADMIN_CSP = (() => {
-  const src = fs.readFileSync(path.join(__dirname, '..', '..', 'reports.go'), 'utf8');
+  const src = goFile('reports.go');
   const m = /const adminCSP = ((?:"[^"]*"\s*\+?\s*)+)/.exec(src);
   return m[1].match(/"[^"]*"/g).map((x) => x.slice(1, -1)).join('');
 })();
 // pesan akun persis seperti yang dikirim aplikasi (konstanta di acctclient.go)
-const acctMsg = (name) => new RegExp('\\b' + name + '\\s*= `([^`]+)`').exec(fs.readFileSync(path.join(__dirname, '..', '..', 'acctclient.go'), 'utf8'))[1];
+const acctMsg = (name) => new RegExp('\\b' + name + '\\s*= `([^`]+)`', 'i').exec(goFile('acctclient.go'))[1];
 const ADMIN_AUTH = (email, pw) => require('crypto').pbkdf2Sync(pw, 'bebasdesk-auth-v1|' + email, 200000, 32, 'sha256').toString('hex');
 
 // kalimat host SYSTEM untuk kiriman file, persis seperti yang dikirim PC itu (denyRecv di filedest.go)
-const RECV_SYSTEM = /system: +"([^"]*belum bisa menerima file[^"]*)"/.exec(fs.readFileSync(path.join(__dirname, '..', '..', 'filedest.go'), 'utf8'))[1];
+const RECV_SYSTEM = /system: +"([^"]*belum bisa menerima file[^"]*)"/i.exec(goFile('filedest.go'))[1];
 
 // Hub tiruan untuk halaman admin: akun admin@contoh.id (admin) dan user@contoh.id (bukan admin), laporan, gambar,
 // dan ringkasan diagnostik. st.adm mencatat apa yang diterima hub.
@@ -274,7 +275,7 @@ function fakeAdminHub(st, jpg) {
 }
 // Hub tiruan untuk halaman /bangun (bangun.go): kode sekali pakai, cookie, daftar PC, dan jawabannya. Kalimatnya dibaca dari
 // sumber Go, jadi yang diuji kalimat yang memang dikirim hub.
-const BANGUN_GO = ['bangun.go', 'wolhub.go'].map((f) => fs.readFileSync(path.join(__dirname, '..', '..', f), 'utf8')).join('\n');
+const BANGUN_GO = ['bangun.go', 'wolhub.go', 'waker.go'].map(goFile).join('\n');
 const bangunMsg = (start) => new RegExp('"(' + start + '[^"]*)"').exec(BANGUN_GO)[1];
 const [KODE_HP, KODE_PENJAGA, PARUH] = ['a1', 'b2', 'c3'].map((x, i) => x.repeat(i < 2 ? 16 : 64)); // 32 dan 128 huruf hex
 function fakeBangunHub(st) {
@@ -9825,7 +9826,7 @@ const SCENARIOS = {
   // BUG-26: permintaan keadaan akun diterima tetapi tidak pernah dijawab. Dasbor tetap terbuka, jawaban yang menyusul dipakai,
   // dan pemeriksa jendela aplikasi (pageProbe di app_windows.go) tidak menganggap dasbor yang masih kosong sehat.
   async 'akun: keadaan akun tidak dijawab, dasbor tetap terbuka'(ctx) {
-    const probe = /const pageProbe = `([^`]+)`/.exec(fs.readFileSync(path.join(__dirname, '..', '..', 'app_windows.go'), 'utf8'))[1];
+    const probe = /const pageProbe = `([^`]+)`/.exec(goFile('app_windows.go'))[1];
     const view = (pg) => pg.evaluate(() => document.querySelector('#shell').dataset.view || '');
     const alive = async (pg, n, wait) => { await pg.evaluate(probe.replace('%d', wait).replace('%d', n)); return async () => ((await posts(pg)).find((m) => m.cmd === 'alive' && m.id === String(n)) || {}).on; };
     const open = async () => {

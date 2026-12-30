@@ -14,7 +14,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 # GOARM=5: semua ARM 32-bit, seperti di build.sh
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH GOARM=5 go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /fargrip-linux . \
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH GOARM=5 go build -trimpath -ldflags "-s -w -X fargrip/internal/common.Version=$VERSION" -o /fargrip-linux . \
  && mkdir /data
 
 FROM scratch
