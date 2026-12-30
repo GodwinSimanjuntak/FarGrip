@@ -14,7 +14,7 @@
 ## What you can do
 
 - **Open your own PCs from one list.** Sign in with the same account on each PC, and you do not need their passwords.
-- **Help someone else.** Ask for the ID and password shown on their PC. No account needed.
+- **Help someone else.** Ask for the ID and password shown on their PC. You need no account, but FarGrip there has to be signed in to one.
 - **Get a smooth picture,** 60 to 144 fps with a bitrate of up to 500 Mbps, and hear that PC's sound.
 - **Copy and paste both ways,** and send or fetch files during a session.
 - **Answer the Windows sign-in screen** and administrator prompts remotely.
