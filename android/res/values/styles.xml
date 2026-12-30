@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Warna jendela sebelum halamannya tampil: sama dengan title bar di shell.css (terang) dan jendela sesi (gelap) -->
+<resources>
+    <color name="jendela">#FFFFFF</color>
+    <color name="jendela_gelap">#15171A</color>
+    <color name="biru">#1D5BD8</color>
+    <style name="FarGrip" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/jendela</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">@color/biru</item>
+    </style>
+</resources>

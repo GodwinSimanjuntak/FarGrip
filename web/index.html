@@ -1,0 +1,1282 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>FarGrip</title>
+<meta name="description" content="Remote desktop for Windows PCs: every feature is free, and you can run the hub on your own VPS.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%231D5BD8'/%3E%3Cg fill='none' stroke='%23fff' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M44.6 18.9A18.5 18.5 0 1 0 30.85 50.5' stroke-width='7.5'/%3E%3Cpath d='M30.5 22.5l23 9-10 4-4 10z' fill='%23fff' stroke-width='2.6'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="preload" href="hanken.woff2" as="font" type="font/woff2" crossorigin>
+<script src="theme.js"></script>
+<script src="i18n.js"></script>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="shell.css">
+</head>
+<body>
+
+<main id="home">
+  <header class="cover">
+    <div class="brand"><span class="mark"></span>FarGrip</div>
+    <h1>Kendalikan PC dari mana saja.</h1>
+    <p class="sub">Masukkan ID dan password yang tampil di PC tujuan. Password boleh kosong kalau PC itu cukup minta izin.</p>
+  </header>
+  <div class="slip">
+  <section class="pane connect">
+    <form id="form" autocomplete="off" novalidate>
+      <label>ID perangkat
+        <input id="fid" placeholder="123 456 789" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="next" required>
+      </label>
+      <label>Password
+        <span class="pwrow"><input id="fpw" type="password" placeholder="8 karakter" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="go"><button type="button" id="fpwShow" class="pwshow" aria-label="Tampilkan password" aria-pressed="false"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></span>
+      </label>
+      <button id="go" type="submit">Sambungkan</button>
+      <p id="status" class="status" role="status"></p>
+    </form>
+    <p id="dlHint" class="hint" hidden>Belum pasang di PC itu? <a id="dlLink" href="#">Unduh FarGrip untuk Windows</a>, gratis. ID dan password tampil di jendela FarGrip di PC tersebut.</p>
+    <div id="recent" class="recent" hidden>
+      <h2>Terakhir dipakai</h2>
+      <ul id="recentList"></ul>
+    </div>
+  </section>
+
+  </div>
+  <div class="langpick" role="group" translate="no" aria-label="Bahasa / Language"><button type="button" data-lang="en" lang="en">English</button><button type="button" data-lang="id" lang="id">Bahasa Indonesia</button></div>
+</main>
+
+<!-- ===== Aplikasi desktop: title bar dengan navigasi, daftar perangkat di kiri, isi di kanan ===== -->
+<div id="shell" class="shell" hidden>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-remote" viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M7 16.5h6M10 13.5v3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-down" viewBox="0 0 20 20"><path d="M5.5 8l4.5 4.5L14.5 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-right" viewBox="0 0 20 20"><path d="M8 5.5l4.5 4.5L8 14.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-win" viewBox="0 0 20 20"><path d="M3 3h6.4v6.4H3zM10.6 3H17v6.4h-6.4zM3 10.6h6.4V17H3zM10.6 10.6H17V17h-6.4z" fill="currentColor"/></symbol>
+    <symbol id="i-star-o" viewBox="0 0 20 20"><path d="M10 2.8l2.2 4.5 4.9.7-3.6 3.5.9 4.9-4.4-2.3-4.4 2.3.9-4.9L2.9 8l4.9-.7z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+    <symbol id="i-star-f" viewBox="0 0 20 20"><path d="M10 2.8l2.2 4.5 4.9.7-3.6 3.5.9 4.9-4.4-2.3-4.4 2.3.9-4.9L2.9 8l4.9-.7z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 20 20"><rect x="3" y="3" width="5.8" height="5.8" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="14.1" cy="5.9" r="2.9" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="3" y="11.2" width="5.8" height="5.8" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="11.2" y="11.2" width="5.8" height="5.8" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+    <symbol id="i-kebab" viewBox="0 0 20 20"><circle cx="10" cy="4.5" r="1.5" fill="currentColor"/><circle cx="10" cy="10" r="1.5" fill="currentColor"/><circle cx="10" cy="15.5" r="1.5" fill="currentColor"/></symbol>
+    <symbol id="i-info" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8.6 9h1.5v5.2M8.4 14.2h3.3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.9" cy="6.3" r="1" fill="currentColor"/></symbol>
+    <symbol id="i-term" viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="13" rx="2" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M6 8.2l2.4 2-2.4 2M10.4 12.6h3.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 20 20"><rect x="6.5" y="6.5" width="10" height="10" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M13.5 6.5V4.8a1.3 1.3 0 00-1.3-1.3H4.8a1.3 1.3 0 00-1.3 1.3v7.4a1.3 1.3 0 001.3 1.3h1.7" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 20 20"><path d="M3.5 16.5h3.2l8.6-8.6-3.2-3.2-8.6 8.6zM10.9 6.1l3.2 3.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 20 20"><path d="M3.5 5.5h13M8 5.5V3.8h4v1.7M5.3 5.5l.8 11h7.8l.8-11M8.5 8.5v5M11.5 8.5v5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 20 20"><path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="10" cy="10" r="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+    <symbol id="i-eyeoff" viewBox="0 0 20 20"><path d="M2.8 8.2C4.7 10.6 7.1 11.8 10 11.8s5.3-1.2 7.2-3.6M10 11.8v2.4M5.9 10.9l-1.3 1.9M14.1 10.9l1.3 1.9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-power" viewBox="0 0 20 20"><path d="M10 2.8v6.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/><path d="M6 5.4a6.2 6.2 0 108 0" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/></symbol>
+    <symbol id="i-restart" viewBox="0 0 20 20"><path d="M16.2 10.5a6.2 6.2 0 11-1.9-5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M15 2.6v3.6h-3.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 20 20"><path d="M16.4 12.4A6.8 6.8 0 017.6 3.6a6.8 6.8 0 108.8 8.8z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" fill="none"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 20 20"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="3.4"/><path d="M10 2.5v1.8M10 15.7v1.8M2.5 10h1.8M15.7 10h1.8M4.7 4.7l1.3 1.3M14 14l1.3 1.3M4.7 15.3L6 14M14 6l1.3-1.3"/></g></symbol>
+    <symbol id="i-lock" viewBox="0 0 20 20"><rect x="4" y="9" width="12" height="8.5" rx="2" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M6.8 9V6.6a3.2 3.2 0 016.4 0V9" stroke="currentColor" stroke-width="1.4" fill="none"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-app" viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="14" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 7.5h14" stroke="currentColor" stroke-width="1.4"/></symbol>
+    <symbol id="i-x" viewBox="0 0 20 20"><path d="M6 6l8 8M14 6l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-lang" viewBox="0 0 20 20"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 15.5l3.5-9 3.5 9M3.8 12.5h4.4M11 5.5h6.5M14.2 3.5v2M16.2 5.5c-.6 3.4-2.6 6.4-5.2 8.3M12.6 8.6c.9 2 2.6 3.7 4.9 4.9"/></g></symbol>
+    <symbol id="i-menu" viewBox="0 0 20 20"><path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 20 20"><path d="M8.6 2.8h2.8l.4 2.1 1.5.9 2-.8 1.4 2.4-1.6 1.4v1.8l1.6 1.4-1.4 2.4-2-.8-1.5.9-.4 2.1H8.6l-.4-2.1-1.5-.9-2 .8-1.4-2.4 1.6-1.4V9.2L3.3 7.8l1.4-2.4 2 .8 1.5-.9z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="10" cy="10" r="2.4" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+    <symbol id="i-key" viewBox="0 0 20 20"><circle cx="7" cy="12.5" r="3.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M9.6 10l6.4-6.4M13.5 6l2 2M11.8 7.8l1.6 1.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-exit" viewBox="0 0 20 20"><path d="M8 3.5H4.5a1 1 0 00-1 1v11a1 1 0 001 1H8M12.5 6.5L16 10l-3.5 3.5M16 10H7.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-dir" viewBox="0 0 20 20"><path d="M2.5 5.5A1.5 1.5 0 014 4h3.5l1.6 1.8H16a1.5 1.5 0 011.5 1.5v7.2A1.5 1.5 0 0116 16H4a1.5 1.5 0 01-1.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+    <symbol id="i-help" viewBox="0 0 20 20"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M7.9 7.8a2.2 2.2 0 014.2.8c0 1.5-2.1 1.9-2.1 3.1M10 14.2v.1"/></g></symbol>
+    <symbol id="i-mail" viewBox="0 0 20 20"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="15" height="11" rx="1.6"/><path d="M3 5.5l7 5 7-5"/></g></symbol>
+    <symbol id="i-upd" viewBox="0 0 20 20"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M10 13.5v-7M7 9l3-3 3 3"/></g></symbol>
+    <symbol id="i-user" viewBox="0 0 20 20"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="7" r="3.2"/><path d="M3.8 16.5c.7-3 3.1-4.8 6.2-4.8s5.5 1.8 6.2 4.8"/></g></symbol>
+  </svg>
+
+  <header class="topbar" id="titlebar">
+    <div class="tb-brand"><span class="logo-mark" aria-hidden="true"></span><span class="tb-name">FarGrip</span><span class="tb-beta" translate="no">Beta</span></div>
+    <nav class="index" aria-label="Navigasi">
+      <button class="nav-item" data-view="all" type="button"><span data-tr-ctx="jamak">Perangkat</span><b id="devCount">0</b></button>
+      <button class="nav-item" data-view="fav" type="button"><span>Favorit</span></button>
+      <button class="nav-item" data-view="start" type="button"><span>Mulai Sesi</span></button>
+      <button class="nav-item" data-view="me" type="button"><span>PC ini</span></button>
+      <button class="nav-item nav-live" id="navLive" data-view="live" type="button" title="PC ini sedang dikendalikan" aria-label="PC ini sedang dikendalikan" hidden><svg aria-hidden="true"><use href="#i-remote"/></svg><span>Dikendalikan</span><b id="liveNavCount">0</b></button>
+    </nav>
+    <div class="acct-wrap">
+      <button class="side-acct" id="sideAcct" type="button" aria-haspopup="menu">
+        <span class="acct-av" id="acctAv"><svg aria-hidden="true"><use href="#i-user"/></svg></span>
+        <span class="me-txt"><b id="acctName">Masuk / Daftar</b><small id="acctSub">Akun FarGrip</small></span>
+        <svg aria-hidden="true" class="me-chev" id="acctChev"><use href="#i-down"/></svg>
+      </button>
+      <div class="pop" id="acctMenu" role="menu">
+        <div class="pop-head"><small>Akun saya</small><b id="acctEmail"></b></div>
+        <button id="acctPwBtn" type="button" role="menuitem"><svg aria-hidden="true"><use href="#i-key"/></svg><span id="acctPwText">Ganti password</span></button>
+        <button id="acctLogout" type="button" role="menuitem"><svg aria-hidden="true"><use href="#i-exit"/></svg><span data-tr-ctx="akun">Keluar</span></button>
+      </div>
+    </div>
+    <button class="tb-upd" id="tbUpd" type="button" hidden><svg aria-hidden="true"><use href="#i-upd"/></svg><span id="tbUpdText">Update</span><i class="red-dot" aria-hidden="true"></i></button>
+    <div class="tb-win">
+      <span class="menu-wrap">
+        <button class="tb-btn tb-menu" id="mainMenuBtn" type="button" title="Menu" aria-label="Menu" aria-haspopup="menu"><svg aria-hidden="true"><use href="#i-menu"/></svg></button>
+        <div class="pop" id="mainMenu" role="menu">
+          <button data-go="set" type="button" role="menuitem"><svg aria-hidden="true"><use href="#i-gear"/></svg><span>Pengaturan</span></button>
+          <button data-go="me" type="button" role="menuitem"><svg aria-hidden="true"><use href="#i-win"/></svg><span>PC ini</span></button>
+          <button data-go="theme" type="button" role="menuitem"><svg aria-hidden="true"><use id="menuThemeIc" href="#i-moon"/></svg><span id="menuThemeText">Mode gelap</span></button>
+          <button data-go="help" type="button" role="menuitem"><svg aria-hidden="true"><use href="#i-help"/></svg><span>Bantuan</span></button>
+          <button data-go="report" type="button" role="menuitem"><svg aria-hidden="true"><use href="#i-mail"/></svg><span>Lapor bug / saran</span></button>
+          <button data-go="about" type="button" role="menuitem"><svg aria-hidden="true"><use href="#i-info"/></svg><span>Tentang FarGrip</span></button>
+          <button id="menuLang" class="web-only" type="button" role="menuitem" translate="no" lang="en"><svg aria-hidden="true"><use href="#i-lang"/></svg><span>English</span></button>
+          <a class="web-only no-droid" href="/download" role="menuitem"><svg aria-hidden="true"><use href="#i-win"/></svg><span>Unduh untuk Windows</span></a>
+          <hr>
+          <button data-go="update" type="button" role="menuitem"><svg aria-hidden="true"><use href="#i-upd"/></svg><span id="menuUpdText">Cek update</span><i class="red-dot" id="menuUpdDot" aria-hidden="true" hidden></i></button>
+          <hr>
+          <button data-go="quit" type="button" role="menuitem"><svg aria-hidden="true"><use href="#i-exit"/></svg><span>Keluar dari FarGrip</span></button>
+        </div>
+      </span>
+      <i class="tb-sep" aria-hidden="true"></i>
+      <button class="tb-btn" data-win="min" type="button" title="Minimize" aria-label="Minimize">&#xE921;</button>
+      <button class="tb-btn w-max" data-win="max" type="button" title="Maximize" aria-label="Maximize">&#xE922;</button>
+      <button class="tb-btn close" data-win="close" type="button" title="Tutup" aria-label="Tutup">&#xE8BB;</button>
+    </div>
+  </header>
+
+  <aside class="side" aria-label="Daftar perangkat">
+    <div class="side-nav" id="devList"></div>
+  </aside>
+
+  <main class="main">
+    <!-- pemberitahuan update (aplikasi mengecek hub di latar) -->
+    <div class="upd-banner" id="updBanner" role="status" hidden>
+      <span id="updBannerText"></span>
+      <button type="button" class="primary btn sm" id="updBannerGo">Update sekarang</button>
+      <button type="button" class="btn sm" id="updBannerLater">Nanti</button>
+    </div>
+    <!-- config.json rusak tanpa cadangan, jadi PC ini mendapat ID baru (idChangedAt dari /api/local) -->
+    <div class="upd-banner" id="idBanner" role="status" hidden>
+      <span>ID PC ini berganti karena berkas pengaturannya rusak dan tidak ada cadangannya. Bagikan ID yang baru, lalu masuk akun lagi dan periksa Pengaturan › Keamanan.</span>
+      <button type="button" class="btn sm" id="idBannerClose">Tutup</button>
+    </div>
+    <!-- perubahan yang sudah lama tidak bisa ditulis ke config.json (unsaved dari /api/local); hilang sendiri begitu tersimpan -->
+    <div class="upd-banner" id="saveBanner" role="status" hidden>
+      <span>Perubahan terakhir di PC ini belum tersimpan, karena Windows belum bisa menulis berkas pengaturannya. Kalau FarGrip ditutup sekarang, perubahan itu hilang. Periksa izin config.json di %APPDATA%\FarGrip dan ruang kosong disknya.</span>
+    </div>
+    <!-- akun PC ini dicabut dari perangkat lain; PC ini tetap di hub bawaan tanpa akun (Config.StayHub) -->
+    <div class="upd-banner" id="goneBanner" role="status" hidden>
+      <span id="goneText"></span>
+      <button type="button" class="primary btn sm" id="goneLogin">Masuk lagi</button>
+      <button type="button" class="btn sm" id="goneLeave">Lepas dari hub</button>
+    </div>
+    <!-- situs hub di Brave: Shields mematikan navigator.keyboard, jadi Alt+Tab, Win, dan Ctrl+T tidak bisa diteruskan -->
+    <div class="note web-only" id="keyBanner" role="status" hidden>
+      <span><b>Brave menahan tombol keyboard.</b> Supaya Alt+Tab, Win+Shift+S, Ctrl+T, dan lainnya masuk ke PC remote: klik ikon singa di kanan bilah alamat, lalu matikan <b>Shields</b> untuk situs ini.</span>
+      <button type="button" class="btn sm" id="keyBannerLater">Tutup</button>
+    </div>
+    <!-- layanan FarGrip (layar kunci, UAC, jendela Administrator, akses setelah restart): dipasang sekali.
+         Muncul hanya bila belum terpasang / tidak jalan / versi lain. -->
+    <div class="upd-banner" id="svcBanner" role="status" hidden>
+      <span id="svcBannerText"></span>
+      <button type="button" class="primary btn sm" id="svcBannerGo">Pasang</button>
+      <button type="button" class="btn sm" id="svcBannerLater">Nanti</button>
+    </div>
+    <!-- izin data diagnostik otomatis: ditanya sekali, bisa diubah di Pengaturan › Umum -->
+    <div class="upd-banner" id="diagBanner" role="status" hidden>
+      <span>Bantu perbaiki FarGrip? Izinkan PC ini mengirim laporan galat otomatis (crash, sambungan gagal, kualitas sesi) ke server FarGrip. Tanpa isi layar, ketikan, file, atau password. <button type="button" class="link" id="diagBannerMore">Rincian</button></span>
+      <button type="button" class="primary btn sm" id="diagBannerYes">Izinkan</button>
+      <button type="button" class="btn sm" id="diagBannerNo">Jangan</button>
+    </div>
+    <!-- PC ini sedang dikendalikan (No. 2): terbuka sendiri saat ada perangkat yang mulai mengendalikan -->
+    <section class="view" id="vLive" hidden>
+      <header class="page-head">
+        <h1>PC ini sedang dikendalikan</h1>
+        <span class="pill live"><span id="liveCount">…</span></span>
+      </header>
+      <p class="live-intro">Perangkat di bawah ini bisa melihat layar PC ini. Yang aksesnya kontrol penuh juga bisa memakai mouse dan keyboard. Putuskan kalau kamu tidak mengenalinya.</p>
+      <div class="live-panel" id="liveList"></div>
+      <div class="live-foot"><button class="btn" id="liveKickAll" type="button">Putuskan semua</button></div>
+    </section>
+    <!-- satu perangkat -->
+    <section class="view" id="vDevice" hidden>
+      <header class="dev-head">
+        <div class="dev-who">
+          <h1 id="devName">…</h1>
+          <span class="pill" id="devState"><span>Siap</span></span>
+        </div>
+        <div class="dev-bar" id="devActions">
+          <button data-act="more" class="btn" type="button"><svg aria-hidden="true"><use href="#i-grid"/></svg><span>Alat lainnya</span></button>
+          <button data-act="terminal" class="btn" type="button"><svg aria-hidden="true"><use href="#i-term"/></svg><span>Terminal</span></button>
+          <button data-act="go" class="primary" type="button"><svg aria-hidden="true"><use href="#i-remote"/></svg><span>Sambungkan</span></button>
+        </div>
+        <span class="menu-wrap">
+          <button class="kebab" id="devMenuBtn" type="button" title="Opsi perangkat" aria-label="Opsi perangkat"><svg aria-hidden="true"><use href="#i-kebab"/></svg></button>
+          <div class="pop" id="devMenu"></div>
+        </span>
+      </header>
+      <div class="note wake-note" id="devWake" role="status" hidden>
+        <div><b>PC ini belum menyala setelah 3 menit. Periksa:</b>
+          <ul>
+            <li>Penjaga: di jaringan yang sama menyala satu PC FarGrip lain di akunmu, dengan "Bantu menyalakan PC lain" aktif di Pengaturan › Umum, atau satu perangkat Linux yang dipasangkan di sana.</li>
+            <li id="devWakeOld" hidden>Akun: akunmu dari FarGrip versi lama, jadi PC lain belum bisa menjadi penjaga. Pilih "Buat password akun baru" di menu akun, lalu masuk lagi di semua PC.</li>
+            <li>BIOS: Wake on LAN (atau Power On by PCI-E) menyala, ErP dan Deep Sleep mati.</li>
+            <li>Pengaturan kartu jaringan: Wake on Magic Packet menyala di Device Manager, dan PC-nya memakai kabel LAN.</li>
+            <li>Shut down atau Sleep: sebagian PC hanya bisa dibangunkan dari Sleep.</li>
+          </ul>
+        </div>
+        <button id="devWakeRetry" type="button">Coba lagi</button><button id="devWakeClose" type="button">Tutup</button>
+      </div>
+      <div class="note" id="devOut" hidden><span>PC itu sudah keluar dari akunmu, misalnya karena password akun diganti, jadi sekarang disambungkan dengan password PC itu. Masuk akun lagi di sana untuk mengembalikannya; bisa juga dari jauh sesudah tersambung. Kalau PC itu hanya menerima perangkat di akun, masuknya harus di depan PC itu.</span></div>
+      <!-- PC itu sebagai layarnya: wallpaper di atas, Peluncur Cepat sebagai bilah di bawahnya -->
+      <div class="dev-card" id="devCard">
+        <div class="live-banner" id="devLive" hidden>
+          <div class="lb-txt"><b>Sedang diremote</b><small id="devLiveSub">…</small></div>
+          <button class="btn" id="devKick" type="button">Putuskan semua sesi</button>
+        </div>
+        <button class="preview" id="preview" type="button">
+          <span class="ph"><svg aria-hidden="true"><use href="#i-remote"/></svg></span>
+          <img id="previewImg" data-src="wallpaper" alt="" draggable="false">
+          <span class="pv-mid">
+            <span class="cta"><span id="previewText">Sambungkan</span></span>
+            <span class="pv-state" id="previewState">Siap disambungkan</span>
+          </span>
+        </button>
+        <div class="launch">
+          <h2>Peluncur Cepat</h2>
+          <div class="ql" id="quick"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PC ini -->
+    <section class="view" id="vMe" hidden>
+      <header class="page-head">
+        <h1>PC ini</h1>
+        <span class="pill" id="meState"><span>Siap diremote</span></span>
+      </header>
+      <div class="live-banner" id="meLive" hidden>
+        <div class="lb-txt"><b>Sedang diremote</b><small id="meLiveSub">…</small></div>
+        <button class="btn lb-push" type="button" title="Kirim file dari PC ini ke perangkat yang meremote">Kirim file</button>
+        <button class="btn" id="meKick" type="button">Putuskan semua sesi</button>
+      </div>
+      <div class="note" id="meNote" hidden></div>
+      <div class="note" id="meVerifyNote" hidden></div>
+      <div class="me-body">
+          <div class="screen me-shot"><svg aria-hidden="true"><use href="#i-remote"/></svg><img id="meWall" data-src="wallpaper" alt="" draggable="false"></div>
+          <div class="me-info">
+            <h2 id="meName">…</h2>
+            <div class="kv"><small>ID perangkat</small><span class="kv-v"><b class="code big" id="meId">…</b><button class="btn sm" data-me="copyid" type="button">Salin</button></span></div>
+            <div class="kv"><small>Password</small><span class="kv-v"><b class="code pw" id="mePw">••••••••</b>
+              <button class="ico" id="pwToggle" type="button" title="Tampilkan password" aria-label="Tampilkan password"><svg aria-hidden="true"><use href="#i-eyeoff"/></svg></button>
+              <button class="ico" data-me="newpw" type="button" title="Buat password baru" aria-label="Buat password baru"><svg aria-hidden="true"><use href="#i-restart"/></svg></button>
+              <button class="btn sm" data-me="copypw" type="button">Salin</button></span></div>
+            <div class="kv"><small>Encoder</small><span class="kv-v enc" id="meEnc">…</span></div>
+          </div>
+      </div>
+      <div class="set-list">
+        <div class="set-row">
+          <div class="set-txt"><b>Jalankan saat Windows mulai</b><small>FarGrip menyala otomatis supaya PC ini selalu bisa diremote.</small></div>
+          <label class="switch"><input id="meAuto" type="checkbox" aria-label="Jalankan saat Windows mulai"><i></i></label>
+        </div>
+        <div class="set-row">
+          <div class="set-txt"><b>Keluar dari FarGrip</b><small>PC ini tidak bisa diremote sampai FarGrip dibuka lagi.</small></div>
+          <button class="btn" data-me="quit" type="button">Keluar</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- mulai sesi -->
+    <section class="view" id="vStart" hidden>
+      <header class="page-head"><h1>Mulai Sesi</h1></header>
+      <form class="start" id="stForm" autocomplete="off">
+        <div class="panel-head"><h2>Remote PC lain</h2><p>Sambungkan ke PC lain memakai ID (atau IP) dan password yang tampil di PC itu. Password boleh kosong kalau PC itu cukup minta izin.</p></div>
+        <div class="cp-row">
+          <label class="fld"><small>ID atau IP PC tujuan</small><input id="stTarget" class="code" placeholder="123 456 789" spellcheck="false" required></label>
+          <label class="fld"><small>Password</small><input id="stPass" type="password"></label>
+          <button class="primary go" type="submit">Sambungkan</button>
+        </div>
+        <p class="cp-status" id="stStatus" role="status"></p>
+      </form>
+      <div class="own">
+        <div class="own-head"><h2>PC ini</h2><span class="pill" id="stState"><span>Siap diremote</span></span></div>
+        <div class="kv"><small>ID perangkat</small><span class="kv-v"><b class="big code" id="stId">…</b></span></div>
+        <div class="kv"><small>Password</small>
+          <span class="kv-v"><b class="code pw" id="stPw">••••••••</b>
+            <button class="ico" data-me="togglepw" id="stPwToggle" type="button" title="Tampilkan password" aria-label="Tampilkan password"><svg aria-hidden="true"><use href="#i-eyeoff"/></svg></button>
+            <button class="ico" data-me="newpw" type="button" title="Buat password baru" aria-label="Buat password baru"><svg aria-hidden="true"><use href="#i-restart"/></svg></button>
+          </span></div>
+        <button class="btn" data-me="copyboth" type="button">Salin ID dan password</button>
+        <div class="note" id="stVerifyNote" hidden></div>
+      </div>
+      <div class="recent-box" id="stRecentBox" hidden>
+        <h2>Koneksi terakhir</h2>
+        <div class="recents" id="stRecent"></div>
+      </div>
+    </section>
+
+    <!-- semua perangkat / favorit -->
+    <section class="view" id="vAll" hidden>
+      <header class="page-head"><h1 id="allTitle">Semua Perangkat</h1><button class="btn add-dev" data-view="start" type="button">Tambah perangkat</button></header>
+      <button class="list-grp" id="allGrp" type="button" aria-expanded="true" aria-controls="allGrid"><svg aria-hidden="true"><use href="#i-down"/></svg><span>PC</span><b id="allCount">0</b></button>
+      <div class="rows" id="allGrid"></div>
+      <p class="empty" id="allEmpty" hidden></p>
+      <button class="primary" id="allLogin" type="button" hidden>Masuk / Daftar</button>
+    </section>
+
+    <!-- pengaturan (menu ☰ di title bar) -->
+    <section class="view" id="vSet" hidden>
+      <header class="page-head"><h1>Pengaturan</h1></header>
+      <div class="tabs" role="tablist" aria-label="Kategori pengaturan">
+        <button class="tab" data-tab="umum" type="button" role="tab">Umum</button>
+        <button class="tab" data-tab="aman" type="button" role="tab">Keamanan</button>
+        <button class="tab" data-tab="kbd" type="button" role="tab">Keyboard</button>
+        <button class="tab" data-tab="net" type="button" role="tab">Jaringan</button>
+      </div>
+      <div class="note info" id="setRestart" hidden><span>Ada perubahan yang baru berlaku setelah FarGrip dimulai ulang. Sesi remote yang sedang jalan akan terputus.</span><button id="setRestartBtn" type="button">Mulai ulang sekarang</button></div>
+      <p class="note bad" id="setDown" hidden>Layanan lokal FarGrip tidak menjawab, jadi sebagian pengaturan belum bisa diubah.</p>
+
+      <div class="tab-pane" data-pane="umum">
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Jalankan saat Windows mulai</b><small>FarGrip menyala otomatis di tray, jadi PC ini selalu bisa diremote.</small></div>
+            <label class="tgl"><span class="tgl-txt"></span><span class="switch"><input id="setAuto" type="checkbox" aria-label="Jalankan saat Windows mulai"><i></i></span></label>
+          </div>
+          <div class="set-row nest">
+            <div class="set-txt"><b>Izinkan menyalakan PC ini dari jauh</b><small id="setWakeDesc">PC akun yang sama bisa menyalakan PC ini lewat Wake-on-LAN. Perlu penjaga: PC lain di akunmu, atau perangkat Linux yang dipasangkan di bawah, yang menyala di jaringan yang sama. <button class="link" id="setWakeCheck" type="button">Siapkan dan uji</button></small><small id="wpState" hidden></small></div>
+            <label class="tgl"><span class="tgl-txt"></span><span class="switch"><input id="setWake" data-cfg type="checkbox" aria-label="Izinkan menyalakan PC ini dari jauh"><i></i></span></label>
+          </div>
+          <div class="set-row nest">
+            <div class="set-txt"><b>Bantu menyalakan PC lain</b><small>Selama menyala, PC ini menjadi penjaga: meneruskan sinyal menyala ke PC lain di akunmu yang ada di jaringan yang sama. <span id="setRelayOld" hidden>Belum berlaku: akunmu dari FarGrip versi lama. Pilih "Buat password akun baru" di menu akun dulu.</span></small></div>
+            <label class="tgl"><span class="tgl-txt"></span><span class="switch"><input id="setRelay" data-cfg type="checkbox" aria-label="Bantu menyalakan PC lain"><i></i></span></label>
+          </div>
+          <div class="set-row nest" id="wkRow">
+            <div class="set-txt"><b>HP dan penjaga</b><small>HP atau browser yang bisa menyalakan PC di akunmu dari mana saja, dan perangkat Linux yang membantu menyalakannya, misalnya Raspberry Pi atau NAS.</small></div>
+            <button class="btn sm" id="wkAdd" type="button" disabled>Tambah</button>
+          </div>
+          <p class="note wk-note" id="wkNote" hidden></p>
+          <div id="wkList"></div>
+          <p class="note wk-note" id="wkBare" hidden></p>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Jaga PC tetap menyala</b><small>Windows tidak tidur selama FarGrip berjalan. Berlaku juga di layar login dan setelah aplikasi ditutup, selama layanan FarGrip terpasang. Layar tetap boleh mati. Selama ada sesi remote, PC ini selalu dijaga supaya tidak tidur.</small></div>
+            <label class="tgl"><span class="tgl-txt"></span><span class="switch"><input id="setAwake" data-cfg type="checkbox" aria-label="Jaga PC tetap menyala"><i></i></span></label>
+          </div>
+          <div class="set-row nest">
+            <div class="set-txt"><b>Layar boleh mati dan terkunci saat sesi ditinggal</b><small>Berlaku setelah 15 menit mouse dan keyboard tidak dipakai, dari jauh maupun di sini. Sesinya tetap tersambung. Kalau dimatikan, layar dijaga menyala sampai sesi terakhir yang boleh mengendalikan berakhir, jadi PC ini bisa tidak terkunci sendiri dan orang di depannya bisa memakainya. Sesi lihat saja tidak pernah menahan layar.</small></div>
+            <label class="tgl"><span class="tgl-txt"></span><span class="switch"><input id="setAwayLock" data-cfg type="checkbox" aria-label="Layar boleh mati dan terkunci saat sesi ditinggal"><i></i></span></label>
+          </div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Update otomatis</b><small>Update dari hub dipasang otomatis saat PC sedang tidak dipakai dan tidak diremote, supaya tidak mengganggu. <span id="setVer"></span></small></div>
+            <label class="tgl"><span class="tgl-txt"></span><span class="switch"><input id="setAutoUpd" data-cfg type="checkbox" aria-label="Update otomatis"><i></i></span></label>
+          </div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Kirim data diagnostik</b><small>Crash, sambungan yang gagal, dan kualitas sesi dikirim otomatis ke server FarGrip supaya masalah cepat ketemu. Tanpa isi layar, ketikan, file, atau password. <button class="link" id="setDiagView" type="button">Lihat datanya</button></small></div>
+            <label class="tgl"><span class="tgl-txt"></span><span class="switch"><input id="setDiag" data-cfg type="checkbox" aria-label="Kirim data diagnostik"><i></i></span></label>
+          </div>
+          <div class="set-row nest">
+            <div class="set-txt"><b>Lapor bug / saran</b><small>Ceritakan masalah atau usulan, bisa dengan gambar dan log.</small></div>
+            <button class="btn sm" id="setReport" type="button">Tulis laporan</button>
+          </div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Tampilkan area lepas file saat dikontrol</b><small>Selama PC ini diremote, file yang diseret ke jendela FarGrip di sini dikirim ke perangkat yang meremote.</small></div>
+            <label class="tgl"><span class="tgl-txt"></span><span class="switch"><input id="setDrop" data-cfg type="checkbox" aria-label="Tampilkan area lepas file saat dikontrol"><i></i></span></label>
+          </div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Deteksi undangan di clipboard</b><small>ID dan password FarGrip yang disalin langsung dikenali saat jendela ini dibuka, jadi lebih cepat disambung.</small></div>
+            <label class="tgl"><span class="tgl-txt"></span><span class="switch"><input id="setClip" data-cfg type="checkbox" aria-label="Deteksi undangan di clipboard"><i></i></span></label>
+          </div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Folder file yang diterima</b><small class="set-path" id="setDirPath">…</small></div>
+            <span class="set-ctl">
+              <button class="ico" id="setDirReset" data-cfg type="button" title="Kembali ke folder bawaan" aria-label="Kembali ke folder bawaan" hidden><svg aria-hidden="true"><use href="#i-restart"/></svg></button>
+              <button class="ico" id="setDirPick" data-cfg type="button" title="Ganti folder" aria-label="Ganti folder"><svg aria-hidden="true"><use href="#i-edit"/></svg></button>
+              <button class="ico" id="setDirOpen" data-cfg type="button" title="Buka folder" aria-label="Buka folder"><svg aria-hidden="true"><use href="#i-dir"/></svg></button>
+            </span>
+          </div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Tema</b><small id="setThemeDesc">…</small></div>
+            <select class="dd" id="setTheme" aria-label="Tema">
+              <option value="system">Ikuti Windows</option>
+              <option value="light">Terang</option>
+              <option value="dark">Gelap</option>
+            </select>
+          </div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Saat jendela ditutup</b><small id="setCloseDesc">…</small></div>
+            <select class="dd" id="setClose" data-cfg aria-label="Saat jendela ditutup">
+              <option value="hide">Sembunyikan ke tray</option>
+              <option value="quit">Keluar dari FarGrip</option>
+            </select>
+          </div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b translate="no">Bahasa / Language</b><small>Dasbor dimuat ulang saat bahasa diganti. Jendela sesi yang sedang terbuka tetap memakai bahasa lamanya sampai dibuka lagi.</small></div>
+            <select id="setLang" class="dd" translate="no" aria-label="Bahasa / Language"><option value="id">Bahasa Indonesia</option><option value="en">English</option></select>
+          </div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Aktifkan pen tablet<span class="soon">Belum dibikin</span></b></div>
+            <label class="tgl"><span class="tgl-txt"></span><span class="switch"><input type="checkbox" disabled aria-label="Aktifkan pen tablet"><i></i></span></label>
+          </div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Data pemakaian</b><small>FarGrip tidak mengirim data pemakaian atau statistik ke mana pun. Yang dikirim ke hub hanya sinyal untuk menyambung, data akun, permintaan cek versi, laporan yang kamu kirim sendiri, dan data diagnostik kalau "Kirim data diagnostik" menyala.</small></div>
+          </div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Hapus akun</b><small id="setDelDesc">Masuk akun dulu untuk menghapusnya.</small></div>
+            <button class="btn danger-txt" id="setDelAcct" data-tr-ctx="akun" type="button" disabled>Hapus</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="tab-pane" data-pane="aman" hidden>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Izinkan akses dari akun yang sama</b><small>Perangkat yang masuk dengan akun FarGrip yang sama bisa meremote PC ini tanpa password.</small></div>
+            <label class="tgl"><span class="tgl-txt"></span><span class="switch"><input id="setAcct" data-cfg type="checkbox" aria-label="Izinkan akses dari akun yang sama"><i></i></span></label>
+          </div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Izinkan PC ini diremote</b><small>Kalau dimatikan, semua koneksi remote baru ditolak. Sesi yang sedang jalan tidak terputus.</small></div>
+            <label class="tgl"><span class="tgl-txt"></span><span class="switch"><input id="setAllow" data-cfg type="checkbox" aria-label="Izinkan PC ini diremote"><i></i></span></label>
+          </div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Password PC ini</b><small>Orang lain menyambung memakai ID dan password ini.</small></div>
+            <span class="set-ctl"><b class="code set-pw" id="setPw">••••••••</b>
+              <button class="ico" data-me="togglepw" id="setPwToggle" type="button" title="Tampilkan password" aria-label="Tampilkan password"><svg aria-hidden="true"><use href="#i-eyeoff"/></svg></button>
+              <button class="btn sm" data-me="copypw" type="button">Salin</button>
+              <button class="btn sm" data-me="newpw" type="button">Buat baru</button></span>
+          </div>
+          <div class="set-row nest">
+            <span class="key-name">Metode verifikasi</span>
+            <select class="dd" id="setVerify" data-cfg aria-label="Metode verifikasi">
+              <option value="">ID + password</option>
+              <option value="pw+ask">ID + password, lalu minta izin di PC ini</option>
+              <option value="ask">Cukup minta izin di PC ini (tanpa password)</option>
+              <option value="acct">Hanya perangkat di akun saya (ID + password ditolak)</option>
+            </select>
+          </div>
+          <div class="set-row nest">
+            <span class="key-name" data-tr-ctx="jadwal">Ganti password</span>
+            <select class="dd" id="setRotate" data-cfg data-tr-ctx="jadwal" aria-label="Ganti password">
+              <option value="0">Hanya saat saya ganti</option>
+              <option value="1">Setiap sesi selesai</option>
+            </select>
+          </div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Izinkan kiriman file saat diremote</b><small>PC yang meremote bisa mengirim file ke PC ini lewat seret-lepas atau Transfer file.</small></div>
+            <label class="tgl"><span class="tgl-txt"></span><span class="switch"><input id="setFiles" data-cfg type="checkbox" aria-label="Izinkan kiriman file saat diremote"><i></i></span></label>
+          </div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Kunci PC ini setelah sesi berakhir</b><small>Saat sesi remote terakhir selesai, Windows langsung dikunci. Kalau jaringannya yang putus, ditunggu ±30 detik dulu.</small></div>
+            <label class="tgl"><span class="tgl-txt"></span><span class="switch"><input id="setLock" data-cfg type="checkbox" aria-label="Kunci PC ini setelah sesi berakhir"><i></i></span></label>
+          </div>
+          <div class="set-row">
+            <div class="set-txt"><b>Blokir keyboard dan mouse saat mode privasi</b><small>Selama perangkat yang meremote menutup layar PC ini, keyboard dan mouse di sini tidak berfungsi. Ctrl+Alt+Shift+F12 mengakhirinya kapan saja, dan setelah itu tidak bisa dinyalakan lagi: oleh sesi mana pun selama 5 menit, dan sesudah itu sampai semua sesi yang terbuka saat pintasannya ditekan sudah berakhir. Pintasan yang diketik dari jauh hanya membuka layarnya.</small></div>
+            <label class="tgl"><span class="tgl-txt"></span><span class="switch"><input id="setPrivBlock" data-cfg type="checkbox" aria-label="Blokir keyboard dan mouse saat mode privasi"><i></i></span></label>
+          </div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Password tersimpan untuk PC lain</b><small id="setSavedDesc">…</small></div>
+            <button class="btn danger-txt" id="setForget" type="button">Lupakan semua</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="tab-pane" data-pane="kbd" hidden>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Teruskan tombol sistem ke PC remote</b><small>Saat jendela sesi aktif, tombol berikut dijalankan di PC remote, bukan di PC ini. Berlaku mulai sesi berikutnya.</small></div>
+            <label class="tgl"><span class="tgl-txt"></span><span class="switch"><input id="setSysKeys" type="checkbox" aria-label="Teruskan tombol sistem ke PC remote"><i></i></span></label>
+          </div>
+          <div class="set-row nest"><span class="key-name">Menu Start</span><span class="keys"><kbd>Win</kbd></span></div>
+          <div class="set-row nest"><span class="key-name">Pindah jendela</span><span class="keys"><kbd>Alt</kbd><kbd>Tab</kbd></span></div>
+          <div class="set-row nest"><span class="key-name">Tutup jendela</span><span class="keys"><kbd>Alt</kbd><kbd>F4</kbd></span></div>
+          <div class="set-row nest"><span class="key-name">Menu jendela</span><span class="keys"><kbd>Alt</kbd><kbd>Space</kbd></span></div>
+          <div class="set-row nest"><span class="key-name">Menu Start / ganti jendela</span><span class="keys"><kbd>Ctrl</kbd><kbd>Esc</kbd></span><span class="keys"><kbd>Alt</kbd><kbd>Esc</kbd></span></div>
+          <div class="set-row nest"><span class="key-name">Tangkapan layar</span><span class="keys"><kbd>PrtSc</kbd></span></div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Tombol yang tetap di PC ini</b><small>Kombinasi di daftar ini dijalankan di PC ini dan tidak dikirim ke PC remote. Berlaku mulai sesi berikutnya.</small></div>
+            <select class="dd" id="lkAdd" aria-label="Tambah tombol yang tetap di PC ini">
+              <option value="">Tambah…</option>
+              <option value="MetaLeft">Win</option>
+              <option value="Alt+Tab">Alt+Tab</option>
+              <option value="Alt+F4">Alt+F4</option>
+              <option value="Alt+Space">Alt+Space</option>
+              <option value="Ctrl+Escape">Ctrl+Esc</option>
+              <option value="Alt+Escape">Alt+Esc</option>
+              <option value="PrintScreen">PrtSc</option>
+              <option value="rec">Rekam kombinasi lain…</option>
+            </select>
+          </div>
+          <div id="lkList"></div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Tombol fungsi</b><small>Dijalankan di PC ini dan tidak dikirim ke PC remote. Klik ikon pensil lalu tekan kombinasi barunya.</small></div>
+            <button class="btn" id="hkReset" type="button">Pulihkan bawaan</button>
+          </div>
+          <div id="hkList"></div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Tombol tetap</b><small>Selalu berlaku di dalam sesi.</small></div>
+          </div>
+          <div class="set-row nest"><span class="key-name">Lepas mouse dari layar remote (mode game)</span><span class="keys"><kbd>Esc</kbd></span></div>
+          <div class="set-row nest"><span class="key-name">Tempel teks dari PC ini ke PC remote</span><span class="keys"><kbd>Ctrl</kbd><kbd>V</kbd></span></div>
+        </div>
+      </div>
+
+      <div class="tab-pane" data-pane="net" hidden>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Proxy</b><small id="setProxyVal">…</small></div>
+            <button class="ico" id="setProxyEdit" data-cfg type="button" title="Ubah proxy" aria-label="Ubah proxy"><svg aria-hidden="true"><use href="#i-edit"/></svg></button>
+          </div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Hub publik</b><small id="setHubVal">…</small></div>
+            <button class="ico" id="setHubEdit" data-cfg type="button" title="Ubah hub publik" aria-label="Ubah hub publik"><svg aria-hidden="true"><use href="#i-edit"/></svg></button>
+          </div>
+          <div class="set-row nest" id="setHubStay" hidden>
+            <div class="set-txt"><b>Terhubung tanpa akun</b><small>Akses akun PC ini dicabut atau habis masa berlakunya. PC ini tetap terdaftar di hub sampai ada yang masuk akun di sini atau melepasnya.</small></div>
+            <button class="btn sm" id="setHubLeave" type="button">Lepas dari hub</button>
+          </div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>TURN server</b><small id="setTurnVal">…</small></div>
+            <button class="ico" id="setTurnEdit" data-cfg type="button" title="Ubah TURN server" aria-label="Ubah TURN server"><svg aria-hidden="true"><use href="#i-edit"/></svg></button>
+          </div>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <div class="set-txt"><b>Alamat PC ini</b><small>Buka di browser HP atau PC lain untuk meremote PC ini. Port lokal: <span id="setPort">…</span>.</small></div>
+          </div>
+          <div id="setUrls"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- dialog password -->
+<div class="modal" id="pwModal" hidden>
+  <form class="modal-box" id="pwForm" autocomplete="off">
+    <div class="modal-band"><h2 id="pwTitle">Password</h2></div>
+    <div class="modal-body">
+      <p id="pwSub">Masukkan password yang tampil di PC tujuan.</p>
+      <label class="fld"><small>Password</small><input id="pwInput" type="password" required></label>
+      <label class="check"><input id="pwRemember" type="checkbox" checked> Ingat password di PC ini</label>
+      <p class="modal-err" id="pwErr" role="alert"></p>
+      <div class="modal-row"><button class="primary" type="submit">Sambungkan</button><button type="button" class="btn" data-close>Batal</button></div>
+    </div>
+  </form>
+</div>
+
+<!-- dialog masuk / daftar akun FarGrip -->
+<div class="modal" id="authModal" hidden>
+  <div class="modal-box auth-box">
+    <form id="authForm" novalidate>
+      <div class="modal-band"><h2 id="authTitle">Masuk ke FarGrip</h2></div>
+      <div class="modal-body">
+        <div class="tabs auth-tabs" role="tablist" aria-label="Masuk atau daftar">
+          <button class="tab on" type="button" role="tab" data-auth="login" aria-selected="true">Masuk</button>
+          <button class="tab" type="button" role="tab" data-auth="register" aria-selected="false">Daftar</button>
+        </div>
+        <p id="authSub">Masuk dengan akun FarGrip kamu.</p>
+        <p class="note old-pcs" hidden></p>
+        <label class="fld"><small>Email</small><input id="authEmail" type="email" autocomplete="username" spellcheck="false"></label>
+        <label class="fld"><small id="authPwLab">Password</small><input id="authPw" type="password" autocomplete="current-password"></label>
+        <label class="fld"><small>Kode 6 angka dari email</small><input id="authCode" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" hidden></label>
+        <label class="fld"><small>Ulangi password</small><input id="authPw2" type="password" autocomplete="new-password" hidden></label>
+        <label class="check"><input id="authShow" type="checkbox"> Tampilkan password</label>
+        <label class="check web-only"><input id="authKeep" type="checkbox"> Tetap masuk di perangkat ini</label>
+        <div id="authRules" hidden><p>Dengan mendaftar, kamu menyetujui syarat pemakaian layanannya.</p><p class="rules"><a href="/terms" data-rule="terms" target="_blank" rel="noopener">Syarat pemakaian</a><a href="/privacy" data-rule="privacy" target="_blank" rel="noopener">Privasi</a></p></div>
+        <p class="modal-err" id="authErr" role="alert"></p>
+        <div class="modal-row"><button class="primary" id="authGo" type="submit">Masuk</button><button type="button" class="btn" data-close>Batal</button><button class="link" id="authForgot" type="button">Lupa password?</button></div>
+      </div>
+    </form>
+    <!-- situs hub: jalan lain tanpa akun, di samping form -->
+    <aside class="auth-side web-only">
+      <div><button class="btn" id="authById" type="button">Pakai ID PC</button><p>Masukkan ID dan password yang tampil di PC tujuan.</p></div>
+      <div class="no-droid"><a class="btn" href="/download">Unduh untuk Windows</a><p>Belum pasang di PC itu? ID dan password tampil di jendela FarGrip di PC tersebut.</p></div>
+    </aside>
+  </div>
+</div>
+
+<!-- Lapor bug / saran (feedback.js): dasbor dan jendela sesi -->
+<div class="modal" id="fbModal" hidden>
+  <div class="modal-box fb-box" role="dialog" aria-modal="true" aria-labelledby="fbTitle">
+    <div class="modal-band"><h2 id="fbTitle">Lapor bug / saran</h2><button class="x" type="button" data-fbclose title="Tutup" aria-label="Tutup"><svg aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="modal-body" id="fbForm">
+      <div class="fb-kind" role="group" aria-label="Jenis laporan">
+        <button type="button" data-fbkind="bug" aria-pressed="true">Bug / masalah</button>
+        <button type="button" data-fbkind="saran" aria-pressed="false">Saran</button>
+      </div>
+      <label class="fld"><small>Ceritakan</small><textarea id="fbText" rows="5" maxlength="20000"></textarea></label>
+      <div class="fld fb-drop" id="fbDrop"><small>Gambar (opsional, maks 3): tempel dengan Ctrl+V, seret ke sini, atau pilih</small>
+        <div class="fb-imgs" id="fbImgs"></div>
+        <input type="file" id="fbFile" accept="image/*" multiple hidden>
+      </div>
+      <label class="fld"><small>Kontak untuk dihubungi balik (opsional)</small><input id="fbContact" type="text" maxlength="200" placeholder="Email atau WhatsApp" autocomplete="off"></label>
+      <label class="check"><input type="checkbox" id="fbLog" checked><span>Sertakan log FarGrip (password dan token disensor)</span></label>
+      <p class="fb-note">Versi FarGrip dan Windows, ID PC ini, dan akunmu ikut terkirim. <span id="fbHub"></span> <button type="button" class="link" id="fbPrevBtn" aria-expanded="false">Lihat data yang dikirim</button></p>
+      <div class="fb-prev" id="fbPrev" hidden></div>
+      <p class="modal-err" id="fbErr" role="alert"></p>
+      <div class="modal-row"><button class="primary" id="fbGo" type="button">Kirim</button><button class="btn" type="button" data-fbclose>Batal</button></div>
+    </div>
+    <div class="modal-body" id="fbDone" hidden>
+      <p><b class="fb-thanks">Terima kasih!</b> Laporanmu sudah sampai ke pengelola FarGrip.</p>
+      <p>Nomor laporan: <code class="fb-ref" id="fbRef"></code> <button type="button" class="link" id="fbCopy">Salin</button></p>
+      <div class="modal-row"><button class="primary" id="fbDoneClose" type="button" data-fbclose>Tutup</button></div>
+    </div>
+  </div>
+</div>
+<!-- data diagnostik: apa yang dikirim, dan yang sedang menunggu dikirim -->
+<div class="modal" id="diagModal" hidden>
+  <div class="modal-box fb-box" role="dialog" aria-modal="true" aria-labelledby="diagTitle">
+    <div class="modal-band"><h2 id="diagTitle">Data diagnostik</h2><button class="x" type="button" data-close title="Tutup" aria-label="Tutup"><svg aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="modal-body">
+      <p>Bila diizinkan, FarGrip di PC ini mengirim ke server FarGrip yang dipakainya (<span id="diagHub">hub</span>):</p>
+      <ul class="fb-list">
+        <li>Crash FarGrip: isi teknis galatnya</li>
+        <li>Sambungan yang gagal: kode sebabnya saja (mis. timeout, password salah)</li>
+        <li>Ringkasan tiap sesi: lama, jalur (LAN / Tailscale / VPN / P2P / relay), ping, FPS, bitrate, encoder</li>
+        <li>Galat tampilan aplikasi</li>
+        <li>Versi FarGrip dan Windows, dan ID instalasi acak (bukan ID PC ini)</li>
+      </ul>
+      <p><b class="fb-strong">Tidak pernah dikirim:</b> isi layar, ketikan, clipboard, file, password, atau ID / nama PC lain.</p>
+      <p id="diagQueueText">Belum ada data yang menunggu dikirim.</p>
+      <pre class="fb-log" id="diagQueue" hidden></pre>
+      <div class="modal-row" id="diagAsk" hidden><button class="primary" id="diagYes" type="button">Izinkan</button><button class="btn" id="diagNo" type="button">Jangan</button></div>
+      <div class="modal-row" id="diagClose"><button class="btn" type="button" data-close>Tutup</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- dialog overlay privasi (Pusat Kontrol > Keamanan) -->
+<div class="modal" id="privModal" hidden>
+  <div class="modal-box priv-box" role="dialog" aria-labelledby="privTitle">
+    <div class="modal-band"><h2 id="privTitle">Overlay Privasi</h2><button class="priv-x" type="button" data-close aria-label="Tutup"><svg aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="modal-body">
+      <p class="priv-lab">Preset</p>
+      <div class="priv-grid" id="privGrid" role="listbox" aria-label="Preset overlay"></div>
+      <label class="priv-after">Jangan putar animasi<span class="switch"><input id="privStill" type="checkbox"><i></i></span></label>
+      <label class="priv-after">Setelah sesi selesai<select class="dd" id="privAfter"><option value="">Layarnya terbuka lagi</option><option value="keep">Tetap menyala</option><option value="touch">Tetap menyala sampai disentuh</option></select></label>
+      <p class="priv-note">Pintasan darurat di PC remote, yang tidak tertulis di layarnya: Ctrl+Alt+Shift+F12.</p>
+      <p class="modal-err" id="privErr" role="alert"></p>
+      <div class="priv-btns"><button class="primary" id="privOn" type="button">Aktifkan overlay privasi</button><button class="btn" id="privPrev" type="button">Pratinjau</button></div>
+    </div>
+  </div>
+</div>
+<div id="privPreview" class="priv-preview" hidden role="img" aria-label="Pratinjau overlay privasi"></div>
+
+<!-- dialog konfirmasi -->
+<div class="modal" id="cfModal" hidden>
+  <form class="modal-box" id="cfForm" autocomplete="off">
+    <div class="modal-band"><h2 id="cfTitle">Yakin?</h2></div>
+    <div class="modal-body">
+      <p id="cfText"></p>
+      <div class="modal-row"><button class="primary" id="cfGo" type="submit">Ya</button><button type="button" class="btn" data-close>Batal</button><button class="link" id="cfAdd" type="button" hidden>Tambah penjaga</button></div>
+    </div>
+  </form>
+</div>
+
+<!-- sesudah sebuah PC dikeluarkan dari akun: yang masih bisa dilakukannya, dan cara menutupnya -->
+<div class="modal" id="rmModal" hidden>
+  <div class="modal-box">
+    <div class="modal-band"><h2 id="rmTitle">PC dikeluarkan dari akun</h2></div>
+    <div class="modal-body">
+      <p>PC itu masih bisa mengendalikan PC lain di akun kamu tanpa password, sampai password akun diganti. Semua PC di akun memakai kunci yang sama, dan kunci itu hanya berganti bersama password akun.</p>
+      <p id="rmUnless" hidden>Kecuali kalau password akun sekarang berbeda dari saat PC itu terakhir online: kuncinya sudah tidak berlaku, jadi password tidak perlu diganti lagi.</p>
+      <p>Kalau PC itu hilang, dijual, atau dipakai orang lain, ganti password sekarang. Setelah itu PC lain di akun kamu keluar dari akun. Yang menerima ID + password tetap bisa diremote dengan itu; yang hanya menerima perangkat di akun tidak bisa diremote sampai ada yang masuk akun di PC itu.</p>
+      <p class="note old-pcs" hidden></p>
+      <p id="rmGuards" hidden></p>
+      <div class="modal-row"><button class="primary" id="rmGo" type="button">Ganti password sekarang</button><button type="button" class="btn" data-close>Nanti</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- memasangkan HP, browser, atau penjaga yang bukan PC, lewat tautan sekali pakai -->
+<div class="modal" id="wkModal" hidden>
+  <form class="modal-box" id="wkForm" autocomplete="off" novalidate>
+    <div class="modal-band"><h2 id="wkTitle">Tambah HP atau penjaga</h2></div>
+    <div class="modal-body">
+      <label class="fld"><small>Jenis perangkat</small><select class="dd" id="wkKind">
+        <option value="phone">HP atau browser</option>
+        <option value="guard">Perangkat Linux</option>
+      </select></label>
+      <p id="wkSub"></p>
+      <label class="fld"><small>Nama perangkat</small><input id="wkName" type="text" maxlength="40"></label>
+      <div class="wk-qr" id="wkQR" role="img" aria-label="Kode QR tautan pemasangan" hidden></div>
+      <code class="wk-cmd" id="wkCmd" translate="no" hidden></code>
+      <p id="wkLeft" hidden></p>
+      <p id="wkOver" role="status" hidden>Tautannya sudah tidak berlaku. Buat yang baru.</p>
+      <p class="modal-err" id="wkErr" role="alert"></p>
+      <div class="modal-row"><button class="primary" id="wkGo" type="submit">Buat tautan</button><button class="primary" id="wkCopy" type="button" hidden>Salin tautan</button><button type="button" class="btn" data-close>Tutup</button></div>
+    </div>
+  </form>
+</div>
+
+<!-- menyiapkan PC ini supaya bisa dinyalakan dari jauh: kartu jaringan, BIOS, lalu uji tidur dan bangun (wakeprep.go) -->
+<div class="modal" id="wpModal" hidden>
+  <div class="modal-box" role="dialog" aria-labelledby="wpTitle">
+    <div class="modal-band"><h2 id="wpTitle">Kartu jaringan</h2><button class="x" type="button" data-close title="Tutup" aria-label="Tutup"><svg aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="modal-body">
+      <p class="wp-step" id="wpStep"></p>
+      <p id="wpLoad" role="status">Memeriksa PC ini…</p>
+      <div class="wp-pane" id="wpCard" hidden>
+        <label class="fld"><small>Kartu jaringan</small><select class="dd" id="wpPick"></select></label>
+        <dl class="wp-facts" id="wpFacts"></dl>
+        <div class="wp-tips" id="wpTips"></div>
+        <label class="check" id="wpFastRow"><input type="checkbox" id="wpFast"><span>Matikan juga Fast Startup, supaya PC ini bisa dinyalakan sesudah Shut down. Windows jadi sedikit lebih lama mulainya.</span></label>
+        <p class="note" id="wpDrop"></p>
+        <div class="wp-tips" id="wpDone" role="status"></div>
+        <p class="modal-err" id="wpErr" role="alert"></p>
+      </div>
+      <div class="wp-pane" id="wpBios" hidden>
+        <p>Yang ini tidak bisa diubah aplikasi. Mulai ulang PC, masuk ke BIOS (biasanya tombol Del atau F2 tepat sesudah menyala), lalu periksa:</p>
+        <dl class="wp-facts">
+          <div><dt translate="no">Wake on LAN / Power On by PCI-E</dt><dd>menyala</dd></div>
+          <div><dt translate="no">ErP / Deep Sleep</dt><dd>mati</dd></div>
+        </dl>
+        <p>Namanya berbeda di tiap merek, dan sebagian PC tidak menampilkannya. Kalau tidak ketemu, langsung uji saja.</p>
+      </div>
+      <div class="wp-pane" id="wpTest" hidden>
+        <p id="wpGuard" role="status"></p>
+        <div id="wpRows">
+          <div class="wp-row"><div><b>Sleep</b><small id="wpSleepRes"></small></div><button class="btn sm" id="wpSleepGo" type="button">Uji Sleep</button></div>
+          <div class="wp-row"><div><b>Shut down</b><small id="wpOffRes"></small></div><button class="btn sm" id="wpOffGo" type="button">Uji Shut down</button></div>
+        </div>
+        <p id="wpAsk" hidden></p>
+        <p class="note" id="wpAskNote" hidden></p>
+        <p id="wpVerdict" role="status"></p>
+        <p id="wpHint" hidden></p>
+        <p class="modal-err" id="wpTestErr" role="alert"></p>
+      </div>
+      <div class="modal-row"><button class="primary" id="wpGo" type="button"></button><button class="btn" id="wpNext" type="button"></button><button class="link" id="wpLink" type="button" hidden></button></div>
+    </div>
+  </div>
+</div>
+
+<!-- sesudah password akun diganti: HP dan penjaga yang harus dipasangkan ulang -->
+<div class="modal" id="agModal" hidden>
+  <div class="modal-box">
+    <div class="modal-band"><h2>Pasangkan ulang HP dan penjaga</h2></div>
+    <div class="modal-body">
+      <p id="agText"></p>
+      <p>Namanya tetap ada di Pengaturan › Umum. Pilih "Pasangkan ulang" di sana untuk masing-masing.</p>
+      <div class="modal-row"><button class="primary" id="agGo" type="button">Buka Pengaturan</button><button type="button" class="btn" data-close>Nanti</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- perangkat lain menjawab dengan ID PC akun ini (REASONS['acct-other']) -->
+<div class="modal" id="imModal" hidden>
+  <div class="modal-box">
+    <div class="modal-band"><h2 id="imTitle">Yang menjawab bukan PC itu</h2></div>
+    <div class="modal-body">
+      <p>Sambungan dibatalkan. Perangkat lain menjawab dengan memakai ID PC itu.</p>
+      <p>Kalau ada perangkat yang pernah kamu keluarkan dari akun, ganti password akun sekarang. Setelah itu PC lain di akun kamu perlu masuk lagi.</p>
+      <div class="modal-row"><button class="primary" id="imGo" type="button">Ganti password sekarang</button><button type="button" class="btn" data-close>Nanti</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- situs hub: PC tempat browser ini berjalan? -->
+<div class="modal" id="selfModal" hidden>
+  <div class="modal-box">
+    <div class="modal-band"><h2 id="selfTitle">Kamu sedang memakai PC ini?</h2></div>
+    <div class="modal-body">
+      <p id="selfText"></p>
+      <div class="modal-row"><button class="primary" id="selfNo" type="button">Bukan, sambungkan</button><button class="btn" id="selfYes" type="button">Ya, PC ini</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- Bantuan, Tentang, Cek update -->
+<div class="modal" id="helpModal" hidden>
+  <div class="modal-box">
+    <div class="modal-band"><h2>Bantuan</h2><button class="x" type="button" data-close title="Tutup" aria-label="Tutup"><svg aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="modal-body help">
+      <p><b>Meremote PC lain:</b> buka Mulai Sesi, isi ID dan password PC itu. Setelah masuk akun, PC yang memakai akun yang sama dan PC di jaringan yang sama muncul sendiri di daftar.</p>
+      <p><b>Lewat internet:</b> kalau FarGrip-mu punya hub bawaan, cukup masuk akun yang sama di kedua PC. Kalau tidak, atau kamu memakai hub sendiri, isi Hub publik di Pengaturan › Jaringan dengan alamat hub di VPS. Kalau sambungan sering gagal, pasang TURN.</p>
+      <p><b>Layar kunci, UAC, dan setelah restart:</b> berlaku sendiri selama layanan FarGrip terpasang. Installer memasangnya; tanpa installer, tekan Pasang pada pemberitahuan layanan di dasbor.</p>
+      <p><b>Di dalam sesi:</b> Ctrl+Alt+Enter memakai / melepas mouse, Ctrl+Alt+End mengirim Ctrl+Alt+Delete, Ctrl+Alt+G membuka Pusat Kontrol. Semua bisa diubah di Pengaturan › Keyboard.</p>
+      <p><b>Ada masalah atau usul?</b> Pakai Lapor bug / saran di menu ☰ (juga di Pusat Kontrol saat meremote). Laporan, gambar, dan log yang kamu sertakan langsung sampai ke pengelola FarGrip-mu.</p>
+      <div class="modal-row"><button class="btn" id="helpLog" type="button">Buka folder log</button><button class="primary" id="helpReport" type="button">Lapor bug / saran</button><button class="btn" type="button" data-close>Tutup</button></div>
+    </div>
+  </div>
+</div>
+<div class="modal" id="aboutModal" hidden>
+  <div class="modal-box">
+    <div class="modal-band"><h2>Tentang FarGrip</h2><button class="x" type="button" data-close title="Tutup" aria-label="Tutup"><svg aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="modal-body">
+      <div class="info-box" id="aboutRows"></div>
+      <p>Remote desktop untuk PC Windows: semua fitur bisa dipakai tanpa bayar, dan hub bisa dijalankan sendiri di VPS.</p>
+      <p>Sumber terbuka dengan lisensi GPL-3.0: siapa pun boleh memakai, mengubah, dan membagikannya, asal versi ubahannya juga terbuka.</p>
+      <p translate="no">Copyright © 2026 Godwin Nathaniel Simanjuntak (Preman Hosting)</p>
+      <p class="rules" id="aboutRules"><a href="/terms" data-rule="terms" target="_blank" rel="noopener">Syarat pemakaian</a><a href="/privacy" data-rule="privacy" target="_blank" rel="noopener">Privasi</a></p>
+      <div class="modal-row"><a class="btn" id="aboutSrc" href="/source" target="_blank" rel="noopener">Kode sumber</a><button class="btn" id="aboutLic" type="button">Lisensi</button><button class="btn" type="button" data-close>Tutup</button></div>
+    </div>
+  </div>
+</div>
+<div class="modal" id="licModal" hidden>
+  <div class="modal-box lic-box">
+    <div class="modal-band"><h2>Lisensi</h2><button class="x" type="button" data-close title="Tutup" aria-label="Tutup"><svg aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="modal-body">
+      <p>Lisensi FarGrip dan semua yang dibawanya, dalam bahasa aslinya.</p>
+      <div id="licList" translate="no"></div>
+      <div class="modal-row"><button class="btn" type="button" data-close>Tutup</button></div>
+    </div>
+  </div>
+</div>
+<div class="modal" id="updModal" hidden>
+  <div class="modal-box">
+    <div class="modal-band"><h2>Cek update</h2><button class="x" type="button" data-close title="Tutup" aria-label="Tutup"><svg aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="modal-body">
+      <p id="updText">Memeriksa…</p>
+      <p class="modal-err" id="updErr" role="alert"></p>
+      <div class="modal-row"><button class="primary" id="updGo" type="button" hidden>Pasang update</button><button class="btn" type="button" data-close>Tutup</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- dialog ganti password / hapus akun (id "acpw*": jangan sampai sama dengan dialog password PC di atas) -->
+<div class="modal" id="acpwModal" hidden>
+  <form class="modal-box" id="acpwForm" novalidate>
+    <div class="modal-band"><h2 id="acpwTitle">Ganti password akun</h2></div>
+    <div class="modal-body">
+      <p id="acpwSub"></p>
+      <p class="note old-pcs" hidden></p>
+      <label class="fld"><small>Password akun sekarang</small><input id="acpwOld" type="password" autocomplete="current-password"></label>
+      <label class="fld"><small>Password baru (minimal 12 karakter)</small><input id="acpwNew" type="password" autocomplete="new-password"></label>
+      <label class="fld"><small>Ulangi password baru</small><input id="acpwNew2" type="password" autocomplete="new-password"></label>
+      <p class="modal-err" id="acpwErr" role="alert"></p>
+      <div class="modal-row"><button class="primary" id="acpwGo" type="submit">Simpan</button><button type="button" class="btn" data-close>Batal</button><button class="link" id="acpwForgot" type="button">Lupa password?</button></div>
+    </div>
+  </form>
+</div>
+
+<!-- dialog persetujuan sambungan masuk -->
+<div class="modal" id="apModal" hidden>
+  <form class="modal-box" id="apForm" autocomplete="off">
+    <div class="modal-band"><h2 id="apTitle">Ada yang ingin meremote PC ini</h2></div>
+    <div class="modal-body">
+      <p id="apText"></p>
+      <p class="muted" id="apLeft"></p>
+      <div class="modal-row">
+        <button class="primary" id="apAllow" type="button">Izinkan</button>
+        <button class="btn" id="apView" type="button">Lihat saja</button>
+        <button class="btn danger-txt" id="apDeny" type="button">Tolak</button>
+      </div>
+    </div>
+  </form>
+</div>
+
+<!-- dialog peluncur cepat -->
+<div class="modal" id="qlModal" hidden>
+  <form class="modal-box" id="qlForm" autocomplete="off">
+    <div class="modal-band"><h2>Tambah ke Peluncur Cepat</h2></div>
+    <div class="modal-body">
+      <p>Dibuka di PC remote setelah tersambung. Bisa nama program (notepad), path .exe, folder, atau URL.</p>
+      <label class="fld"><small>Nama</small><input id="qlName" placeholder="mis. Discord" required></label>
+      <label class="fld"><small>Program, path, atau URL</small><input id="qlTarget" spellcheck="false" required></label>
+      <div class="modal-row"><button class="primary" type="submit">Simpan</button><button type="button" class="btn" data-close>Batal</button></div>
+    </div>
+  </form>
+</div>
+
+<!-- dialog ganti nama -->
+<div class="modal" id="rnModal" hidden>
+  <form class="modal-box" id="rnForm" autocomplete="off">
+    <div class="modal-band"><h2>Ganti nama</h2></div>
+    <div class="modal-body">
+      <label class="fld-l" for="rnInput">Nama perangkat</label>
+      <span class="clr-wrap"><input id="rnInput" maxlength="40"><button class="clr" id="rnClear" type="button" title="Kosongkan" aria-label="Kosongkan"><svg aria-hidden="true"><use href="#i-x"/></svg></button></span>
+      <div class="fld-hint"><span>Maksimal 40 karakter</span><span id="rnCount">0/40</span></div>
+      <div class="modal-row"><button class="primary" type="submit">Simpan</button><button type="button" class="btn" data-close>Batal</button></div>
+    </div>
+  </form>
+</div>
+
+<!-- dialog hub / TURN (Pengaturan › Jaringan) -->
+<div class="modal" id="netModal" hidden>
+  <form class="modal-box" id="netForm" autocomplete="off">
+    <div class="modal-band"><h2 id="netTitle">Hub publik</h2></div>
+    <div class="modal-body">
+      <p id="netText"></p>
+      <label class="fld"><small>Alamat</small><input id="netInput" spellcheck="false" aria-describedby="netText netErr"></label>
+      <p class="fld-err" id="netErr" role="alert" hidden></p>
+      <div class="modal-row"><button class="primary" type="submit">Simpan</button><button type="button" class="btn" data-close>Batal</button></div>
+    </div>
+  </form>
+</div>
+
+<!-- dialog alat lainnya (ikon kotak di bar perangkat) -->
+<div class="modal" id="toolsModal" hidden>
+  <div class="modal-box tools-box">
+    <div class="modal-band"><h2>Alat lainnya</h2></div>
+    <div class="modal-body tools" id="toolsList">
+      <button data-pw="go" type="button"><svg aria-hidden="true"><use href="#i-remote"/></svg><span>Sambungkan</span><svg aria-hidden="true" class="t-chev"><use href="#i-right"/></svg></button>
+      <button data-pw="terminal" type="button"><svg aria-hidden="true"><use href="#i-term"/></svg><span>Buka terminal</span><svg aria-hidden="true" class="t-chev"><use href="#i-right"/></svg></button>
+      <button data-pw="lock" type="button"><svg aria-hidden="true"><use href="#i-lock"/></svg><span>Kunci layar</span><svg aria-hidden="true" class="t-chev"><use href="#i-right"/></svg></button>
+      <button data-pw="sleep" type="button"><svg aria-hidden="true"><use href="#i-moon"/></svg><span>Sleep</span><svg aria-hidden="true" class="t-chev"><use href="#i-right"/></svg></button>
+      <button data-pw="restart" type="button"><svg aria-hidden="true"><use href="#i-restart"/></svg><span>Restart</span><svg aria-hidden="true" class="t-chev"><use href="#i-right"/></svg></button>
+      <button data-pw="shutdown" type="button"><svg aria-hidden="true"><use href="#i-power"/></svg><span>Shutdown</span><svg aria-hidden="true" class="t-chev"><use href="#i-right"/></svg></button>
+      <div class="modal-row end"><button type="button" class="btn" data-close>Tutup</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- dialog detail perangkat -->
+<div class="modal" id="infoModal" hidden>
+  <div class="modal-box">
+    <div class="modal-band"><h2>Detail Perangkat</h2><button class="x" type="button" data-close title="Tutup" aria-label="Tutup"><svg aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="modal-body">
+      <div class="info-box"><div class="ib-row"><span>Nama</span><b id="ifName">…</b></div><div class="ib-act"><button class="btn" id="ifRename" type="button">Ganti nama</button></div></div>
+      <div class="info-box" id="ifRows"></div>
+      <div class="modal-row end"><button class="btn danger-txt" id="ifRemove" type="button">Hapus dari daftar</button></div>
+    </div>
+  </div>
+</div>
+
+<div id="session" hidden>
+  <div id="stage" tabindex="0" data-drop="Lepas file untuk dikirim ke remote">
+    <video id="video" autoplay playsinline muted disablepictureinpicture></video>
+    <div id="padCur" class="pad-cur" aria-hidden="true" hidden></div>
+    <div id="secureNote" class="secure-note" role="alert" hidden>
+      <svg aria-hidden="true"><use href="#s-shield"/></svg>
+      <div><b>PC remote sedang di layar kunci / UAC Windows</b><span id="secureText">FarGrip belum bisa menampilkan layar ini, jadi gambar berhenti. Masukkan PIN atau password langsung di PC itu.</span></div>
+    </div>
+    <div id="elevNote" class="secure-note" role="alert" hidden>
+      <svg aria-hidden="true"><use href="#s-shield"/></svg>
+      <div><b id="elevTitle">Jendela Administrator di depan</b><span id="elevText"></span></div>
+    </div>
+    <div id="stallNote" class="secure-note" role="status" hidden>
+      <svg><use href="#s-screen"/></svg>
+      <div><b>Belum ada gambar baru dari PC itu</b><span id="stallText"></span></div>
+    </div>
+    <div id="awayNote" class="secure-note" role="status" hidden>
+      <svg aria-hidden="true"><use href="#i-moon"/></svg>
+      <div><b>PC itu ditinggal 15 menit</b><span id="awayText"></span></div>
+    </div>
+    <audio id="audio" autoplay></audio>
+    <div id="waiting" class="waiting">Menunggu gambar…</div>
+  </div>
+  <div id="termWrap" class="term-wrap" hidden><div id="termBox" class="term-box"></div><div id="termWait" class="waiting">Membuka terminal…</div></div>
+
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="s-cc" viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="5.5" rx="2.75" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="14.7" cy="6.25" r="1.4" fill="currentColor"/><rect x="2.5" y="11" width="15" height="5.5" rx="2.75" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="5.3" cy="13.75" r="1.4" fill="currentColor"/></symbol>
+    <symbol id="s-quality" viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7.2" cy="8" r="1.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 14.5l4.2-3.7 3 2.5 2.6-2 3.7 3.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-shield" viewBox="0 0 20 20"><path d="M10 2.5l6 2.3v4.6c0 3.7-2.5 6.6-6 8.1-3.5-1.5-6-4.4-6-8.1V4.8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M7.4 10l1.8 1.8 3.4-3.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-screen" viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 16.5h6M10 13.5v3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-next" viewBox="0 0 20 20"><rect x="2.5" y="4" width="10.5" height="8" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 15.5h6.5M15 13l2.5 2.5-2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-pointer" viewBox="0 0 20 20"><path d="M5 2.8l10 7.4-4.6.9 2.6 5-2 1-2.6-5L5 15.3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-keys" viewBox="0 0 20 20"><rect x="2" y="5" width="16" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 8.5h.01M8.5 8.5h.01M11.5 8.5h.01M14.5 8.5h.01M6.5 12h7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-turn" viewBox="0 0 20 20"><rect x="2.5" y="8" width="15" height="9" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 5.2a5.6 5.6 0 018.2-.4M14.6 2.4v2.8h-2.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-desk" viewBox="0 0 20 20"><rect x="2.5" y="4" width="15" height="12" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 7.5h.01M5.5 10.5h.01M5.5 13.2h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-wins" viewBox="0 0 20 20"><path d="M3 4.5h8v5H3zM13.5 4.5H17v5h-3.5zM3 12h4v4H3zM9.5 12H17v4H9.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-eye" viewBox="0 0 20 20"><path d="M2.5 10S5.2 5 10 5s7.5 5 7.5 5-2.7 5-7.5 5-7.5-5-7.5-5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="10" r="2.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-clip" viewBox="0 0 20 20"><rect x="4.5" y="3.5" width="11" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M7.5 3.5h5v2.2h-5zM7.5 9.5h5M7.5 12.5h3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-file" viewBox="0 0 20 20"><path d="M2.5 5.5a1.5 1.5 0 011.5-1.5h3.5l1.6 1.8H16a1.5 1.5 0 011.5 1.5v7.2a1.5 1.5 0 01-1.5 1.5H4a1.5 1.5 0 01-1.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 11.2h5M11 9.2l2 2-2 2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-sound" viewBox="0 0 20 20"><path d="M3 8h3l4-3.5v11L6 12H3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M13 7.2a4 4 0 010 5.6M15.3 5a7 7 0 010 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-mic" viewBox="0 0 20 20"><path d="M10 2.8a2.3 2.3 0 012.3 2.3v4.4a2.3 2.3 0 01-4.6 0V5.1A2.3 2.3 0 0110 2.8zM5 9.3a5 5 0 0010 0M10 14.3v3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-cam" viewBox="0 0 20 20"><path d="M3.8 5.5h7.6a1.3 1.3 0 011.3 1.3v6.4a1.3 1.3 0 01-1.3 1.3H3.8a1.3 1.3 0 01-1.3-1.3V6.8a1.3 1.3 0 011.3-1.3zM12.7 8.8l4.8-2.6v7.6l-4.8-2.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-power" viewBox="0 0 20 20"><path d="M10 2.8v6.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 5.4a6.2 6.2 0 108 0" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-chart" viewBox="0 0 20 20"><path d="M3 16.5h14M5.5 13.5V9M10 13.5V5M14.5 13.5v-6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-full" viewBox="0 0 20 20"><path d="M3 7.5V3h4.5M12.5 3H17v4.5M17 12.5V17h-4.5M7.5 17H3v-4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-quit" viewBox="0 0 20 20"><path d="M8 3.5H4.5a1 1 0 00-1 1v11a1 1 0 001 1H8M12.5 6.5L16 10l-3.5 3.5M16 10H7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-right" viewBox="0 0 20 20"><path d="M8 5.5l4.5 4.5L8 14.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-folder" viewBox="0 0 20 20"><path d="M2.5 5.5a1.5 1.5 0 011.5-1.5h3.5l1.6 1.8H16a1.5 1.5 0 011.5 1.5v7.2a1.5 1.5 0 01-1.5 1.5H4a1.5 1.5 0 01-1.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-doc" viewBox="0 0 20 20"><path d="M5.5 2.5h6l3.5 3.5v10.5a1 1 0 01-1 1h-8.5a1 1 0 01-1-1v-13a1 1 0 011-1zM11.5 2.5V6h3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-drive" viewBox="0 0 20 20"><rect x="2.5" y="6" width="15" height="8" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 10h.01M14.5 10h-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-up" viewBox="0 0 20 20"><path d="M10 15.5V4.5M5.5 9L10 4.5 14.5 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-home" viewBox="0 0 20 20"><path d="M3.5 9L10 3.5 16.5 9v7a1 1 0 01-1 1h-11a1 1 0 01-1-1z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-refresh" viewBox="0 0 20 20"><path d="M15.5 10a5.5 5.5 0 11-1.6-3.9M15.5 3.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-plus" viewBox="0 0 20 20"><path d="M10 4.5v11M4.5 10h11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-arr" viewBox="0 0 20 20"><path d="M4.5 10h11M11 5.5l4.5 4.5-4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-x" viewBox="0 0 20 20"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-check" viewBox="0 0 20 20"><path d="M4.5 10.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-panah" viewBox="0 0 24 24"><path d="M3 2v17.2l4.7-4.4 3 7 3.3-1.4-3-6.9h6.4z" fill="#fff" stroke="#000" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+    <symbol id="s-tiang" viewBox="0 0 24 24"><path d="M8 3h3l1 1 1-1h3M8 21h3l1-1 1 1h3M12 4v16" fill="none" stroke="#fff" stroke-width="4"/><path d="M8 3h3l1 1 1-1h3M8 21h3l1-1 1 1h3M12 4v16" fill="none" stroke="#000" stroke-width="1.6"/></symbol>
+  </svg>
+
+  <div id="fm" class="fm" hidden role="dialog" aria-modal="true" aria-labelledby="fmTitle">
+    <div class="fm-box">
+      <header class="fm-head"><h2 id="fmTitle">Transfer file</h2><span class="fm-hint">Klik dua kali file untuk memindahkannya ke sisi seberang, atau seret antarpanel. Esc menutup.</span>
+        <button class="fm-x" id="fmClose" type="button" aria-label="Tutup"><svg aria-hidden="true"><use href="#s-x"/></svg></button></header>
+      <div class="fm-panes">
+      <section class="fm-pane" id="fmL" aria-label="PC ini">
+        <div class="fm-ph"><svg aria-hidden="true"><use href="#s-screen"/></svg><b class="fm-title">PC ini</b><span class="fm-note"></span></div>
+        <div class="fm-nav">
+          <button class="fm-up" type="button" title="Folder di atas" aria-label="Folder di atas"><svg aria-hidden="true"><use href="#s-up"/></svg></button>
+          <button class="fm-home" type="button" title="Drive &amp; folder umum" aria-label="Drive dan folder umum"><svg aria-hidden="true"><use href="#s-home"/></svg></button>
+          <input class="fm-path" type="text" spellcheck="false" autocomplete="off" aria-label="Folder PC ini">
+          <button class="fm-ref" type="button" title="Muat ulang" aria-label="Muat ulang"><svg aria-hidden="true"><use href="#s-refresh"/></svg></button>
+          <button class="fm-new" type="button" title="Folder baru" aria-label="Folder baru"><svg aria-hidden="true"><use href="#s-plus"/></svg></button>
+        </div>
+        <div class="fm-list" tabindex="0" role="listbox" aria-multiselectable="true" aria-label="Isi folder PC ini"></div>
+        <div class="fm-foot"><span class="fm-info"></span></div>
+      </section>
+        <div class="fm-mid">
+          <button id="fmSend" class="fm-go" type="button" title="Kirim yang dipilih di PC ini ke folder PC remote"><span class="fm-lab">Kirim</span><svg aria-hidden="true" class="fm-arr"><use href="#s-arr"/></svg></button>
+          <button id="fmGet" class="fm-go" type="button" title="Ambil yang dipilih di PC remote ke folder PC ini"><svg aria-hidden="true" class="fm-arr back"><use href="#s-arr"/></svg><span class="fm-lab">Ambil</span></button>
+        </div>
+      <section class="fm-pane" id="fmR" aria-label="PC remote">
+        <div class="fm-ph"><svg aria-hidden="true"><use href="#s-screen"/></svg><b class="fm-title">PC remote</b><span class="fm-note"></span></div>
+        <div class="fm-nav">
+          <button class="fm-up" type="button" title="Folder di atas" aria-label="Folder di atas"><svg aria-hidden="true"><use href="#s-up"/></svg></button>
+          <button class="fm-home" type="button" title="Drive &amp; folder umum" aria-label="Drive dan folder umum"><svg aria-hidden="true"><use href="#s-home"/></svg></button>
+          <input class="fm-path" type="text" spellcheck="false" autocomplete="off" aria-label="Folder PC remote">
+          <button class="fm-ref" type="button" title="Muat ulang" aria-label="Muat ulang"><svg aria-hidden="true"><use href="#s-refresh"/></svg></button>
+          <button class="fm-new" type="button" title="Folder baru" aria-label="Folder baru"><svg aria-hidden="true"><use href="#s-plus"/></svg></button>
+        </div>
+        <div class="fm-list" tabindex="0" role="listbox" aria-multiselectable="true" aria-label="Isi folder PC remote"></div>
+        <div class="fm-foot"><span class="fm-info"></span></div>
+      </section>
+      </div>
+      <div class="fm-queue" id="fmQueue" hidden>
+        <span class="fm-qtext" id="fmQText"></span>
+        <div class="fm-bar"><i id="fmQBar"></i></div>
+        <button id="fmCancel" type="button">Batal</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="bar" class="sbar">
+    <div class="sb-host"><span class="sb-logo" aria-hidden="true"></span><span class="sb-tab"><svg aria-hidden="true"><use href="#s-screen"/></svg><span id="hostName" class="hostname">…</span></span><span id="badge" class="badge">…</span><span id="privBadge" class="badge priv" hidden><svg aria-hidden="true"><use href="#s-shield"/></svg><span></span></span></div>
+    <div class="sb-right">
+      <button id="lendSign" class="cc-btn lend-sign" type="button" hidden><svg id="lendSignMic" aria-hidden="true"><use href="#s-mic"/></svg><svg id="lendSignCam" aria-hidden="true"><use href="#s-cam"/></svg></button>
+      <button id="bFile" class="cc-btn" type="button" title="Kirim dan ambil file"><svg aria-hidden="true"><use href="#s-file"/></svg>Transfer file</button>
+      <button id="ccBtn" class="cc-btn" type="button" aria-haspopup="menu" aria-expanded="false"><svg aria-hidden="true"><use href="#s-cc"/></svg><svg class="hp-only" aria-hidden="true"><use href="#s-x"/></svg>Pusat Kontrol</button>
+      <div id="ccMenu" class="cmenu" role="menu" hidden>
+        <!-- HP: panel dari kanan. touch.js memindahkan nama PC, Transfer file, dan beberapa tombol menu ke sini -->
+        <div id="cpHead" class="cp-head hp-only"></div>
+        <div id="cpTiles" class="cp-tiles hp-only"><button id="bLand" class="cm cm-act cm-tog droid-only" type="button"><svg aria-hidden="true"><use href="#s-turn"/></svg><span>Selalu mendatar</span></button></div>
+        <div id="cpRail" class="cp-rail hp-only">
+          <button id="bKeys" class="cm" type="button"><svg aria-hidden="true"><use href="#s-keys"/></svg><span>Keyboard</span></button>
+          <button data-combo="MetaLeft,KeyD" class="cm" type="button"><svg aria-hidden="true"><use href="#s-desk"/></svg><span>Desktop</span></button>
+          <button data-combo="MetaLeft,Tab" class="cm" type="button"><svg aria-hidden="true"><use href="#s-wins"/></svg><span>Semua jendela</span></button>
+        </div>
+        <div class="cp-seg hp-only"><button id="bTouch" type="button">Sentuh langsung</button><button id="bPad" type="button">Trackpad</button></div>
+        <div class="cm-item">
+          <button class="cm" type="button"><svg aria-hidden="true"><use href="#s-quality"/></svg><span>Kualitas gambar</span><svg aria-hidden="true" class="cm-arrow"><use href="#s-right"/></svg></button>
+          <div class="cm-sub cm-wide">
+            <div id="qcModeBox" hidden><h3>Mode</h3><div class="qchips" id="qcMode"></div></div>
+            <h3>Bitrate</h3><div class="qchips" id="qcBitrate"></div>
+            <p class="cm-note">Angkanya batas tertinggi. Bila jaringannya tidak muat, bitrate turun sendiri. Di atas 100 Mbps butuh jaringan gigabit di kedua PC.</p>
+            <h3>FPS</h3><div class="qchips" id="qcFps"></div>
+            <h3>Resolusi</h3><div class="qchips" id="qcRes"></div>
+          </div>
+        </div>
+        <div class="cm-item">
+          <button class="cm" type="button"><svg aria-hidden="true"><use href="#s-screen"/></svg><span id="scrLabel">Layar 1</span><svg aria-hidden="true" class="cm-arrow"><use href="#s-right"/></svg></button>
+          <div class="cm-sub">
+            <div id="mScreen" class="cm-list"></div>
+          </div>
+        </div>
+        <button id="bNextScr" class="cm cm-act" type="button" hidden><svg aria-hidden="true"><use href="#s-next"/></svg><span>Pindah ke layar berikutnya</span></button>
+        <div class="cm-item no-hp">
+          <button class="cm" type="button"><svg aria-hidden="true"><use href="#s-pointer"/></svg><span>Mode kendali</span><svg aria-hidden="true" class="cm-arrow"><use href="#s-right"/></svg></button>
+          <div class="cm-sub">
+            <button id="bView" class="cm cm-act cm-tog" type="button"><svg class="hp-only" aria-hidden="true"><use href="#s-eye"/></svg><span>Mode lihat saja</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+            <button id="bGame" class="cm cm-act cm-tog" type="button" title="Mouse dikunci ke layar remote (untuk game). Esc untuk lepas."><span>Mode game</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+            <button id="bKbd" class="cm cm-act" type="button"><span>Keyboard layar (HP/tablet)</span></button>
+          </div>
+        </div>
+        <div class="cm-item">
+          <button class="cm" type="button"><svg aria-hidden="true"><use href="#s-keys"/></svg><span>Tombol pintas</span><svg aria-hidden="true" class="cm-arrow"><use href="#s-right"/></svg></button>
+          <div class="cm-sub">
+            <button data-combo="MetaLeft" class="cm" type="button"><span>Win</span></button>
+            <button data-combo="ControlLeft,AltLeft,Delete" class="cm" type="button"><span>Ctrl+Alt+Delete</span><kbd>butuh layanan</kbd></button>
+            <button data-combo="AltLeft,Tab" class="cm" type="button"><span>Alt+Tab</span></button>
+            <button data-combo="ControlLeft,ShiftLeft,Escape" class="cm" type="button"><span>Task Manager</span><kbd>Ctrl+Shift+Esc</kbd></button>
+            <button data-combo="MetaLeft,KeyD" class="cm" type="button"><span>Tampilkan desktop</span><kbd>Win+D</kbd></button>
+            <button data-combo="PrintScreen" class="cm" type="button"><span>Print Screen</span></button>
+            <button data-combo="MetaLeft,ShiftLeft,KeyS" data-web class="cm" type="button"><span>Potong layar</span><kbd>Win+Shift+S</kbd></button>
+            <button data-combo="ControlLeft,KeyT" data-web class="cm" type="button"><span>Tab baru</span><kbd>Ctrl+T</kbd></button>
+            <button data-combo="ControlLeft,KeyW" data-web class="cm" type="button"><span>Tutup tab</span><kbd>Ctrl+W</kbd></button>
+            <button data-combo="ControlLeft,ShiftLeft,KeyT" data-web class="cm" type="button"><span>Buka lagi tab</span><kbd>Ctrl+Shift+T</kbd></button>
+            <button data-combo="ControlLeft,KeyN" data-web class="cm" type="button"><span>Jendela baru</span><kbd>Ctrl+N</kbd></button>
+            <button id="bCombo" class="cm" type="button"><span>Kombinasi lain…</span></button>
+          </div>
+        </div>
+        <button id="bClipSync" class="cm cm-act cm-tog on" type="button" title="Salin di satu PC, tempel di PC lainnya: teks, gambar, dan file"><svg aria-hidden="true"><use href="#s-clip"/></svg><span>Sinkronkan clipboard</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+        <button id="bFetch" title="Buka dialog pilih file di layar PC remote, lalu file itu diunduh ke perangkat ini" class="cm cm-act" type="button"><svg aria-hidden="true"><use href="#s-file"/></svg><span>Ambil file dari PC remote</span></button>
+        <button id="bSound" class="cm cm-act cm-tog on" type="button"><svg aria-hidden="true"><use href="#s-sound"/></svg><span>Suara</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+        <button id="bLend" class="cm cm-act" type="button" title="Bicara di sini, terdengar di program PC remote"><svg aria-hidden="true"><use href="#s-mic"/></svg><span>Mikrofon &amp; kamera</span></button>
+        <div class="cm-item">
+          <button class="cm" type="button"><svg aria-hidden="true"><use href="#s-shield"/></svg><span>Keamanan</span><svg aria-hidden="true" class="cm-arrow"><use href="#s-right"/></svg></button>
+          <div class="cm-sub cm-sec">
+            <button id="bLockAfter" class="cm cm-act cm-tog" type="button" title="Windows di PC remote dikunci begitu sesi ini berakhir"><span>Kunci PC remote setelah sesi</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+            <div class="cm-item">
+              <button class="cm" type="button"><span>Mode privasi PC remote</span><svg aria-hidden="true" class="cm-arrow"><use href="#s-right"/></svg></button>
+              <div class="cm-sub">
+                <button id="bPrivNone" class="cm cm-act cm-tog on" type="button"><span>Tidak ada</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+                <button id="bPrivBlack" class="cm cm-act cm-tog" type="button" title="Semua monitor PC remote ditutup hitam, dan keyboard serta mouse di sana diblokir. Monitornya tetap menyala; menu Start dan notifikasi Windows masih bisa terlihat di sana. Pintasan darurat di PC remote, yang tidak tertulis di layarnya: Ctrl+Alt+Shift+F12."><span>Gelapkan layar</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+                <button id="bPrivOff" class="cm cm-act cm-tog" type="button" title="Monitor PC remote sungguh dimatikan, dan keyboard serta mouse di sana diblokir. Dari sini PC-nya tetap terlihat dan bisa dipakai. Untuk layar laptop dan monitor DisplayPort perlu layar virtual, yang dipasang sekali dari sini. Pintasan darurat di PC remote, yang menyalakannya lagi: Ctrl+Alt+Shift+F12."><span>Matikan layar</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+                <button id="bPrivCustom" class="cm cm-act cm-tog" type="button"><span>Atur overlay…</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+                <hr>
+                <h3>Setelah sesi selesai</h3>
+                <button data-after="" class="cm cm-act cm-tog" type="button"><span>Layarnya terbuka lagi</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+                <button data-after="keep" class="cm cm-act cm-tog" type="button" title="Layar privasi PC remote tidak dibuka waktu sesinya selesai atau putus, dan keyboard serta mouse di sana tetap diblokir. Yang membukanya: &quot;Tidak ada&quot; di sesi berikutnya, Ctrl+Alt+Shift+F12 di PC remote, atau PC itu dimulai ulang. Bila &quot;Kunci PC remote setelah sesi&quot; menyala, PC-nya dikunci begitu layarnya dibuka."><span>Tetap menyala</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+                <button data-after="touch" class="cm cm-act cm-tog" type="button" title="Sesudah sesinya selesai, siapa pun yang mengetik atau mengklik di PC remote membuka layarnya lagi. Menggerakkan mouse saja tidak. Bila &quot;Kunci PC remote setelah sesi&quot; menyala, yang muncul layar kunci Windows, bukan desktopnya."><span>Tetap menyala sampai disentuh</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+              </div>
+            </div>
+            <div class="cm-item">
+              <button class="cm" type="button"><span>Putus otomatis saat idle</span><span class="cm-val" id="idleVal">Tidak pernah</span><svg aria-hidden="true" class="cm-arrow"><use href="#s-right"/></svg></button>
+              <div class="cm-sub" id="idleSub">
+              <button data-idle="0" class="cm cm-act cm-tog" type="button"><span>Tidak pernah</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+              <button data-idle="5" class="cm cm-act cm-tog" type="button"><span>5 menit</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+              <button data-idle="10" class="cm cm-act cm-tog" type="button"><span>10 menit</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+              <button data-idle="15" class="cm cm-act cm-tog" type="button"><span>15 menit</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+              <button data-idle="30" class="cm cm-act cm-tog" type="button"><span>30 menit</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+              <button data-idle="60" class="cm cm-act cm-tog" type="button"><span>1 jam</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+              </div>
+            </div>
+            <button id="bHostMute" class="cm cm-act cm-tog" type="button"><span>Bisukan PC remote</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+            <p class="cm-note" id="hostMuteNote" hidden>PC remote sedang dibisukan. Matikan untuk mengembalikan suaranya.</p>
+            <button id="bMuteRestore" class="cm cm-act cm-tog on" type="button"><span>Kembalikan suara setelah sesi</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+          </div>
+        </div>
+        <div class="cm-item">
+          <button class="cm" type="button"><svg aria-hidden="true"><use href="#s-power"/></svg><span>Daya PC remote</span><svg aria-hidden="true" class="cm-arrow"><use href="#s-right"/></svg></button>
+          <div class="cm-sub">
+            <button data-power="lock" class="cm" type="button"><span>Kunci PC</span></button>
+            <button data-power="restart" class="cm" type="button"><span>Restart</span></button>
+            <button data-power="shutdown" class="cm cm-danger" type="button"><span>Shutdown</span></button>
+          </div>
+        </div>
+        <button id="bStats" class="cm cm-act cm-tog" type="button"><svg aria-hidden="true"><use href="#s-chart"/></svg><span>Statistik koneksi</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+        <button id="bReport" class="cm cm-act" type="button" hidden><svg aria-hidden="true"><use href="#s-doc"/></svg><span>Lapor bug / saran</span></button>
+        <hr>
+        <button id="bFull" class="cm cm-act cm-tog" type="button"><svg aria-hidden="true"><use href="#s-full"/></svg><span>Layar penuh</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
+        <hr>
+        <button id="bQuit" class="cm cm-act cm-quit" type="button"><svg aria-hidden="true"><use href="#s-quit"/></svg><span>Putus remote</span></button>
+      </div>
+    </div>
+    <div class="sb-win">
+      <button id="wMin" type="button" title="Minimize" aria-label="Minimize">&#xE921;</button>
+      <button id="wMax" class="w-max" type="button" title="Maximize" aria-label="Maximize">&#xE922;</button>
+      <button id="wClose" class="close" type="button" title="Tutup" aria-label="Tutup">&#xE8BB;</button>
+    </div>
+    <input id="fileInput" type="file" multiple hidden>
+    <div hidden>
+      <select id="qMode">
+        <option value="" title="FPS sesuai pilihan. Bitrate mengikuti jaringan: naik selama kirimannya terbukti sampai, penuh lewat LAN atau jalur lain yang secepat LAN">Otomatis</option>
+        <option value="smooth" title="Gerakan lancar di jaringan jelek: 30 fps, data kecil, gambar sedikit lebih buram saat banyak gerakan">Mulus</option>
+        <option value="sharp" title="Gambar tajam dan FPS sesuai pilihan; butuh jaringan yang kuat">Tajam</option>
+      </select>
+      <select id="qBitrate">
+        <option value="0" title="Mengikuti mode dan jaringan. Mode Otomatis: lewat LAN mulai 30 Mbps lalu naik sampai yang berguna untuk gambarnya (lewat Wi-Fi rumah paling tinggi 55 Mbps), lewat internet mulai 4 Mbps lalu naik sampai 30 Mbps selama jaringannya terbukti sanggup; ke HP 30 Mbps lewat LAN dan ±7 Mbps lewat internet. Gambar yang ramai lewat internet bisa memakai sampai 14 GB sejam. Yang hemat data: mode Mulus, 1,5 sampai 4 Mbps. Tajam lewat internet: 10 Mbps">Otomatis</option>
+        <option value="10000">10 Mbps</option>
+        <option value="15000">15 Mbps</option><option value="20000">20 Mbps</option>
+        <option value="30000">30 Mbps</option><option value="50000">50 Mbps</option>
+        <option value="80000">80 Mbps</option><option value="100000">100 Mbps</option>
+        <option value="150000">150 Mbps</option><option value="200000">200 Mbps</option>
+        <option value="300000">300 Mbps</option><option value="500000">500 Mbps</option>
+      </select>
+      <select id="qFps"><option>30</option><option>60</option><option>90</option><option>120</option><option>144</option></select>
+      <select id="qRes">
+        <option value="0">Asli</option><option value="1920">1920</option><option value="1600">1600</option>
+        <option value="1280">1280</option><option value="960">960</option>
+      </select>
+      <button id="qApply" type="button">Terapkan</button>
+    </div>
+  </div>
+
+  <section id="lend" class="lend" role="dialog" aria-labelledby="lendTitle" tabindex="-1" hidden>
+    <header><h2 id="lendTitle">Mikrofon &amp; kamera</h2><button id="lendClose" class="fm-x" type="button" aria-label="Tutup"><svg aria-hidden="true"><use href="#s-x"/></svg></button></header>
+    <p>Kamu bicara di sini, dan program di PC remote mendengarnya.</p>
+    <p id="lendNote" class="lend-note" role="status" hidden></p>
+    <div class="lend-row">
+      <button id="lendMic" class="lend-sw" type="button" role="switch" aria-checked="false" aria-describedby="lendMicText"><svg aria-hidden="true"><use href="#s-mic"/></svg><span>Mikrofon perangkat ini</span><i aria-hidden="true"></i></button>
+      <p id="lendMicText"></p>
+      <button id="lendMicFix" class="lend-get" type="button" hidden></button>
+      <div id="lendMicGet" hidden>
+        <button id="lendMicPage" class="lend-get" type="button">Buka halaman VB-CABLE</button>
+        <details>
+          <summary>Cara memasangnya</summary>
+          <ol class="lend-steps">
+            <li>Unduh dari halaman yang terbuka di PC remote.</li>
+            <li>Ekstrak, klik kanan VBCABLE_Setup_x64, pilih Run as administrator, lalu Install Driver. Cukup sekali.</li>
+            <li>Mulai ulang PC remote kalau Windows memintanya.</li>
+            <li>Kembali ke sini. Kalau sudah terpasang, panel ini mengenalinya sendiri.</li>
+          </ol>
+        </details>
+      </div>
+      <p id="lendMicUse" class="lend-use" role="status" hidden></p>
+    </div>
+    <div class="lend-row">
+      <button id="lendCam" class="lend-sw" type="button" role="switch" aria-checked="false" aria-describedby="lendCamText"><svg aria-hidden="true"><use href="#s-cam"/></svg><span>Kamera perangkat ini</span><i aria-hidden="true"></i></button>
+      <p id="lendCamText"></p>
+      <button id="lendCamAdd" class="lend-get" type="button" hidden>Pasang di PC remote</button>
+      <div id="lendCamGet" hidden>
+        <button id="lendCamPage" class="lend-get" type="button">Buka halaman OBS Studio</button>
+        <details>
+          <summary>Cara memasangnya</summary>
+          <ol class="lend-steps">
+            <li>Unduh dari halaman yang terbuka di PC remote.</li>
+            <li>Pasang di sana, cukup sekali. OBS Studio tidak perlu dibuka.</li>
+            <li>Kembali ke sini. Kalau sudah terpasang, panel ini mengenalinya sendiri.</li>
+          </ol>
+        </details>
+      </div>
+      <p id="lendCamUse" class="lend-use" role="status" hidden></p>
+      <video id="lendOwn" autoplay playsinline muted disablepictureinpicture aria-label="Gambar kameramu" hidden></video>
+    </div>
+    <details id="lendMore" class="lend-row">
+      <summary>Pilih mikrofon dan kamera</summary>
+      <label>Mikrofon<select id="lendMicDev"></select></label>
+      <label>Kamera<select id="lendCamDev"></select></label>
+      <p id="lendDevHint" hidden>Pilihannya muncul sesudah mikrofon atau kamera pernah dinyalakan.</p>
+    </details>
+  </section>
+
+  <pre id="stats" class="stats" hidden></pre>
+  <div id="lockHint" class="lockhint" hidden>Klik layar untuk mengunci mouse · Esc untuk melepas</div>
+  <textarea id="kbd" class="kbd" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+  <div id="modBar" class="modbar" hidden>
+    <button type="button" data-mod="ControlLeft">Ctrl</button><button type="button" data-mod="AltLeft">Alt</button><button type="button" data-mod="ShiftLeft">Shift</button><button type="button" data-mod="MetaLeft">Win</button>
+    <button type="button" data-key="Escape">Esc</button><button type="button" data-key="Tab">Tab</button><button type="button" data-key="Delete">Del</button><button type="button" id="kPaste">Tempel</button>
+    <button type="button" data-key="ArrowLeft" aria-label="Panah kiri"><svg aria-hidden="true" class="a-l"><use href="#s-arr"/></svg></button><button type="button" data-key="ArrowUp" aria-label="Panah atas"><svg aria-hidden="true" class="a-u"><use href="#s-arr"/></svg></button><button type="button" data-key="ArrowDown" aria-label="Panah bawah"><svg aria-hidden="true" class="a-d"><use href="#s-arr"/></svg></button><button type="button" data-key="ArrowRight" aria-label="Panah kanan"><svg aria-hidden="true" class="a-r"><use href="#s-arr"/></svg></button>
+    <button type="button" data-key="Hide" aria-label="Tutup keyboard"><svg aria-hidden="true"><use href="#s-x"/></svg></button>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="i18n-dom.js"></script>
+<script src="pake.js"></script>
+<script src="acctauth.js"></script>
+<script src="pemandangan-data.js"></script>
+<script src="pemandangan.js"></script>
+<script src="app.js"></script>
+<script src="touch.js"></script>
+<script src="mickam.js"></script>
+<script src="term.js"></script>
+<script src="feedback.js"></script>
+<script src="qr.js"></script>
+<script src="shell.js"></script>
+<script src="webhub.js"></script>
+<script src="droid.js"></script>
+</body>
+</html>

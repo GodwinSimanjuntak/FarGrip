@@ -18,6 +18,7 @@
 - **Get a smooth picture,** 60 to 144 fps with a bitrate of up to 500 Mbps, and hear that PC's sound.
 - **Copy and paste both ways,** and send or fetch files during a session.
 - **Answer the Windows sign-in screen** and administrator prompts remotely.
+- **Hide what you are doing.** While you work, that PC's monitor can go black or show an animated scene, such as an aquarium or a sleeping cat, and its keyboard and mouse are blocked.
 - **Wake a PC from your phone** if it supports Wake-on-LAN and another FarGrip PC is on in the same network.
 
 Sessions are encrypted end to end, and the password of your PC is never sent, not even to the server. [How that works](https://fargrip.com/security)
@@ -36,13 +37,27 @@ Sessions are encrypted end to end, and the password of your PC is never sent, no
 
 The installer is not signed for Windows yet, so Windows may warn you about it. Download it only from fargrip.com.
 
-## Source code
+## Build it yourself
 
-The source code will be published here together with the next release. Until then this repository holds the licence and this page.
+You need Linux, [Go](https://go.dev/dl/) 1.21 or later (it fetches the exact version by itself), and NSIS for the installer (`apt install nsis`).
+
+```bash
+VERSION=1.0.0 ./build.sh
+```
+
+The results are in `dist/`: the Windows installer, a portable Windows app, and `fargrip-linux`, which is the server. The first build downloads ffmpeg and two other components and checks their hashes. The Android app is built with [android/build.sh](android/build.sh).
+
+Run the tests with `go test ./...`. The comments in the code are in Indonesian, and those that mention `rencana/` point to design notes that are not published.
+
+## Run your own server
+
+The server at fargrip.com is free to use, but you do not depend on it. Yours is a single file without dependencies: [how to set it up](docs/server.md).
 
 ## Licence
 
 FarGrip is free software under the [GNU General Public License, version 3.0](LICENSE). You may use it, study it, change it and share it. If you share a changed version, you have to share its source code under the same licence. It comes without any warranty.
+
+FarGrip is shipped with ffmpeg, OBS Virtual Camera, Virtual Display Driver and other open source work, each under its own licence: [all licence texts](web/lisensi.txt).
 
 Copyright (C) 2026 Godwin Nathaniel Simanjuntak (Preman Hosting)
 
@@ -50,4 +65,4 @@ Copyright (C) 2026 Godwin Nathaniel Simanjuntak (Preman Hosting)
 
 <support@fargrip.com>
 
-Found a security problem? Please send it by email instead of opening a public issue.
+Found a security problem? Please send it by email instead of opening a public issue: [how to report it](SECURITY.md).

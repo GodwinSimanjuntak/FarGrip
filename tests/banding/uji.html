@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="id">
+<meta charset="utf-8">
+<title>Uji banding</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+</style>
+<canvas id="c"></canvas>
+<script>
+// Dibuka penuh layar (F11) di PC yang diremote. Tiap gambar membawa nomornya, jamnya, dan apa yang sudah sampai dari mouse, sebagai kotak
+// hitam putih yang dibaca tests/banding dari layar pengontrol. Bentuknya sama dengan baca() di hitung.go. Empat kotak hijau = sudut halaman.
+const c = document.querySelector('#c'), g = c.getContext('2d', { alpha: false });
+const KOLOM = 16, BARIS = 3, X = 0.10, Y = 0.62, L = 0.80, T = 0.24;
+let W = 0, H = 0, teks = null, frame = 0, kanan = 0, klik = 0, geser = 0, lalu = 0;
+
+function crc8(b) {
+  let r = 0;
+  for (const x of b) { r ^= x; for (let i = 0; i < 8; i++) r = r & 128 ? (r << 1 ^ 7) & 255 : r << 1; }
+  return r;
+}
+function ukur() {
+  const d = devicePixelRatio || 1;
+  W = c.width = Math.round(innerWidth * d); H = c.height = Math.round(innerHeight * d);
+  // selembar tulisan dua kali tinggi layar, tanpa warna hijau; acaknya selalu sama
+  teks = document.createElement('canvas'); teks.width = W; teks.height = H * 2;
+  const t = teks.getContext('2d', { alpha: false }), baris = Math.max(18, Math.round(H / 38));
+  let n = 7;
+  const acak = () => (n = n * 16807 % 2147483647) / 2147483647;
+  t.fillStyle = '#f6f7f9'; t.fillRect(0, 0, W, H * 2);
+  for (let i = 0; i * baris < H * 2; i++) {
+    t.font = `${acak() < 0.15 ? 700 : 400} ${Math.round(baris * 0.62)}px Segoe UI, sans-serif`;
+    t.fillStyle = ['#1b1f27', '#1b1f27', '#444c5a', '#8a1f2d', '#1d3f8f'][Math.floor(acak() * 5)];
+    let s = '';
+    while (s.length < 170) s += 'abcdefghijklmnopqrstuvwxyz'.slice(Math.floor(acak() * 20)).slice(0, 2 + Math.floor(acak() * 6)) + ' ';
+    t.fillText(s, W * 0.03, (i + 0.8) * baris);
+  }
+}
+addEventListener('resize', ukur);
+addEventListener('pointermove', (e) => { kanan = e.clientX > innerWidth / 2 ? 1 : 0; });
+addEventListener('pointerdown', (e) => { e.preventDefault(); klik = klik + 1 & 15; });
+addEventListener('contextmenu', (e) => e.preventDefault());
+
+function gambar() {
+  requestAnimationFrame(gambar);
+  const ms = performance.now(), gerak = Math.floor(ms / 8000) % 2; // 8 detik diam, 8 detik menggulir
+  if (gerak) geser = (geser + (ms - lalu) * H * 0.0006) % H;
+  lalu = ms;
+  frame = frame + 1 & 4095;
+  g.drawImage(teks, 0, Math.round(geser), W, H, 0, 0, W, H);
+  const t = Math.floor(ms) & 0x3fffff;
+  const b = [frame & 255, frame >> 8 | (t & 15) << 4, t >> 4 & 255, t >> 12 & 255, t >> 20 | kanan << 2 | klik << 3 | gerak << 7];
+  b.push(crc8(b));
+  const x0 = W * X, y0 = H * Y, dx = W * L / KOLOM, dy = H * T / BARIS;
+  g.fillStyle = '#000'; g.fillRect(x0 - dx / 4, y0 - dy / 4, W * L + dx / 2, H * T + dy / 2);
+  g.fillStyle = '#fff';
+  for (let i = 0; i < 48; i++) if (b[i >> 3] >> (i & 7) & 1) g.fillRect(Math.round(x0 + (i % KOLOM) * dx), Math.round(y0 + Math.floor(i / KOLOM) * dy), Math.ceil(dx), Math.ceil(dy));
+  const s = Math.round(H * 0.035);
+  g.fillStyle = '#00d000';
+  for (const [x, y] of [[0, 0], [W - s, 0], [0, H - s], [W - s, H - s]]) g.fillRect(x, y, s, s);
+}
+ukur();
+requestAnimationFrame(gambar);
+</script>
+</html>

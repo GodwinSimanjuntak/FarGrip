@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Admin FarGrip</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%231D5BD8'/%3E%3Cg fill='none' stroke='%23fff' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M44.6 18.9A18.5 18.5 0 1 0 30.85 50.5' stroke-width='7.5'/%3E%3Cpath d='M30.5 22.5l23 9-10 4-4 10z' fill='%23fff' stroke-width='2.6'/%3E%3C/g%3E%3C/svg%3E">
+<script src="theme.js"></script>
+<link rel="preload" href="hanken.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="shell.css">
+<link rel="stylesheet" href="admin.css">
+</head>
+<body class="admin-body">
+<div class="admin" id="admin">
+  <header class="ad-top">
+    <div class="ad-brand">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#1D5BD8"/><g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round"><path d="M44.6 18.9A18.5 18.5 0 1 0 30.85 50.5" stroke-width="7.5"/><path d="M30.5 22.5l23 9-10 4-4 10z" fill="#fff" stroke-width="2.6"/></g></svg>
+      <span>FarGrip</span><span class="ad-tag">Admin</span>
+    </div>
+    <nav class="ad-tabs" id="adTabs" aria-label="Bagian" hidden>
+      <button type="button" class="ad-tab on" data-tab="laporan">Laporan <span class="ad-badge" id="adOpenCount" hidden></span></button>
+      <button type="button" class="ad-tab" data-tab="diagnostik">Diagnostik</button>
+    </nav>
+    <div class="ad-who" id="adWho" hidden>
+      <span id="adWhoEmail"></span>
+      <button type="button" class="btn sm" id="adLogout">Keluar</button>
+    </div>
+  </header>
+
+  <main class="ad-main">
+    <section class="ad-login" id="adLogin" hidden>
+      <form class="ad-card ad-login-card" id="adLoginForm" novalidate>
+        <h1>Masuk sebagai admin</h1>
+        <p class="ad-sub">Pakai akun FarGrip yang terdaftar di <code>-admin</code> hub ini.</p>
+        <label class="ad-fld"><span>Email</span><input id="adEmail" type="email" autocomplete="username" required></label>
+        <label class="ad-fld"><span>Password</span><input id="adPw" type="password" autocomplete="current-password" required></label>
+        <p class="ad-err" id="adLoginErr" role="alert"></p>
+        <button type="submit" class="primary" id="adLoginGo">Masuk</button>
+      </form>
+    </section>
+
+    <section class="ad-view" id="vLaporan" hidden>
+      <div class="ad-bar">
+        <div class="ad-seg" id="adFilter" role="group" aria-label="Saring laporan">
+          <button type="button" data-f="open" class="on">Belum selesai <span></span></button>
+          <button type="button" data-f="bug">Bug <span></span></button>
+          <button type="button" data-f="saran">Saran <span></span></button>
+          <button type="button" data-f="all">Semua <span></span></button>
+        </div>
+        <input type="search" id="adSearch" class="ad-search" placeholder="Cari teks, nomor, atau versi" aria-label="Cari laporan">
+        <button type="button" class="btn sm" id="adReload">Muat ulang</button>
+      </div>
+      <div class="ad-split" id="adSplit">
+        <div class="ad-list" id="adList" aria-label="Daftar laporan"></div>
+        <article class="ad-detail" id="adDetail" aria-live="polite">
+          <p class="ad-empty">Pilih laporan di sebelah kiri.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="ad-view" id="vDiagnostik" hidden>
+      <div class="ad-bar">
+        <div class="ad-seg" id="adRange" role="group" aria-label="Rentang waktu">
+          <button type="button" data-d="7" class="on">7 hari</button>
+          <button type="button" data-d="30">30 hari</button>
+          <button type="button" data-d="90">90 hari</button>
+        </div>
+        <span class="ad-note">Hanya dari PC yang mengizinkan pengiriman data diagnostik.</span>
+      </div>
+      <p class="ad-err" id="adDiagErr" role="alert"></p>
+      <div class="ad-diag" id="adDiag">
+        <div class="ad-tiles">
+          <div class="ad-tile"><span class="ad-tile-l">PC aktif</span><strong id="tInstalls">–</strong></div>
+          <div class="ad-tile"><span class="ad-tile-l">Crash</span><strong id="tCrashes">–</strong></div>
+          <div class="ad-tile"><span class="ad-tile-l">Sambungan gagal</span><strong id="tFails">–</strong></div>
+          <div class="ad-tile"><span class="ad-tile-l">Sesi selesai</span><strong id="tSessions">–</strong></div>
+        </div>
+        <div class="ad-card">
+          <h2>PC aktif per hari</h2>
+          <div class="ad-chart" id="adDaily"></div>
+          <details class="ad-table-view">
+            <summary>Tabel harian</summary>
+            <table class="ad-table" id="adDailyTable"></table>
+          </details>
+        </div>
+        <div class="ad-grid">
+          <div class="ad-card"><h2>Crash aplikasi</h2><div id="adCrashes"></div></div>
+          <div class="ad-card"><h2>Galat tampilan</h2><div id="adJs"></div></div>
+          <div class="ad-card"><h2>Alasan sambungan gagal</h2><div id="adFails"></div></div>
+          <div class="ad-card"><h2>Versi terpasang</h2><div id="adVersions"></div></div>
+          <div class="ad-card ad-wide"><h2>Kualitas sesi per jalur (median)</h2><table class="ad-table" id="adSessions"></table></div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <div class="ad-tip" id="adTip" role="tooltip" hidden></div>
+</div>
+<script src="acctauth.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>

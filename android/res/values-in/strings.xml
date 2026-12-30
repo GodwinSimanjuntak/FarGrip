@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="session_channel">Sesi remote</string>
+    <string name="session_on">Tersambung ke %1$s</string>
+    <string name="session_back">Ketuk untuk kembali ke sesinya</string>
+    <string name="session_end">Putuskan</string>
+    <string name="old_title">Perbarui %1$s</string>
+    <string name="old_text">FarGrip butuh %1$s yang lebih baru (versi %2$d ke atas; di HP ini versi %3$d). Perbarui di Play Store, lalu buka FarGrip lagi.</string>
+    <string name="old_update">Perbarui</string>
+    <string name="old_try">Coba saja</string>
+    <string name="none_text">FarGrip butuh Android System WebView, dan di HP ini tidak ada atau dimatikan.</string>
+</resources>

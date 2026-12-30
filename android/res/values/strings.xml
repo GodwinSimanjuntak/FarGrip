@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">FarGrip</string>
+    <string name="session_channel">Remote session</string>
+    <string name="session_on">Connected to %1$s</string>
+    <string name="session_back">Tap to return to the session</string>
+    <string name="session_end">Disconnect</string>
+    <string name="old_title">Update %1$s</string>
+    <string name="old_text">FarGrip needs a newer version of %1$s (version %2$d or later; this phone has %3$d). Update it in the Play Store, then open FarGrip again.</string>
+    <string name="old_update">Update</string>
+    <string name="old_try">Try anyway</string>
+    <string name="none_text">FarGrip needs Android System WebView, and this phone doesn\'t have it or it\'s turned off.</string>
+</resources>

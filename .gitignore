@@ -1,0 +1,26 @@
+# biner hasil build (build.ps1)
+*.exe
+fargrip-linux
+rsrc_windows_amd64.syso
+
+# data akun server uji dan kredensial lokal
+dev-data/
+dev-akun-contoh.md
+
+/fargrip
+
+# hasil build.sh
+dist/
+
+# exe portable: ffmpeg terkompres untuk build tag ffembed (build.sh)
+ffembed/
+
+# kamera virtual OBS untuk build tag kameraembed (build.sh)
+kameraembed/
+
+# layar virtual untuk build tag layarembed (build.sh)
+layarembed/
+
+# APK Android (android/build.sh)
+android/build/
+android/out/

@@ -1,0 +1,27 @@
+# Entri web/i18n-en-host.js yang tidak lagi ada di kode Go, tapi masih dikirim host atau hub versi lama (i18n_host_test.go).
+# Satu entri per baris: kalimatnya, atau templat Indonesianya, persis seperti di katalog. Kalimat Go yang diganti pindah ke sini.
+
+# hub sebelum 77022b3
+Sinyal menyala baru saja dikirim lewat jaringan itu. Coba lagi 10 detik lagi.
+
+# host sebelum Fase 1: Transfer file dan file tempel
+Belum ada yang masuk ke Windows di PC itu, jadi foldernya belum bisa dibuka
+Belum ada yang masuk ke Windows di PC ini, jadi file belum bisa diambil
+belum ada yang masuk ke Windows di PC tujuan, jadi file belum bisa ditempel
+PC tujuan tidak menerima file
+ukuran file melebihi yang diumumkan
+
+# host sebelum bahasa Inggris dinyalakan: dialog pilih file di PC itu
+PC ini hanya mengizinkan melihat
+PC ini tidak mengizinkan transfer file (dimatikan di Pengaturannya)
+
+# host sebelum Fase 1: layar privasi
+Layar privasi dimatikan oleh orang di depan PC ini
+spesifikasi overlay tidak valid
+Windows ini tidak bisa menyembunyikan overlay dari tangkapan layar: {rest}
+pintasan darurat tidak bisa didaftarkan: {rest}
+
+# layanan yang exe-nya sudah diganti tapi belum dimulai ulang: agennya masih versi lama, dan update dimintakan kepadanya
+unduhan terputus
+hash berkas update tidak cocok; update dibatalkan
+Email gagal dikirim. Coba lagi nanti.

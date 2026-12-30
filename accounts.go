@@ -1,0 +1,1274 @@
+package main
+
+// Akun FarGrip di hub (VPS): daftar, masuk, keluar, cek sesi.
+// Password disimpan sebagai hash PBKDF2-SHA256 dengan salt acak; token sesi acak 256-bit,
+// yang disimpan di server hanya hash SHA-256-nya. Data ada di satu berkas JSON (-data).
+
+import (
+	"cmp"
+	"crypto/hmac"
+	"crypto/pbkdf2"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"log"
+	"maps"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	pwIter      = 600_000
+	tokenTTL    = 90 * 24 * time.Hour
+	maxTokens   = 64 // token per akun; yang dibuang lebih dulu: accttoken.go
+	maxAccounts = 100_000
+	acctRetry   = 5 * time.Second // jeda mencoba lagi menyimpan berkas akun yang gagal ditulis (retrySave)
+
+	devsMax   = 50                   // PC per akun; yang berikutnya tidak masuk daftarnya
+	devKeep   = 400 * 24 * time.Hour // PC yang tidak terlihat selama ini keluar dari daftar akunnya
+	maxWalls  = 2 << 30              // byte semua wallpaper
+	wallCheck = time.Minute          // seberapa sering foldernya dihitung lagi
+)
+
+var emailRe = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
+
+type acctUser struct {
+	Email   string `json:"email"`
+	Salt    string `json:"salt"`
+	Hash    string `json:"hash"`
+	Iter    int    `json:"iter"`
+	Created int64  `json:"created"`
+	// Auth: password-nya diketahui sampai ke hub dalam bentuk turunan (acctSecrets), jadi kunci akun di PC berganti bersamanya.
+	// Kosong = belum diketahui: akun lama menyimpan password aslinya, dan pindah ke bentuk turunan tidak mengganti kuncinya.
+	Auth bool `json:"auth,omitempty"`
+}
+
+// derivedPw: pw berbentuk turunan dari password (acctSecrets), bukan password yang diketik.
+func derivedPw(pw string) bool {
+	b, err := hex.DecodeString(pw)
+	return err == nil && len(b) == 32
+}
+
+type acctToken struct {
+	Email string `json:"email"`
+	Exp   int64  `json:"exp"`
+	PC    string `json:"pc,omitempty"`    // ID PC pemiliknya; hanya PC itu yang memperpanjangnya (accttoken.go)
+	Claim int64  `json:"claim,omitempty"` // sampai kapan PC yang mendaftar bisa menjadi pemiliknya; 0 = tidak (lagi)
+	Out   string `json:"out,omitempty"`   // hash rahasia keluarnya (logoutSecret di acctleft.go); kosong = belum dipakai sejak hub diperbarui
+}
+
+// acctDev = satu mesin milik akun; Last = terakhir terlihat online (unix detik).
+type acctDev struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Last int64  `json:"last"`
+	Tok  string `json:"tok,omitempty"` // hash token yang terakhir dipakai mesin ini mendaftar
+	// Toks = semua token yang pernah dipakai mesin ini mendaftar dan masih berlaku, termasuk Tok; data lama hanya punya
+	// Tok. Semuanya dicabut saat mesin dihapus (accttoken.go).
+	Toks []string `json:"toks,omitempty"`
+	Pub  string   `json:"pub,omitempty"` // kunci identitas mesin ini (pakeid.go); kosong = FarGrip versi lama
+	// Key = kunci perangkat akun (acctkey.go) yang dipegang mesin ini: keyNow dari password akun yang sekarang, keyOld dari
+	// yang sudah diganti, jadi tidak membuka PC lain lagi; kosong = tidak diketahui. Kuncinya diturunkan dari password, jadi
+	// password yang dipakai lagi menghidupkannya lagi: keyOld hanya dicatat bila itu pasti tidak terjadi (setPassword).
+	Key string `json:"key,omitempty"`
+	// Ended = mesin ini keluar dari akun karena password akun diganti, dan belum ada yang masuk lagi di sana
+	Ended bool `json:"ended,omitempty"`
+	// MAC kartu jaringan untuk Wake-on-LAN (hanya bila "Izinkan menyalakan PC ini dari jauh" aktif di mesin itu)
+	Macs []string `json:"macs,omitempty"`
+	Net  string   `json:"net,omitempty"` // tanda jaringan terakhir mesin ini; tidak terbaca di hub (wol.go)
+	Sig  string   `json:"sig,omitempty"` // tanda tangan mesin ini atas MAC-nya, diteruskan ke penjaga
+	// Mates = ID penjaga (PC atau bukan) yang pernah terlihat di jaringan Net itu, yang terakhir di depan (noteMates di wolhub.go)
+	Mates []string `json:"mates,omitempty"`
+}
+
+const keyNow, keyOld = "now", "old" // acctDev.Key
+
+// acctReset = kode lupa password yang sedang berlaku (hanya hash-nya yang disimpan).
+type acctReset struct {
+	Hash  string `json:"hash"`
+	Exp   int64  `json:"exp"`
+	Tries int    `json:"tries"`
+}
+
+// acctData = isi berkas akun.
+type acctData struct {
+	Users  map[string]*acctUser `json:"users"`
+	Tokens map[string]acctToken `json:"tokens"`  // kunci = hash SHA-256 token
+	Devs   map[string][]acctDev `json:"devices"` // mesin milik tiap akun (kunci = email)
+	Resets map[string]acctReset `json:"resets,omitempty"`
+	Wakers map[string]waker     `json:"wakers,omitempty"`      // HP dan penjaga yang hanya bisa membangunkan PC (bangun.go); kunci = ID
+	Owned  bool                 `json:"tokensOwned,omitempty"` // pemilik token dari hub versi lama sudah diisi (ownTokens)
+}
+
+type accountStore struct {
+	mu   sync.Mutex
+	path string
+	acctData
+	dummy []byte              // hash palsu: login email tak dikenal memakan waktu sama
+	mail  *mailer             // pengirim email (kode lupa password); nil = belum diatur
+	now   func() time.Time    // jam; diganti di tes
+	live  map[string]int      // hash token -> jumlah koneksi host yang sedang memakainya (accttoken.go)
+	pairs map[string]wakePair // hash kode sekali pakai -> pemasangan yang ditunggu (bangun.go)
+
+	// keep: akun pengelola hub (-admin), yang tidak pernah dibuang karena lama tidak dipakai; nil = tidak ada
+	keep     func(email string) bool
+	codeKey  []byte // rahasia untuk hash kode lupa password; hanya di memori, jadi kodenya tidak bisa dihitung dari berkas akun
+	walls    int64  // byte wallpaper sejak wallsAt
+	wallsAt  time.Time
+	mailing  chan struct{} // email yang sedang dikirim
+	maxDevs  int           // devsMax; diganti di tes
+	unsaved  bool          // penyimpanan terakhir gagal: isi berkas tertinggal dari memori
+	retrying bool          // retrySave sedang jalan
+	retry    time.Duration // acctRetry; diganti di tes
+	logged   time.Time     // kapan kegagalan menyimpan terakhir ditulis di log
+}
+
+// clone = salinan yang bisa diubah tanpa mengubah aslinya. Isi *acctUser, dan daftar di dalam acctDev, tetap dipakai
+// bersama: yang mengubahnya harus menggantinya dengan nilai baru.
+func (d acctData) clone() acctData {
+	d.Users, d.Tokens, d.Devs, d.Resets, d.Wakers = maps.Clone(d.Users), maps.Clone(d.Tokens), maps.Clone(d.Devs), maps.Clone(d.Resets), maps.Clone(d.Wakers)
+	for email, list := range d.Devs {
+		d.Devs[email] = slices.Clone(list)
+	}
+	return d
+}
+
+func openAccounts(path string) (*accountStore, error) {
+	s := &accountStore{path: path, now: time.Now, live: map[string]int{}, pairs: map[string]wakePair{}, retry: acctRetry, codeKey: make([]byte, 32), maxDevs: devsMax, mailing: make(chan struct{}, 4),
+		acctData: acctData{Users: map[string]*acctUser{}, Tokens: map[string]acctToken{}, Devs: map[string][]acctDev{}, Resets: map[string]acctReset{}, Wakers: map[string]waker{}}}
+	if b, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(b, s); err != nil {
+			return nil, err
+		}
+		if s.Users == nil {
+			s.Users = map[string]*acctUser{}
+		}
+		if s.Tokens == nil {
+			s.Tokens = map[string]acctToken{}
+		}
+		if s.Devs == nil {
+			s.Devs = map[string][]acctDev{}
+		}
+		if s.Resets == nil {
+			s.Resets = map[string]acctReset{}
+		}
+		if s.Wakers == nil {
+			s.Wakers = map[string]waker{}
+		}
+		for id, w := range s.Wakers { // akunnya dihapus dari berkas dengan tangan: yang mendaftar lagi tidak mewarisinya
+			if s.Users[w.Email] == nil {
+				delete(s.Wakers, id)
+			}
+		}
+		if !s.Owned {
+			s.ownTokens()
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	s.Owned = true
+	rand.Read(s.codeKey)
+	s.dummy, _ = pbkdf2.Key(sha256.New, "dummy", []byte("bebasdesk-dummy-salt"), pwIter, 32)
+	return s, nil
+}
+
+// save menulis berkas akun; dipanggil dengan s.mu terkunci. Yang gagal ditulis di log, paling sering sekali semenit, lalu
+// dicoba lagi sendiri sampai berhasil (retrySave). Pemanggil yang menjawab gagal harus mengembalikan memorinya dulu: isi
+// memori saat itulah yang nanti sampai ke berkas.
+func (s *accountStore) save() error {
+	err := s.write()
+	if err == nil {
+		if s.unsaved {
+			log.Printf("akun: berkas akun tersimpan lagi")
+		}
+		s.unsaved = false
+		return nil
+	}
+	if time.Since(s.logged) >= time.Minute {
+		s.logged = time.Now()
+		log.Printf("akun: gagal menyimpan berkas akun, dicoba lagi sendiri sampai berhasil: %v", err)
+	}
+	s.unsaved = true
+	if !s.retrying {
+		s.retrying = true
+		go s.retrySave(s.retry)
+	}
+	return err
+}
+
+// retrySave mengulang penyimpanan yang gagal, sampai berhasil di sini atau di pemanggil save yang lain.
+func (s *accountStore) retrySave(every time.Duration) {
+	for {
+		time.Sleep(every)
+		s.mu.Lock()
+		if !s.unsaved || s.save() == nil {
+			s.retrying = false
+			s.mu.Unlock()
+			return
+		}
+		s.mu.Unlock()
+	}
+}
+
+// write menulis isi memori ke berkas secara atomik (s.mu dipegang). Berkas lama baru diganti sesudah isi barunya benar-benar
+// ada di disk, jadi disk yang penuh atau listrik yang mati tidak meninggalkan berkas akun yang kosong atau setengah jadi.
+func (s *accountStore) write() error {
+	now := s.now().Unix()
+	for k, t := range s.Tokens {
+		if t.Exp < now {
+			delete(s.Tokens, k)
+		}
+	}
+	for k, r := range s.Resets {
+		if r.Exp < now {
+			delete(s.Resets, k)
+		}
+	}
+	for id, w := range s.Wakers {
+		if w.Exp < now && !w.Again {
+			delete(s.Wakers, id)
+		}
+	}
+	b, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+		return err
+	}
+	tmp := s.path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(b); err == nil {
+		err = f.Sync()
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err == nil {
+		err = os.Rename(tmp, s.path)
+	}
+	if err != nil {
+		os.Remove(tmp) // jangan ikut memenuhi disk
+	}
+	return err
+}
+
+func hashPw(pw string, salt []byte, iter int) []byte {
+	h, _ := pbkdf2.Key(sha256.New, pw, salt, iter, 32)
+	return h
+}
+
+func tokenKey(tok string) string {
+	h := sha256.Sum256([]byte(tok))
+	return hex.EncodeToString(h[:])
+}
+
+// issue membuat token baru untuk email; dipanggil dengan s.mu terkunci.
+func (s *accountStore) issue(email string) string {
+	tok := randHex(32)
+	s.Tokens[tokenKey(tok)] = acctToken{Email: email, Exp: s.now().Add(tokenTTL).Unix(), Claim: s.now().Add(tokenClaim).Unix(),
+		Out: tokenKey(logoutSecret(tok))}
+	s.trimTokens(email, tokenKey(tok))
+	return tok
+}
+
+type acctErr struct {
+	code int
+	msg  string
+}
+
+// minAcctPw: password akun membuka semua PC akun itu dan kunci perangkatnya diturunkan darinya, jadi lebih panjang
+// dari password PC. Akun lama dengan password lebih pendek tetap bisa masuk; aturan ini untuk password baru.
+const minAcctPw = 12
+
+// commonPw = password yang paling sering dipakai / ditebak duluan (dibandingkan tanpa huruf besar-kecil).
+var commonPw = map[string]bool{"123456789012": true, "1234567890ab": true, "qwertyuiopas": true, "passwordpassword": true,
+	"password1234": true, "password12345": true, "passwordnya123": true, "iloveyou1234": true, "sayangku1234": true,
+	"bismillah123": true, "bismillah1234": true, "indonesia123": true, "indonesia1234": true, "admin1234567": true,
+	"qwerty123456": true, "1q2w3e4r5t6y": true, "aaaaaaaaaaaa": true, "000000000000": true, "111111111111": true}
+
+func checkNewPw(pw string) *acctErr {
+	if len(pw) < minAcctPw {
+		return &acctErr{400, "Password akun minimal 12 karakter (password ini membuka semua PC di akun kamu)"}
+	}
+	if commonPw[strings.ToLower(pw)] {
+		return &acctErr{400, "Password ini terlalu umum dan mudah ditebak. Pakai kalimat atau gabungan kata lain"}
+	}
+	if len(pw) > 128 {
+		return &acctErr{400, "Password maksimal 128 karakter"}
+	}
+	return nil
+}
+
+func (s *accountStore) register(email, pw string) (string, *acctErr) {
+	email, ok := cleanEmail(email)
+	if !ok {
+		return "", &acctErr{400, "Alamat email tidak valid"}
+	}
+	if e := checkNewPw(pw); e != nil {
+		return "", e
+	}
+	salt := make([]byte, 16)
+	rand.Read(salt)
+	hash := hashPw(pw, salt, pwIter) // dihitung di luar kunci
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.Users[email]; ok {
+		return "", &acctErr{409, "Email ini sudah terdaftar. Silakan masuk."}
+	}
+	if len(s.Users) >= maxAccounts && !s.makeRoom() {
+		return "", &acctErr{503, "Pendaftaran sedang penuh"}
+	}
+	s.Users[email] = &acctUser{Email: email, Salt: hex.EncodeToString(salt), Hash: hex.EncodeToString(hash), Iter: pwIter, Created: s.now().Unix(), Auth: derivedPw(pw)}
+	tok := s.issue(email)
+	if err := s.save(); err != nil {
+		delete(s.Users, email)
+		delete(s.Tokens, tokenKey(tok))
+		return "", &acctErr{500, "Server gagal menyimpan akun"}
+	}
+	return tok, nil
+}
+
+// checkPw: true bila pw cocok dengan password akun email (waktu sama untuk email yang tidak ada).
+func (s *accountStore) checkPw(email, pw string) bool {
+	_, ok := s.matchPw(email, pw)
+	return ok
+}
+
+// matchPw seperti checkPw, dan mengembalikan hash yang dibandingkan. s.mu tidak dipegang selama menghitung, jadi sesudahnya
+// password akunnya bisa sudah berganti: yang bergantung padanya membandingkan hash itu lagi di dalam kunci.
+func (s *accountStore) matchPw(email, pw string) (hash string, ok bool) {
+	if len(email) > 254 || len(pw) > 128 {
+		return "", false
+	}
+	s.mu.Lock()
+	u := s.Users[email]
+	var salt, want []byte
+	iter := pwIter
+	if u != nil {
+		salt, _ = hex.DecodeString(u.Salt)
+		want, _ = hex.DecodeString(u.Hash)
+		iter, hash = u.Iter, u.Hash
+	}
+	s.mu.Unlock()
+	if u == nil {
+		hashPw(pw, []byte("bebasdesk-dummy-salt"), pwIter) // samakan waktu dengan akun yang ada
+		return "", false
+	}
+	if subtle.ConstantTimeCompare(hashPw(pw, salt, iter), want) != 1 {
+		return hash, false
+	}
+	if derivedPw(pw) {
+		s.mu.Lock()
+		if v := s.Users[email]; v != nil && v.Hash == hash && !v.Auth {
+			n := *v
+			n.Auth = true
+			s.Users[email] = &n // ikut tersimpan bersama perubahan berikutnya
+		}
+		s.mu.Unlock()
+	}
+	return hash, true
+}
+
+func (s *accountStore) login(email, pw string) (string, string, *acctErr) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	hash, ok := s.matchPw(email, pw)
+	wrong := &acctErr{401, "Email atau password salah"}
+	if !ok {
+		return "", "", wrong
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if u := s.Users[email]; u == nil || u.Hash != hash { // password-nya diganti selagi diperiksa
+		return "", "", wrong
+	}
+	old := s.acctData
+	s.acctData = old.clone()
+	tok := s.issue(email) // bisa membuang token terlama (trimTokens)
+	if err := s.save(); err != nil {
+		s.acctData = old
+		return "", "", &acctErr{500, "Server gagal menyimpan sesi"}
+	}
+	return tok, email, nil
+}
+
+// who mengembalikan email pemilik token, atau "" bila tidak valid / kedaluwarsa.
+func (s *accountStore) who(tok string) string {
+	if tok == "" {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.Tokens[tokenKey(tok)]
+	if !ok || t.Exp < s.now().Unix() {
+		return ""
+	}
+	if t.Out == "" { // dari hub versi lama: hanya di sini hub melihat tokennya, jadi rahasia keluarnya dicatat sekarang, sekali
+		t.Out = tokenKey(logoutSecret(tok))
+		s.Tokens[tokenKey(tok)] = t
+		s.save()
+	}
+	return t.Email // tidak memperpanjang tokennya: token yang dicuri tidak boleh hidup terus (accttoken.go)
+}
+
+func (s *accountStore) logout(tok string) { s.logoutKey(tokenKey(tok)) }
+
+// logoutKey mencabut token yang hash-nya key. Hash itu ada di berkas akun dan cadangannya, jadi bukan bukti apa pun:
+// pemanggil memeriksa haknya dulu (tokennya sendiri, atau rahasia keluarnya di revokeLeft).
+//
+// Token yang sudah berakhir lebih dulu, mis. karena password akun diganti selagi PC itu tidak tersambung: orang di sana tetap
+// menekan Keluar, jadi MAC-nya tidak tinggal di akun itu (signedOut). PC yang sementara itu masuk lagi sudah memakai token lain.
+func (s *accountStore) logoutKey(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.Tokens[key]
+	if !ok {
+		changed := false
+		for _, list := range s.Devs {
+			for i := range list {
+				if d := &list[i]; d.Tok == key && (clearWake(d) || d.Ended) {
+					d.Ended, changed = false, true
+				}
+			}
+		}
+		if changed {
+			s.save()
+		}
+		return
+	}
+	for i := range s.Devs[t.Email] { // PC yang keluar tidak meninggalkan MAC-nya
+		if d := &s.Devs[t.Email][i]; d.Tok == key {
+			clearWake(d)
+		}
+	}
+	delete(s.Tokens, key)
+	s.save()
+}
+
+// setPassword mengganti password email, mencabut SEMUA token lama, lalu memberi token baru. Bila berkasnya gagal ditulis,
+// tidak ada yang berubah: password, token semua PC, kredensial HP dan penjaga, dan kode lupa password tetap seperti semula.
+func (s *accountStore) setPassword(email, pw string) (string, *acctErr) {
+	if e := checkNewPw(pw); e != nil {
+		return "", e
+	}
+	was, same := s.matchPw(email, pw) // diganti dengan password yang sama: kunci di semua PC tetap berlaku
+	salt := make([]byte, 16)
+	rand.Read(salt)
+	hash := hashPw(pw, salt, pwIter)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u := s.Users[email]
+	if u == nil {
+		return "", &acctErr{404, "Akun tidak ditemukan"}
+	}
+	old := s.acctData
+	s.acctData = old.clone()
+	n := *u
+	n.Salt, n.Hash, n.Iter, n.Auth = hex.EncodeToString(salt), hex.EncodeToString(hash), pwIter, derivedPw(pw)
+	s.Users[email] = &n
+	for k, t := range s.Tokens {
+		if t.Email == email {
+			delete(s.Tokens, k)
+		}
+	}
+	delete(s.Resets, email)
+	s.staleTags(email)
+	for i := range s.Devs[email] { // termasuk PC peminta, sampai ia memakai token barunya (forPC, touchDevice)
+		s.Devs[email][i].Ended = true
+		switch d := &s.Devs[email][i]; {
+		case same && u.Hash == was && d.Key == keyNow:
+		case !same && u.Hash == was && u.Auth && d.Key == keyNow:
+			d.Key = keyOld
+		default: // diganti dari tempat lain pada saat yang sama, akun lama yang baru pindah ke bentuk turunan, atau kuncinya dari
+			// password yang lebih lama lagi, yang bisa saja sama dengan yang baru ini
+			d.Key = ""
+		}
+	}
+	s.staleWakers(email)
+	tok := s.issue(email)
+	if err := s.save(); err != nil {
+		s.acctData = old
+		return "", &acctErr{500, "Server gagal menyimpan password"}
+	}
+	return tok, nil
+}
+
+// deleteAccount menghapus akun beserta token, daftar mesin, dan wallpaper mesinnya; mengembalikan ID mesinnya.
+func (s *accountStore) deleteAccount(email string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var ids []string
+	for _, d := range s.Devs[email] {
+		ids = append(ids, d.ID)
+		os.Remove(s.wallpaperFile(d.ID))
+	}
+	delete(s.Users, email)
+	delete(s.Devs, email)
+	delete(s.Resets, email)
+	for k, t := range s.Tokens {
+		if t.Email == email {
+			delete(s.Tokens, k)
+		}
+	}
+	for id, w := range s.Wakers {
+		if w.Email == email {
+			delete(s.Wakers, id)
+		}
+	}
+	s.save()
+	return ids
+}
+
+// codeHash = bentuk kode lupa password di berkas akun. Kemungkinannya hanya 900.000, jadi hash biasa terbalik dalam sekejap oleh siapa
+// pun yang bisa membaca berkas itu (KAM-78); hub yang dimulai ulang membatalkan kode yang sedang berlaku.
+func (s *accountStore) codeHash(email, code string) string {
+	m := hmac.New(sha256.New, s.codeKey)
+	m.Write([]byte(email + ":" + code))
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+// startReset membuat kode 6 angka untuk lupa password (berlaku 15 menit) dan mengirimnya lewat email. Alamat yang tidak punya akun
+// dijawab sama, dan sama cepatnya karena emailnya menyusul: jawabannya tidak bisa dipakai mencari siapa yang terdaftar.
+//
+// Alamat di -admin yang belum punya akun juga lewat sini: yang mendaftarkannya menjadi admin hub ini, jadi kodenya ditulis di log hub,
+// yang hanya bisa dibaca pengelolanya (KAM-19).
+func (s *accountStore) startReset(email string) *acctErr {
+	s.mu.Lock()
+	_, ok := s.Users[email]
+	first := !ok && s.kept(email)
+	if s.mail == nil && !first {
+		s.mu.Unlock()
+		return &acctErr{501, "Server ini belum bisa mengirim email. Hubungi pengelola server."}
+	}
+	code := randDigits(6)
+	if ok || first {
+		s.Resets[email] = acctReset{Hash: s.codeHash(email, code), Exp: s.now().Add(15 * time.Minute).Unix()}
+		s.save()
+	}
+	s.mu.Unlock()
+	if first {
+		log.Printf("akun pengelola %s belum ada. Kode untuk membuatnya, berlaku 15 menit: %s", email, code)
+	}
+	if s.mail != nil && (ok || first) {
+		go s.mailCode(s.mail, email, code)
+	}
+	return nil
+}
+
+// mailCode mengirim kode lupa password, dan mencobanya lagi bila servernya sedang tidak bisa.
+func (s *accountStore) mailCode(m *mailer, email, code string) {
+	defer guard("email kode")
+	s.mailing <- struct{}{}
+	defer func() { <-s.mailing }()
+	body := "Your code for changing your FarGrip account password: " + code + "\r\n\r\n" +
+		"The code is valid for 15 minutes. Ignore this email if you didn't ask to change your password.\r\n\r\n" +
+		"---\r\n\r\n" +
+		"Kode untuk mengganti password akun FarGrip Anda: " + code + "\r\n\r\n" +
+		"Kode berlaku 15 menit. Abaikan email ini kalau Anda tidak meminta penggantian password."
+	for _, wait := range []time.Duration{0, 3 * time.Second, 20 * time.Second} {
+		time.Sleep(wait)
+		err := m.send(email, "FarGrip password code / Kode ganti password FarGrip", body)
+		if err == nil {
+			return
+		}
+		log.Printf("akun: kode lupa password tidak terkirim: %v", strings.ReplaceAll(err.Error(), email, "…"))
+	}
+}
+
+var badCode = &acctErr{400, "Kode salah atau sudah kedaluwarsa"}
+
+// finishReset memeriksa kode lupa password; maksimal 5 percobaan per kode. Kodenya baru habis bila password barunya tersimpan
+// (setPassword).
+func (s *accountStore) finishReset(email, code, pw string) (string, *acctErr) {
+	if e := checkNewPw(pw); e != nil {
+		return "", e
+	}
+	s.mu.Lock()
+	r, ok := s.Resets[email]
+	if !ok || r.Exp < s.now().Unix() || r.Tries >= 5 {
+		s.mu.Unlock()
+		return "", badCode
+	}
+	if subtle.ConstantTimeCompare([]byte(r.Hash), []byte(s.codeHash(email, strings.TrimSpace(code)))) != 1 {
+		r.Tries++
+		s.Resets[email] = r
+		s.save()
+		s.mu.Unlock()
+		return "", badCode
+	}
+	_, ok = s.Users[email]
+	if !ok {
+		delete(s.Resets, email)
+	}
+	s.mu.Unlock()
+	if !ok { // akun pengelola yang pertama kali dibuat (startReset)
+		return s.register(email, pw)
+	}
+	return s.setPassword(email, pw)
+}
+
+// resetOpen: ada kode lupa password yang masih berlaku untuk akun ini.
+func (s *accountStore) resetOpen(email string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.Resets[email]
+	return ok && r.Exp >= s.now().Unix()
+}
+
+// crowded: akun ini sudah berisi PC sebanyak batasnya, dan id belum termasuk.
+func (s *accountStore) crowded(email, id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.Devs[email]
+	return idRe.MatchString(id) && len(l) >= s.maxDevs && !slices.ContainsFunc(l, func(d acctDev) bool { return d.ID == id })
+}
+
+// touchDevice mencatat mesin id milik email (online sekarang). Mesin yang masih tercatat di akun lain dipindah ke email
+// (dulu ditolak diam-diam, jadi PC yang pernah masuk akun lain tidak pernah muncul di akun barunya): hanya mesin itu
+// sendiri, pemegang kunci host ID itu (hostkeys.go, dicek hub sebelum ini), yang bisa mendaftar dengan ID itu, dan
+// token akun baru yang dibawanya berarti pemiliknya masuk ke akun lain di mesin itu. Token mesin itu di akun lama
+// dicabut. prev = akun lama ("" = tidak pindah). ok = false: akun itu sudah punya devsMax PC, jadi mesin ini tidak dicatat.
+func (s *accountStore) touchDevice(email, id, name, tok string, macs []string) (prev string, ok bool) {
+	if len(name) > 60 {
+		name = name[:60]
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.valid(email, tokenKey(tok)) { // baru saja dicabut (mis. mesin ini dihapus): tidak dicatat lagi di akun itu
+		return "", true
+	}
+	if l := s.Devs[email]; len(l) >= s.maxDevs && !slices.ContainsFunc(l, func(d acctDev) bool { return d.ID == id }) {
+		return "", false
+	}
+	for e, list := range s.Devs {
+		if e == email {
+			continue
+		}
+		for i, d := range list {
+			if d.ID != id {
+				continue
+			}
+			s.revokeHeld(e, d)
+			s.Devs[e] = append(list[:i:i], list[i+1:]...)
+			os.Remove(s.wallpaperFile(id)) // wallpaper diunggah lagi oleh mesin itu di akun barunya
+			prev = e
+			break
+		}
+	}
+	list := s.Devs[email]
+	found := false
+	for i := range list {
+		if list[i].ID == id {
+			list[i].Name, list[i].Last, list[i].Macs, list[i].Key, list[i].Ended, found = name, s.now().Unix(), macs, keyNow, false, true
+			s.hold(email, &list[i], tokenKey(tok))
+		}
+	}
+	if !found {
+		d := acctDev{ID: id, Name: name, Last: s.now().Unix(), Macs: macs, Key: keyNow}
+		s.hold(email, &d, tokenKey(tok))
+		list = append(list, d)
+	}
+	s.Devs[email] = list
+	if s.ownedBy(tokenKey(tok), id) {
+		s.renew(tokenKey(tok))
+	}
+	s.save()
+	return prev, true
+}
+
+// tidy membuang yang sudah sangat lama tidak dipakai, tiap jam (s.mu dipegang): PC yang tidak terlihat selama devKeep, dan akun
+// tanpa PC, HP, atau penjaga yang tokennya sudah habis semua, jadi tidak ada yang masuk selama tokenTTL. true = ada yang dibuang.
+func (s *accountStore) tidy() (changed bool) {
+	now := s.now()
+	for email, list := range s.Devs {
+		keep := slices.DeleteFunc(slices.Clone(list), func(d acctDev) bool {
+			old := d.Last < now.Add(-devKeep).Unix()
+			if old {
+				os.Remove(s.wallpaperFile(d.ID))
+			}
+			return old
+		})
+		if len(keep) != len(list) {
+			s.Devs[email], changed = keep, true
+		}
+	}
+	used := map[string]bool{}
+	for _, t := range s.Tokens {
+		used[t.Email] = used[t.Email] || t.Exp >= now.Unix()
+	}
+	for _, w := range s.Wakers {
+		used[w.Email] = true
+	}
+	for email, u := range s.Users {
+		if len(s.Devs[email]) == 0 && !used[email] && u.Created < now.Add(-tokenTTL).Unix() && !s.kept(email) {
+			s.forgetUser(email)
+			changed = true
+		}
+	}
+	return changed
+}
+
+func (s *accountStore) kept(email string) bool { return s.keep != nil && s.keep(email) }
+
+// makeRoom membuang akun tertua yang tidak punya PC, HP, atau penjaga saat tabelnya penuh (s.mu dipegang).
+func (s *accountStore) makeRoom() bool {
+	busy, oldest := map[string]bool{}, ""
+	for _, w := range s.Wakers {
+		busy[w.Email] = true
+	}
+	for email, u := range s.Users {
+		if len(s.Devs[email]) == 0 && !busy[email] && !s.kept(email) && (oldest == "" || u.Created < s.Users[oldest].Created) {
+			oldest = email
+		}
+	}
+	if oldest != "" {
+		s.forgetUser(oldest)
+	}
+	return oldest != ""
+}
+
+// forgetUser menghapus akun yang tidak punya PC (s.mu dipegang, tanpa menyimpan).
+func (s *accountStore) forgetUser(email string) {
+	delete(s.Users, email)
+	delete(s.Devs, email)
+	delete(s.Resets, email)
+	for k, t := range s.Tokens {
+		if t.Email == email {
+			delete(s.Tokens, k)
+		}
+	}
+}
+
+func (s *accountStore) seenDevice(email, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.Devs[email] {
+		if s.Devs[email][i].ID == id {
+			s.Devs[email][i].Last = s.now().Unix()
+		}
+	}
+	s.save()
+}
+
+func (s *accountStore) has(email string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Users[email] != nil
+}
+
+// wallpaperFile = berkas wallpaper terakhir mesin id (JPEG kecil dari mesin itu sendiri).
+func (s *accountStore) wallpaperFile(id string) string {
+	return filepath.Join(filepath.Dir(s.path), "wallpapers", id+".jpg")
+}
+
+// putWall menyimpan wallpaper mesin id. Kepemilikannya diperiksa saat berkasnya diganti, bukan saat unggahannya mulai: sementara itu
+// mesinnya bisa pindah akun, dan gambar dari akun lama tidak boleh tampil di sana (KAM-55).
+func (s *accountStore) putWall(email, id string, b []byte) *acctErr {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !slices.ContainsFunc(s.Devs[email], func(d acctDev) bool { return d.ID == id }) {
+		return &acctErr{403, "Mesin itu bukan milik akun ini"}
+	}
+	p, was := s.wallpaperFile(id), int64(0)
+	if st, err := os.Stat(p); err == nil {
+		was = st.Size()
+	}
+	if time.Since(s.wallsAt) >= wallCheck { // yang dihapus di tempat lain ikut terhitung di sini
+		s.walls, s.wallsAt = 0, time.Now()
+		ents, _ := os.ReadDir(filepath.Dir(p))
+		for _, e := range ents {
+			if i, err := e.Info(); err == nil {
+				s.walls += i.Size()
+			}
+		}
+	}
+	if s.walls-was+int64(len(b)) > maxWalls {
+		return &acctErr{507, "Server tidak punya ruang lagi untuk gambar"}
+	}
+	os.MkdirAll(filepath.Dir(p), 0o700)
+	if os.WriteFile(p+".tmp", b, 0o600) != nil || os.Rename(p+".tmp", p) != nil {
+		return &acctErr{500, "Server gagal menyimpan gambar"}
+	}
+	s.walls += int64(len(b)) - was
+	return nil
+}
+
+func (s *accountStore) owns(email, id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, d := range s.Devs[email] {
+		if d.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// removeDevice mengeluarkan mesin dari akun dan mencabut semua token yang dipegang mesin itu, supaya mesin itu
+// tidak otomatis masuk lagi ke akun saat tersambung ulang ke hub (di mesin itu akun jadi keluar). Hasil = hash token
+// yang dicabut. Token yang tidak dipegang mesin lain ikut dicabut, kecuali tok (token peminta): bisa jadi itu token lain
+// mesin itu yang tidak tercatat (dari hub versi lama, atau belum pernah dipakai mendaftar). Kunci perangkat akun
+// (acctkey.go) sama di semua PC akun itu dan baru berganti bersama password akun, jadi aplikasi menyarankan ganti password
+// sesudahnya.
+func (s *accountStore) removeDevice(email, id, tok string) (revoked []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var keep []acctDev
+	found := false
+	for _, d := range s.Devs[email] {
+		if d.ID != id {
+			keep = append(keep, d)
+			continue
+		}
+		found = true
+		revoked = append(revoked, s.revokeHeld(email, d)...)
+	}
+	if !found {
+		return nil
+	}
+	os.Remove(s.wallpaperFile(id))
+	s.Devs[email] = keep
+	revoked = append(revoked, s.revokeUnheld(email, tokenKey(tok))...)
+	s.save()
+	return revoked
+}
+
+func (s *accountStore) devices(email string) []acctDev {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]acctDev(nil), s.Devs[email]...)
+}
+
+// acctIn = isi permintaan akun dari aplikasi. Password dan New disimpan sebagai hash apa adanya: dari aplikasi sekarang
+// berupa nilai auth turunan (acctkey.go), dari aplikasi sebelum commit 94b4bc7 password asli. Hub tidak bisa membedakan
+// keduanya. Aplikasi lama tetap dilayani, karena menolaknya di sini tidak melindungi siapa pun (password-nya sudah
+// terkirim); yang menjamin password asli tidak dikirim adalah aplikasinya (acctclient.go). Akun lama berpindah ke bentuk
+// turunan begitu password barunya dikirim aplikasi sekarang lewat lupa password.
+type acctIn struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+	New      string `json:"new"`
+	Code     string `json:"code"`
+	ID       string `json:"id"`    // wake: PC yang dinyalakan; masuk akun dan password baru: PC peminta (forPC)
+	Sig      string `json:"sig"`   // wake: tanda tangan pengirim (wol.go)
+	Delay    int    `json:"delay"` // wake: detik penjaga menunggu sebelum mengirim
+	Guess    bool   `json:"guess"` // wake: lewat penjaga yang dulu satu jaringan (wakeHub.Guess); sig-nya tanpa tanda jaringan
+	Kind     string `json:"kind"`  // pair, /api/bangun/pasang: wakerPhone / wakerGuard (bangun.go)
+	Name     string `json:"name"`  // pair: nama HP atau penjaga
+}
+
+// notifyAcct mengabari semua host akun-akun itu yang sedang online bahwa daftar mesin akunnya berubah (masuk, keluar,
+// dihapus, pindah akun, jumlah sesi): dasbor di sana langsung memuat ulang daftarnya, tanpa menunggu cek berkala (No. 4).
+// skip = koneksi host yang menyebabkan perubahan itu (tidak perlu dikabari).
+func (h *Hub) notifyAcct(skip *wsConn, emails ...string) {
+	var to []*wsConn
+	h.mu.Lock()
+	for _, hh := range h.hosts {
+		if hh.ws == skip {
+			continue
+		}
+		for _, e := range emails {
+			if e != "" && hh.acct == e {
+				to = append(to, hh.ws)
+				break
+			}
+		}
+	}
+	h.mu.Unlock()
+	for _, ws := range to {
+		ws.send(Msg{T: "acct-devs"})
+	}
+}
+
+// dropAcctHosts mengabari host akun email yang sedang online (id kosong = semua mesin akun itu) bahwa tokennya dicabut,
+// lalu memutusnya supaya mendaftar ulang; pemanggil sudah mencabut tokennya. Host yang tidak mendapat atau tidak mengenal
+// kabarnya dinilai lagi saat mendaftar ulang. toks = hash token yang baru dicabut: host akun itu yang mendaftar dengan
+// salah satunya ikut, walau ID-nya lain.
+func (h *Hub) dropAcctHosts(email, id string, toks ...string) {
+	h.mu.Lock()
+	var drop []*wsConn
+	for hid, hh := range h.hosts {
+		if hh.acct == email && (id == "" || hid == id || slices.Contains(toks, hh.tok)) {
+			hh.acct = ""
+			drop = append(drop, hh.ws)
+		}
+	}
+	h.mu.Unlock()
+	if id == "" { // password baru, atau akunnya dihapus: kredensial penjaga ikut berakhir
+		h.dropGuards(email, "")
+	}
+	for _, ws := range drop {
+		go func() { // masing-masing sendiri: satu host yang macet tidak menunda kabar ke yang lain
+			ws.send(Msg{T: acctRevoked, Reason: acctEnded})
+			ws.close()
+		}()
+	}
+}
+
+func bearer(r *http.Request) string {
+	return strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+}
+
+// EnableAccounts mengaktifkan /api/account/* di hub ini (hanya mode server/VPS).
+func (h *Hub) EnableAccounts(path string, mail *mailer) error {
+	st, err := openAccounts(path)
+	if err != nil {
+		return err
+	}
+	st.mail = mail
+	h.accts, h.acctLim = st, newAcctLimits()
+	go st.renewLoop(cmp.Or(h.renewEvery, tokenRenewEvery))
+	lim := h.acctLim
+	fail := func(w http.ResponseWriter, e *acctErr) {
+		w.WriteHeader(e.code)
+		writeJSON(w, map[string]string{"error": e.msg})
+	}
+	// gone = 401 beserta sebab tokennya tidak berlaku lagi, untuk permintaan yang membuat PC keluar dari akun
+	gone := func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		writeJSON(w, map[string]string{"error": "Sesi berakhir, silakan masuk lagi", "why": st.whyGone(bearer(r))})
+	}
+	// post membungkus: hanya POST, JSON kecil, batas per IP.
+	post := func(f func(w http.ResponseWriter, r *http.Request, in acctIn)) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				fail(w, &acctErr{405, "Metode tidak didukung"})
+				return
+			}
+			if !lim.ip.allow(h.clientIP(r)) {
+				fail(w, &acctErr{429, "Terlalu banyak percobaan. Tunggu 1 menit."})
+				return
+			}
+			var in acctIn
+			if json.NewDecoder(io.LimitReader(r.Body, 1<<14)).Decode(&in) != nil {
+				fail(w, &acctErr{400, "Data tidak terbaca"})
+				return
+			}
+			f(w, r, in)
+		}
+	}
+	busy := &acctErr{503, "Server sedang sibuk. Coba lagi sebentar lagi."}
+	h.mux.HandleFunc("/api/account/register", post(func(w http.ResponseWriter, r *http.Request, in acctIn) {
+		email, _ := cleanEmail(in.Email)
+		ip := h.clientIP(r)
+		if st.kept(email) && !st.has(email) { // yang mendaftarkannya menjadi admin hub ini (startReset)
+			fail(w, &acctErr{403, "Alamat ini milik pengelola server. Pilih \"Lupa password?\": kodenya ditulis di log server."})
+			return
+		}
+		if !lim.join.allow(ip) {
+			fail(w, &acctErr{429, "Terlalu banyak akun baru dari jaringan ini. Coba lagi satu jam lagi."})
+			return
+		}
+		leave, ok := lim.hash.enter(r.Context(), limitKey(ip), false)
+		if !ok {
+			lim.join.undo(ip)
+			fail(w, busy)
+			return
+		}
+		defer leave()
+		tok, e := st.register(email, in.Password)
+		if e != nil {
+			fail(w, e)
+			return
+		}
+		lim.known.add(email, limitKey(ip))
+		st.forPC(tok, in.ID)
+		log.Printf("akun baru") // tanpa alamatnya: log hub disimpan lebih lama daripada akunnya
+		writeJSON(w, map[string]string{"email": email, "token": tok})
+	}))
+	h.mux.HandleFunc("/api/account/login", post(func(w http.ResponseWriter, r *http.Request, in acctIn) {
+		email, ok := cleanEmail(in.Email)
+		if !ok {
+			fail(w, &acctErr{401, "Email atau password salah"})
+			return
+		}
+		src := limitKey(h.clientIP(r))
+		known := lim.known.has(email, src)
+		undo, ok := lim.login.take(email, src, known) // dihitung salah dulu, juga yang masih diperiksa
+		if !ok {
+			fail(w, &acctErr{429, "Terlalu banyak percobaan untuk akun ini. Coba lagi beberapa menit lagi."})
+			return
+		}
+		leave, ok := lim.hash.enter(r.Context(), src, known)
+		if !ok {
+			undo()
+			fail(w, busy)
+			return
+		}
+		defer leave()
+		tok, email, e := st.login(email, in.Password)
+		if e != nil {
+			fail(w, e)
+			return
+		}
+		undo()
+		lim.login.forget(email, src)
+		lim.known.add(email, src)
+		if st.crowded(email, in.ID) {
+			st.logout(tok)
+			fail(w, &acctErr{409, "Akun ini sudah penuh. Masuk lewat browser atau PC lain, lalu hapus PC yang tidak dipakai lagi."})
+			return
+		}
+		st.forPC(tok, in.ID)
+		writeJSON(w, map[string]string{"email": email, "token": tok})
+	}))
+	h.mux.HandleFunc("/api/account/me", func(w http.ResponseWriter, r *http.Request) {
+		email := st.who(bearer(r))
+		if email == "" {
+			gone(w, r)
+			return
+		}
+		writeJSON(w, map[string]string{"email": email})
+	})
+	// daftar mesin milik akun + status online / jumlah sesi dari hub
+	h.mux.HandleFunc("/api/account/devices", func(w http.ResponseWriter, r *http.Request) {
+		email := st.who(bearer(r))
+		if email == "" {
+			gone(w, r)
+			return
+		}
+		if r.Method == http.MethodPost { // hapus mesin dari akun: {"id": "..."}
+			var in struct{ ID string }
+			if json.NewDecoder(io.LimitReader(r.Body, 1<<12)).Decode(&in) != nil || !idRe.MatchString(in.ID) {
+				fail(w, &acctErr{400, "Data tidak terbaca"})
+				return
+			}
+			h.dropAcctHosts(email, in.ID, st.removeDevice(email, in.ID, bearer(r))...)
+			h.notifyAcct(nil, email)
+		}
+		type dev struct {
+			ID     string `json:"id"`
+			Name   string `json:"name"`
+			Online bool   `json:"online"`
+			Count  int    `json:"count"`
+			Last   int64  `json:"last"`
+			Wake   bool   `json:"wake"` // bisa dicoba dinyalakan lewat Wake-on-LAN
+			Near   bool   `json:"near"` // mungkin satu jaringan dengan yang bertanya: situs hub memastikan browser tidak meremote PC-nya sendiri
+			Pub    string `json:"pub,omitempty"`
+			// Out = tersambung ke hub ini tanpa akun (mis. sesudah password akun diganti): masih bisa dibuka dengan password
+			// PC itu. Online tetap false, supaya aplikasi lama tidak mencoba tanpa password. Selalu dikirim, juga false:
+			// dari situ aplikasi tahu hub ini mengenalnya.
+			Out bool `json:"out"`
+			// KeyOld = password akun diganti sejak PC itu terakhir masuk akun: ia tidak bisa lagi mengendalikan PC lain di akun
+			// ini, juga bila sedang mati. Tidak dikirim = belum diketahui (acctDev.Key).
+			KeyOld *bool `json:"keyOld,omitempty"`
+
+			Kids []string `json:"kids,omitempty"` // kunci bangun yang dipegangnya (wolkey.go); hanya PC yang online
+		}
+		out, ip, devs := []dev{}, h.clientIP(r), st.devices(email) // sebelum h.mu: berkas akun yang sedang disimpan tidak menahan seluruh hub
+		lim.known.add(email, limitKey(ip))
+		h.mu.Lock()
+		for _, d := range devs {
+			x := dev{ID: d.ID, Name: d.Name, Last: d.Last, Wake: len(d.Macs) > 0, Pub: d.Pub}
+			if d.Key != "" {
+				old := d.Key == keyOld
+				x.KeyOld = &old
+			}
+			if hh := h.hosts[d.ID]; hh != nil && hh.acct == email {
+				x.Online, x.Count, x.Last, x.Kids = true, hh.count, time.Now().Unix(), hh.kids()
+				x.Near = sameNet(ip, hh.ip)
+			} else if hh != nil && hh.acct == "" { // di akun lain: tidak disebut
+				x.Out = true
+			}
+			out = append(out, x)
+		}
+		h.mu.Unlock()
+		// daftar terpisah: aplikasi lama hanya membaca devices, jadi HP dan penjaga tidak tampil sebagai PC di sana
+		writeJSON(w, map[string]any{"devices": out, "guards": h.wakerList(email)})
+	})
+	// wallpaper mesin akun: POST (JPEG mentah, dari mesin itu) dan GET (untuk kartu perangkat)
+	h.mux.HandleFunc("/api/account/wallpaper", func(w http.ResponseWriter, r *http.Request) {
+		email := st.who(bearer(r))
+		if email == "" {
+			fail(w, &acctErr{401, "Sesi berakhir, silakan masuk lagi"})
+			return
+		}
+		id := r.URL.Query().Get("id")
+		if !idRe.MatchString(id) || !st.owns(email, id) {
+			fail(w, &acctErr{403, "Mesin itu bukan milik akun ini"})
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			f, err := os.Open(st.wallpaperFile(id))
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			defer f.Close()
+			w.Header().Set("Content-Type", "image/jpeg")
+			w.Header().Set("Cache-Control", "private, max-age=60")
+			io.Copy(w, f)
+		case http.MethodPost:
+			b, err := io.ReadAll(io.LimitReader(r.Body, 400<<10+1))
+			if err != nil || len(b) > 400<<10 || len(b) < 4 || b[0] != 0xFF || b[1] != 0xD8 {
+				fail(w, &acctErr{400, "Gambar harus JPEG maksimal 400 KB"})
+				return
+			}
+			if !lim.walls.allow(id) {
+				fail(w, &acctErr{429, "Terlalu sering"})
+				return
+			}
+			if e := st.putWall(email, id, b); e != nil {
+				fail(w, e)
+				return
+			}
+			writeJSON(w, map[string]bool{"ok": true})
+		default:
+			fail(w, &acctErr{405, "Metode tidak didukung"})
+		}
+	})
+	// Wake-on-LAN (wolhub.go): paket ajaib dikirim mesin lain akun ini yang online di jaringan mesin yang mati, karena
+	// paket broadcast tidak bisa menyeberang internet.
+	h.mux.HandleFunc("/api/account/wake", h.serveWake(post))
+	h.wakerRoutes(post)
+	h.siteRoutes()
+	// ganti password: {password (lama), new}; semua sesi lain ikut keluar
+	h.mux.HandleFunc("/api/account/password", post(func(w http.ResponseWriter, r *http.Request, in acctIn) {
+		email := st.who(bearer(r))
+		if email == "" {
+			fail(w, &acctErr{401, "Sesi berakhir, silakan masuk lagi"})
+			return
+		}
+		if !lim.mine.allow(email) {
+			fail(w, &acctErr{429, "Terlalu banyak percobaan. Coba lagi beberapa menit lagi."})
+			return
+		}
+		leave, ok := lim.hash.enter(r.Context(), limitKey(h.clientIP(r)), true)
+		if !ok {
+			lim.mine.undo(email)
+			fail(w, busy)
+			return
+		}
+		defer leave()
+		if !st.checkPw(email, in.Password) {
+			fail(w, &acctErr{403, "Password lama salah"})
+			return
+		}
+		tok, e := st.setPassword(email, in.New)
+		if e != nil {
+			fail(w, e)
+			return
+		}
+		lim.known.drop(email) // yang dulu masuk dengan password lama tidak dikenal lagi
+		lim.known.add(email, limitKey(h.clientIP(r)))
+		st.forPC(tok, in.ID)
+		h.dropAcctHosts(email, "")
+		writeJSON(w, map[string]string{"email": email, "token": tok})
+	}))
+	// hapus akun: {password}
+	h.mux.HandleFunc("/api/account/delete", post(func(w http.ResponseWriter, r *http.Request, in acctIn) {
+		email := st.who(bearer(r))
+		if email == "" {
+			fail(w, &acctErr{401, "Sesi berakhir, silakan masuk lagi"})
+			return
+		}
+		if !lim.mine.allow(email) {
+			fail(w, &acctErr{429, "Terlalu banyak percobaan. Coba lagi beberapa menit lagi."})
+			return
+		}
+		if st.kept(email) {
+			fail(w, &acctErr{403, "Akun ini pengelola server. Lepas dulu dari -admin di servernya."})
+			return
+		}
+		leave, ok := lim.hash.enter(r.Context(), limitKey(h.clientIP(r)), true)
+		if !ok {
+			lim.mine.undo(email)
+			fail(w, busy)
+			return
+		}
+		defer leave()
+		if !st.checkPw(email, in.Password) {
+			fail(w, &acctErr{403, "Password salah"})
+			return
+		}
+		st.deleteAccount(email)
+		lim.known.drop(email)
+		h.dropAcctHosts(email, "")
+		log.Printf("akun dihapus")
+		writeJSON(w, map[string]bool{"ok": true})
+	}))
+	// lupa password: {email} -> kode dikirim lewat email; {email, code, new} -> password baru
+	h.mux.HandleFunc("/api/account/forgot", post(func(w http.ResponseWriter, r *http.Request, in acctIn) {
+		email, ok := cleanEmail(in.Email)
+		if !ok {
+			fail(w, &acctErr{400, "Alamat email tidak valid"})
+			return
+		}
+		src, each := limitKey(h.clientIP(r)), &lim.mails
+		known := lim.known.has(email, src)
+		if in.Code != "" {
+			// Belum ada yang meminta kode: tidak ada yang bisa ditebak, jadi tidak dihitung. Orang asing tidak bisa menghabiskan jatahnya
+			// tanpa pemiliknya menerima email. Jawabannya sama untuk alamat yang tidak punya akun.
+			if lim.asked.free(email) && !st.resetOpen(email) {
+				fail(w, badCode)
+				return
+			}
+			each = &lim.codes
+		}
+		undo, ok := each.take(email, src, known)
+		if !ok {
+			fail(w, &acctErr{429, "Terlalu banyak percobaan untuk akun ini. Coba lagi beberapa menit lagi."})
+			return
+		}
+		if in.Code == "" {
+			if e := st.startReset(email); e != nil {
+				undo()
+				fail(w, e)
+				return
+			}
+			lim.asked.forget(email)
+			lim.asked.allow(email)
+			writeJSON(w, map[string]bool{"sent": true})
+			return
+		}
+		leave, ok := lim.hash.enter(r.Context(), src, known)
+		if !ok {
+			undo()
+			fail(w, busy)
+			return
+		}
+		defer leave()
+		tok, e := st.finishReset(email, in.Code, in.New)
+		if e != nil {
+			fail(w, e)
+			return
+		}
+		undo()
+		each.forget(email, src)
+		lim.known.drop(email) // yang dulu masuk dengan password lama tidak dikenal lagi
+		lim.known.add(email, src)
+		st.forPC(tok, in.ID)
+		h.dropAcctHosts(email, "")
+		writeJSON(w, map[string]string{"email": email, "token": tok})
+	}))
+	h.mux.HandleFunc("/api/account/logout", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			fail(w, &acctErr{405, "Metode tidak didukung"})
+			return
+		}
+		if tok := bearer(r); tok != "" {
+			st.logout(tok)
+			writeJSON(w, map[string]bool{"ok": true})
+			return
+		}
+		if !lim.left.allow(h.clientIP(r)) { // tanpa token: pesan keluar yang tertunda (acctleft.go)
+			fail(w, &acctErr{429, "Terlalu banyak percobaan. Tunggu 1 menit."})
+			return
+		}
+		st.serveLeft(w, r)
+	})
+	return nil
+}

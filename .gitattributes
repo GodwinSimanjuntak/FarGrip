@@ -1,0 +1,2 @@
+# dijalankan bash di runner Windows, yang mengeluarkan berkas teks dengan akhir baris CRLF
+*.sh text eol=lf
