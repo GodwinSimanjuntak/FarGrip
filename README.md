@@ -24,16 +24,11 @@ Sessions are encrypted end to end, and the password of your PC is never sent, no
 
 ## The app and the phone
 
-<table>
-  <tr>
-    <td width="46%"><img src=".github/images/app.webp" alt="The FarGrip app on Windows: a form to connect to another PC, and the ID of this PC."></td>
-    <td width="54%"><img src=".github/images/phone.webp" alt="The same PC opened from a phone held sideways."></td>
-  </tr>
-  <tr>
-    <td><sub>The Windows app shows the ID to share and connects to other PCs.</sub></td>
-    <td><sub>The same PC on a phone, in the browser.</sub></td>
-  </tr>
-</table>
+<p align="center"><img src=".github/images/app.webp" width="720" alt="The FarGrip app on Windows: a form to connect to another PC, and the ID of this PC."></p>
+<p align="center"><sub>The Windows app shows the ID to share and connects to other PCs.</sub></p>
+
+<p align="center"><img src=".github/images/phone.webp" width="720" alt="The same PC opened from a phone held sideways."></p>
+<p align="center"><sub>The same PC on a phone, in the browser.</sub></p>
 
 ## Get FarGrip
 
