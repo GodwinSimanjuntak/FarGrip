@@ -23,7 +23,7 @@ const read = (name) => lf(fs.readFileSync(path.join(WEB, name), 'utf8'));
 const exists = (name) => fs.existsSync(path.join(WEB, name));
 
 // skrip halaman -> katalognya. bangun.* (halaman /bangun) ikut diperiksa begitu ada.
-const SCOPES = { shell: ['shell.js'], app: ['app.js'], misc: ['term.js', 'feedback.js', 'webhub.js', 'mickam.js', 'touch.js', 'droid.js'], bangun: ['bangun.js'], google: ['google.js'], situs: ['situs.js', 'unduh.js'] };
+const SCOPES = { shell: ['shell.js'], app: ['app.js', 'clip.js'], misc: ['term.js', 'feedback.js', 'webhub.js', 'mickam.js', 'touch.js', 'droid.js'], bangun: ['bangun.js'], google: ['google.js'], situs: ['situs.js', 'unduh.js'] };
 const NO_TEXT = ['theme.js', 'i18n.js', 'i18n-dom.js', 'pake.js', 'acctauth.js', 'qr.js', 'mickam-suara.js', 'pemandangan-data.js', 'pemandangan.js', 'overlay.js']; // skrip halaman tanpa teks antarmuka
 const CATALOGS = ['html', 'shell', 'app', 'misc', 'bangun', 'google', 'situs', 'host'];
 const PAGE_CAT = { 'index.html': 'html', 'bangun.html': 'bangun', 'google.html': 'google', 'situs.html': 'situs', 'unduh.html': 'situs', 'keamanan.html': 'situs', 'bantuan.html': 'situs', 'lisensi.html': 'situs', 'privasi.html': 'situs', 'syarat.html': 'situs' }; // halaman -> katalog teks tetapnya

@@ -12,7 +12,6 @@ import (
 
 	"fargrip/internal/input"
 	"fargrip/internal/testkit"
-	"fargrip/internal/winapi"
 )
 
 func clipFormat(t *testing.T, f uintptr) []byte {
@@ -22,7 +21,7 @@ func clipFormat(t *testing.T, f uintptr) []byte {
 	if err := input.CbOpen(); err != nil {
 		t.Fatal(err)
 	}
-	defer input.ProcCbClose.Call()
+	defer input.CbClose()
 	return input.CbBytes(f)
 }
 
@@ -46,9 +45,9 @@ func TestClipboardImageWindows(t *testing.T) {
 	h := &Host{}
 	s := &Session{H: h, Input: input.NewInput(nil, nil)}
 	for _, m := range input.ClipChunks("t1", p) {
-		s.onClipImage(m["id"].(string), m["i"].(int), m["n"].(int), m["d"].(string))
+		s.onClipPart("clipimg", m["id"].(string), m["i"].(int), m["n"].(int), m["d"].(string))
 	}
-	if r, _, _ := winapi.ProcClipSeq.Call(); h.clipSeq.Load() != uint32(r) {
+	if !h.clip.watch.Knows(input.ClipSeq()) {
 		t.Fatal("nomor clipboard tidak dicatat: gambar dari pengontrol akan dikirim balik ke penonton")
 	}
 	got, err := input.ReadClipboardImage()
@@ -75,13 +74,15 @@ func TestClipboardImageWindows(t *testing.T) {
 	_, p2 := testPNG(3, 3, 200)
 	s.Input.ViewOnly.Store(true)
 	for _, m := range input.ClipChunks("t2", p2) {
-		s.onClipImage(m["id"].(string), m["i"].(int), m["n"].(int), m["d"].(string))
+		s.onClipPart("clipimg", m["id"].(string), m["i"].(int), m["n"].(int), m["d"].(string))
 	}
 	if got, err := input.ReadClipboardImage(); err != nil || !bytes.Equal(got, p) {
 		t.Fatal("sesi lihat saja mengubah clipboard PC ini")
 	}
 	// teks biasa bukan gambar
-	h.setClipboard("teks biasa")
+	if err := h.setClipText(nil, "teks biasa"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := input.ReadClipboardImage(); err != input.ErrClipboardNoImage {
 		t.Fatalf("teks dibaca sebagai gambar: %v", err)
 	}

@@ -266,9 +266,7 @@
     let t = '';
     try { t = await navigator.clipboard.readText(); } catch { toast(tr('Browser ini tidak mengizinkan isi clipboard dibaca')); return; }
     if (!t) { toast(tr('Belum ada teks di clipboard perangkat ini')); return; }
-    S.clipBase = t;
-    sendIn('c', t);
-    modClear(); MODS.add('ControlLeft'); modTap('KeyV');
+    if (clipGive(t)) { modClear(); MODS.add('ControlLeft'); modTap('KeyV'); }
     kbdFresh();
   };
 

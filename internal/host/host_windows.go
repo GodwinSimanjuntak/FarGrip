@@ -51,7 +51,6 @@ import (
 	"fargrip/internal/wake"
 	"fargrip/internal/winapi"
 
-	"github.com/atotto/clipboard"
 	"github.com/pion/interceptor"
 	"github.com/pion/interceptor/pkg/nack"
 	"github.com/pion/rtcp"
@@ -135,9 +134,7 @@ type Host struct {
 	hubICEExp time.Time
 	svcTok    string // penanda permintaan pasang/hapus layanan terakhir (secure_windows.go); dijaga h.mu
 
-	clipSeq  atomic.Uint32
-	clipMu   sync.Mutex    // menulis clipboard + mencatat nomor urutnya sekaligus (isi dari pengontrol tidak dikirim balik)
-	clipGen  atomic.Uint64 // naik tiap isi clipboard berganti: kiriman gambar lama ke penonton berhenti
+	clip     clipDesk
 	cursorMu sync.Mutex
 	cursor   *input.CursorShape
 }
@@ -396,6 +393,7 @@ func StartHost(o *HostOptions) (*Running, error) {
 	hub.Handle("/api/local/vault", hubpkg.LocalOnly(desktop.ServeVault)) // password PC lain yang diingat (vault_windows.go)
 	hub.Handle("/api/local/wol", hubpkg.LocalOnly(h.serveWOL))
 	hub.Handle("/api/local/update", hubpkg.LocalOnly(h.serveUpdate))
+	hub.Handle("/api/local/clip", hubpkg.LocalOnly(serveClip)) // clipboard PC ini untuk jendela sesi (clip_windows.go)
 	hub.Handle("/api/local/clipinvite", hubpkg.LocalOnly(h.serveClipInvite))
 	hub.Handle("/api/local/account", hubpkg.LocalOnly(h.serveAccount))
 	hub.Handle("/api/local/account/devices", hubpkg.LocalOnly(h.serveAcctDevices))
@@ -476,7 +474,8 @@ func StartHost(o *HostOptions) (*Running, error) {
 		log.Printf("prioritas proses tidak bisa dinaikkan: %v", err)
 	}
 	if !config.SystemMode { // kursor & clipboard milik pengguna; host SYSTEM tidak punya keduanya
-		go h.watchers()
+		go h.watchCursor()
+		go h.watchClip()
 	}
 	go h.watchSecure()
 	h.watchPower()
@@ -1393,7 +1392,8 @@ type Session struct {
 	netOn    bool           // rateLoop sudah jalan
 	gone     atomic.Bool    // Close sudah dipanggil: abaikan input yang masih datang sebelum koneksi benar-benar ditutup
 	why      string         // alasan Close; ditulis sebelum gone, jadi dibaca hanya setelah gone
-	noClip   atomic.Bool    // pengontrol mematikan "Sinkronkan clipboard": clipboard PC ini tidak dikirim ke sesi ini
+	noClip   atomic.Bool    // pengontrol versi lama mematikan "Sinkronkan clipboard": clipboard PC ini tidak dikirim ke sesi ini
+	newClip  atomic.Bool    // pengontrolnya mengenal "clipnew" dan teks panjang yang dipotong ("cliptext")
 	since    time.Time      // sesi dibuat (setelah lolos verifikasi): durasi di halaman "sedang dikendalikan"
 
 	Term *TermSess // sesi terminal (term_windows.go); nil = sesi layar biasa
@@ -1403,7 +1403,7 @@ type Session struct {
 	muting      bool // sesi ini sedang membisukan PC ini
 	restoreMute bool // kembalikan suara saat sesi berakhir
 
-	clipIn input.ClipAssembler           // gambar clipboard dari pengontrol (hanya dipakai di penerima kanal ctrl)
+	clipIn input.ClipAssembler           // gambar atau teks panjang clipboard dari pengontrol (hanya dipakai di penerima kanal ctrl)
 	picIn  input.ClipAssembler           // begitu juga gambar untuk layar privasinya
 	lend   atomic.Pointer[lend.LendPeer] // sesi ini di mata h.lend; nil = pengontrolnya belum pernah membuka Mikrofon & kamera
 
@@ -1417,7 +1417,7 @@ func (h *Host) newSession(sig *proto.WsConn, media *mediapkg.Media, audio *media
 		return err
 	}
 	s := &Session{H: h, Sig: sig, Media: media, audio: audio, Sid: sid, from: from, caller: caller, Pc: pc, gate: gate, Ke: ke, Cred: cred, since: time.Now()}
-	s.Input = input.NewInput(media, h.setClipboard)
+	s.Input = input.NewInput(media, s.onClipText)
 	s.Input.ViewOnly.Store(viewOnly)
 	s.Input.OnUse = func() { power.Awake.Input(sid) }
 	s.Input.Fwd = func(d []byte) bool {
@@ -2440,7 +2440,7 @@ func hostCaps() []string {
 	if config.SystemMode {
 		return []string{"secure", "early"}
 	}
-	return []string{"privacy", "privkeep", "privtouch", "privown", "hostmute", "lockafter", "secure", "fetch", "clipimg", "dropto", "pastefiles", "fs", "laju500", "mickam", "early"}
+	return []string{"privacy", "privkeep", "privtouch", "privown", "hostmute", "lockafter", "secure", "fetch", "clipimg", "cliptext", "dropto", "pastefiles", "fs", "laju500", "mickam", "early"}
 }
 
 func (s *Session) OnCtrl(data []byte) {
@@ -2461,7 +2461,8 @@ func (s *Session) OnCtrl(data []byte) {
 		Again   bool                  `json:"again"` // privacy: dipasang lagi, bukan diminta orangnya sekarang; bye: pengontrol sedang menyambung ulang
 		Same    bool                  `json:"same"`  // privacy, beserta Again: isinya tetap yang sedang tampil di sini
 		End     bool                  `json:"end"`   // privacy: pengontrolnya sedang mengakhiri sesinya, bukan memilih "Tidak ada"
-		ID      string                `json:"id"`    // clipimg, privpic: potongan gambar
+		New     bool                  `json:"new"`   // clipsync: mengenal clipnew dan cliptext
+		ID      string                `json:"id"`    // clipimg, cliptext, privpic: potongan isinya
 		I       int                   `json:"i"`
 		N       int                   `json:"n"`
 		D       string                `json:"d"`
@@ -2489,8 +2490,9 @@ func (s *Session) OnCtrl(data []byte) {
 		s.Media.Phone(s.Sid)
 	case "keyframe":
 		s.askKeyframe()
-	case "clipsync": // Pusat Kontrol › Sinkronkan clipboard (bawaan menyala)
+	case "clipsync": // sekali di awal sesi; pengontrol sebelum 0.3.1 bisa mematikannya
 		s.noClip.Store(!m.On)
+		s.newClip.Store(m.New)
 	case "combo":
 		if len(m.Keys) > 0 && len(m.Keys) <= 4 {
 			s.Input.Combo(m.Keys)
@@ -2546,8 +2548,8 @@ func (s *Session) OnCtrl(data []byte) {
 				launchTarget(t)
 			}
 		}
-	case "clipimg": // gambar dari clipboard PC pengontrol; pengontrol menekan Ctrl+V setelah "clipimg-ok"
-		s.onClipImage(m.ID, m.I, m.N, m.D)
+	case "clipimg", "cliptext": // isi clipboard PC pengontrol; pengontrol menekan Ctrl+V setelah jawaban "-ok"
+		s.onClipPart(m.T, m.ID, m.I, m.N, m.D)
 	}
 }
 
@@ -2805,129 +2807,12 @@ func (h *Host) eachScreen(f func(*Session)) {
 	})
 }
 
-// eachClip = sesi layar yang menyinkronkan clipboard: isi clipboard PC ini hanya dikirim ke sana. Yang hanya diizinkan melihat tidak
-// mendapatnya: yang disalin orang di PC ini, mis. password, tidak ada di layarnya (KAM-30).
-func (h *Host) eachClip(f func(*Session)) {
-	h.eachScreen(func(s *Session) {
-		if !s.noClip.Load() && !s.Input.ViewOnly.Load() {
-			f(s)
-		}
-	})
-}
-
-func (h *Host) setClipboard(text string) {
-	if len(text) > 4<<20 {
-		return
-	}
-	h.clipMu.Lock()
-	defer h.clipMu.Unlock()
-	h.clipGen.Add(1)
-	if err := clipboard.WriteAll(text); err != nil {
-		log.Printf("clipboard: %v", err)
-	}
-	r, _, _ := winapi.ProcClipSeq.Call()
-	h.clipSeq.Store(uint32(r))
-}
-
-// setClipboardImage mengisi clipboard PC ini dengan gambar PNG dari pengontrol (tidak dikirim balik ke penonton).
-func (h *Host) setClipboardImage(p []byte) error {
-	h.clipMu.Lock()
-	defer h.clipMu.Unlock()
-	h.clipGen.Add(1) // kiriman gambar clipboard lama ke penonton berhenti
-	err := input.WriteClipboardImage(p)
-	r, _, _ := winapi.ProcClipSeq.Call()
-	h.clipSeq.Store(uint32(r))
-	return err
-}
-
-// setClipboardFiles mengisi clipboard PC ini dengan daftar file dari pengontrol (seperti Ctrl+C di File Explorer).
-func (h *Host) setClipboardFiles(paths []string) error {
-	h.clipMu.Lock()
-	defer h.clipMu.Unlock()
-	h.clipGen.Add(1)
-	err := transfer.WriteClipboardFiles(paths)
-	r, _, _ := winapi.ProcClipSeq.Call()
-	h.clipSeq.Store(uint32(r))
-	return err
-}
-
-// onClipImage menerima satu potongan gambar clipboard dari pengontrol. Setelah lengkap gambar dimasukkan ke
-// clipboard PC ini lalu dijawab "clipimg-ok", baru pengontrol menekan Ctrl+V di sini.
-func (s *Session) onClipImage(id string, i, n int, d string) {
-	fail := func(msg string) { s.send(map[string]any{"t": "clipimg-err", "id": id, "err": msg}) }
-	if config.SystemMode || s.Input.ViewOnly.Load() {
-		if i == 0 {
-			fail("Tidak tersedia di sesi ini")
-		}
-		return
-	}
-	p, done, err := s.clipIn.Add(id, i, n, d)
-	if err != nil {
-		log.Printf("gambar clipboard dari client: %v", err)
-		fail(err.Error())
-		return
-	}
-	if !done {
-		return
-	}
-	if err := s.H.setClipboardImage(p); err != nil {
-		log.Printf("gambar clipboard dari client: %v", err)
-		fail("Gambar tidak bisa dimasukkan ke clipboard PC itu")
-		return
-	}
-	s.send(map[string]any{"t": "clipimg-ok", "id": id})
-}
-
-// sendClipImage mengirim gambar di clipboard PC ini (Win+Shift+S, Print Screen, salin gambar) ke semua penonton,
-// supaya bisa langsung ditempel di PC mereka. gen = nomor isi clipboard; kiriman berhenti bila isinya berganti.
-func (h *Host) sendClipImage(gen uint64) {
-	defer common.Guard("clipimg")
-	p, err := input.ReadClipboardImage()
-	if err != nil {
-		if !errors.Is(err, input.ErrClipboardNoImage) {
-			log.Printf("gambar clipboard: %v", err)
-		}
-		return
-	}
-	if h.clipGen.Load() != gen {
-		return
-	}
-	if len(p) > input.ClipImgMax {
-		log.Printf("gambar clipboard %d KB terlalu besar untuk dikirim (maks %d MB)", len(p)>>10, input.ClipImgMax>>20)
-		h.eachClip(func(s *Session) { s.send(map[string]any{"t": "clipimg-big", "size": len(p)}) })
-		return
-	}
-	msgs := input.ClipChunks(strconv.FormatUint(gen, 10), p)
-	h.eachClip(func(s *Session) { go s.sendClipChunks(msgs, gen) })
-}
-
-// sendClipChunks mengirim potongan gambar sedikit demi sedikit, supaya pesan lain di kanal ctrl (kursor, info)
-// tidak tertahan lama di belakang gambar besar.
-func (s *Session) sendClipChunks(msgs []map[string]any, gen uint64) {
-	defer common.Guard("clipimg")
-	stop := func() bool { return s.gone.Load() || s.noClip.Load() || s.H.clipGen.Load() != gen }
-	for _, m := range msgs {
-		for s.Ctrl.BufferedAmount() > 256<<10 {
-			if stop() {
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		if stop() {
-			return
-		}
-		s.send(m)
-	}
-}
-
-// watchers: pantau bentuk kursor & clipboard host lalu kirim ke client.
-func (h *Host) watchers() {
+// watchCursor mengirim bentuk kursor PC ini ke pengontrol.
+func (h *Host) watchCursor() {
 	t := time.NewTicker(30 * time.Millisecond)
 	defer t.Stop()
 	cur := input.NewCursorWatch()
-	tick := 0
 	for range t.C {
-		tick++
 		h.Mu.Lock()
 		n := len(h.Sessions)
 		h.Mu.Unlock()
@@ -2939,24 +2824,6 @@ func (h *Host) watchers() {
 			h.cursor = shape
 			h.cursorMu.Unlock()
 			h.eachScreen(func(s *Session) { s.send(shape) })
-		}
-		if tick%17 == 0 {
-			h.clipMu.Lock()
-			r, _, _ := winapi.ProcClipSeq.Call()
-			seq := uint32(r)
-			old := h.clipSeq.Swap(seq)
-			h.clipMu.Unlock()
-			if old != 0 && old != seq {
-				gen := h.clipGen.Add(1)
-				if text, err := clipboard.ReadAll(); err == nil && text != "" {
-					if len(text) < 1<<20 {
-						msg := map[string]string{"t": "clip", "text": text}
-						h.eachClip(func(s *Session) { s.send(msg) })
-					}
-				} else {
-					go h.sendClipImage(gen) // bukan teks: mungkin gambar (dibaca di luar loop ini, kursor tetap lancar)
-				}
-			}
 		}
 	}
 }
@@ -3217,7 +3084,7 @@ func (fr *FileRecv) Handle(msg webrtc.DataChannelMessage) {
 			fail("file yang akan ditempel tidak ditemukan")
 			return
 		}
-		if err := fr.H.setClipboardFiles(fr.clipPaths); err != nil {
+		if err := fr.H.setClipFiles(fr.In, fr.clipPaths); err != nil {
 			log.Printf("clipboard file: %v", err)
 			fail("clipboard PC tujuan sedang dipakai, coba tempel lagi")
 			return

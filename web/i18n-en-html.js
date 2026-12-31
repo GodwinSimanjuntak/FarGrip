@@ -391,8 +391,6 @@ bdLang.add('en', 'html', {
 "Tampilkan desktop": "Show desktop",
 "Win+D": "Win+D",
 "Print Screen": "Print Screen",
-"Salin di satu PC, tempel di PC lainnya: teks, gambar, dan file": "Copy on one PC, paste on the other: text, images and files",
-"Sinkronkan clipboard": "Sync clipboard",
 "Buka dialog pilih file di layar PC remote, lalu file itu diunduh ke perangkat ini": "Opens a file picker on the remote PC's screen, then downloads the file to this device",
 "Ambil file dari PC remote": "Get files from the remote PC",
 "Suara": "Sound",

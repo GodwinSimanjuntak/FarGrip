@@ -53,11 +53,13 @@ function startServer(state) {
       res.end = (...a) => { setTimeout(() => end(...a), jeda); return res; };
     }
     let body = '';
+    req.setEncoding('utf8'); // huruf yang terpotong di antara dua potongan
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
       const json = (v, code = 200) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(v)); };
       let parsed = null;
       try { parsed = body ? JSON.parse(body) : null; } catch { parsed = body; }
+      req.raw = body;
       if (req.method === 'POST') state.log.push({ url: u.pathname, body: parsed });
       // API lokal wajib token aplikasi (header X-BD-Token, atau ?bdt= untuk <img>), seperti LocalOnly di hub.go;
       // permintaan tanpa token dicatat dan membuat skenario gagal (lihat runner)
@@ -1039,6 +1041,58 @@ const hostInfo = (lockscreen) => ({
   settings: { bitrate: 10000, fps: 60, monitor: 0, drawCursor: false, maxWidth: 0 }, audio: false,
   caps: ['privacy', 'hostmute', 'lockafter', 'secure', 'fetch'], system: false, viewOnly: false, lockscreen,
 });
+// Clipboard Windows tiruan di balik /api/local/clip: set() = disalin program lain di PC ini. slow = ms sebelum menjawab.
+function localClip(st, text) {
+  const c = { seq: 40, kind: 'text', text, extra: null, busy: false, slow: 0, posts: 0, asked: [], set(t, kind = 'text', extra = null) { Object.assign(c, { seq: c.seq + 3, kind, text: t, extra }); } };
+  st.routes = Object.assign({}, st.routes, {
+    '/api/local/clip': (req, res, body, json) => {
+      const q = new URL(req.url, 'http://x').searchParams;
+      setTimeout(() => {
+        if (req.method === 'POST') {
+          c.posts++;
+          if (q.has('seq') && +q.get('seq') !== c.seq) return json({ seq: c.seq }, 409);
+          if (c.busy) return json({ seq: c.seq }, 503);
+          c.set(req.headers['content-type'] === 'image/png' ? 'PNG' : req.raw, req.headers['content-type'] === 'image/png' ? 'image' : 'text');
+          return json({ seq: c.seq });
+        }
+        c.asked.push(q.has('peek') ? 'peek' : 'isi');
+        if (q.has('peek') || +q.get('have') === c.seq && q.get('have') !== '') return json({ seq: c.seq });
+        return json({ seq: c.seq, kind: c.kind, ...(c.kind === 'text' && !c.extra ? { text: c.text } : {}), ...c.extra });
+      }, c.slow);
+    },
+  });
+  return c;
+}
+const clipInfo = () => Object.assign(hostInfo('ok'), { caps: ['secure', 'fetch', 'clipimg', 'cliptext', 'dropto', 'pastefiles', 'early'] });
+// Sisi PC remote di sesi yang sedang tersambung. Tombol dan isi clipboard yang sampai ditulis sebagai satu baris, mis. "Ctrl+ c:teks V+ V- Ctrl-".
+function clipSide(page) {
+  const last = (f, x) => page.evaluate(([src, y]) => { const pc = window.__pcs[window.__pcs.length - 1]; return eval('(' + src + ')')(pc.dcs, y); }, [f.toString(), x]);
+  const line = (list) => list.filter((m) => m[0] === 'c' || m[0] === 'k').map((m) => (m[0] === 'c' ? 'c:' + m[1] : m[1].replace(/^Control.*/, 'Ctrl').replace(/^Shift.*/, 'Shift').replace(/^Key/, '') + (m[2] ? '+' : '-'))).join(' ');
+  const side = {
+    push: async (...list) => { for (const m of list) await last((dcs, y) => { dcs.ctrl.push(y); }, m); },
+    ctrl: (t) => last((dcs, y) => dcs.ctrl.sent.filter((m) => m.t === y), t),
+    texts: () => last((dcs) => dcs.input.sent.filter((m) => m[0] === 'c').map((m) => m[1])),
+    focus: async () => { await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await page.waitForTimeout(60); await page.evaluate(() => CB.q); },
+    since: async () => line(await last((dcs) => dcs.input.sent.slice(window.__mark))),
+    // tekan daftar tombol; hasil = yang sampai di PC itu, sesudah semuanya dilepas
+    keys: async (list, paste, late = 0) => {
+      await last((dcs, [l, p, ms]) => {
+        window.__mark = dcs.input.sent.length;
+        const drop = () => { const dt = new DataTransfer(); dt.setData('text/plain', p); window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); };
+        for (const [type, code] of l) {
+          const ctrl = l.some((k) => k[1] === 'ControlLeft'), shift = l.some((k) => k[1] === 'ShiftLeft');
+          window.dispatchEvent(new KeyboardEvent(type, { code, ctrlKey: ctrl, shiftKey: shift, bubbles: true, cancelable: true }));
+          if (type === 'keydown' && code === 'KeyV' && typeof p === 'string') { if (ms) setTimeout(drop, ms); else drop(); }
+        }
+      }, [list, paste, late]);
+      const end = list[list.length - 1][1];
+      await waitFor(page, () => last((dcs, code) => dcs.input.sent.slice(window.__mark).some((m) => m[0] === 'k' && m[1] === code && !m[2]), end), 4000);
+      return side.since();
+    },
+    paste: (text, late) => side.keys([['keydown', 'ControlLeft'], ['keydown', 'KeyV'], ['keyup', 'KeyV'], ['keyup', 'ControlLeft']], text, late),
+  };
+  return side;
+}
 const posts = (page) => page.evaluate(() => window.__posts);
 // permintaan mode privasi yang dikirim lewat koneksi ke-n, tanpa kode pemiliknya (acak)
 const privSent = (page, n) => page.evaluate((i) => window.__pcs[i].dcs.ctrl.sent.filter((m) => m.t === 'privacy').map(({ owner, ...m }) => m), n);
@@ -8133,125 +8187,277 @@ const SCENARIOS = {
     expect(/LAPTOP-OPS/.test(row) && /Terminal/.test(row) && !/Kontrol penuh/.test(row), 'daftar sedang dikendalikan: ' + row);
   },
 
-  // Pusat Kontrol › Sinkronkan clipboard (menggantikan kotak Clipboard): bawaan menyala; yang disalin di PC ini selama
-  // sesi terkirim ke PC itu saat jendela aktif lagi (isi dari sebelum sesi tidak, dan isi dari PC itu tidak dikirim
-  // balik). Dimatikan: PC itu diberi tahu, isi clipboardnya diabaikan, Ctrl+V menempel clipboard PC itu sendiri, dan
-  // pilihannya diingat untuk sesi berikutnya.
-  async 'clipboard: sinkronkan clipboard dari Pusat Kontrol'(ctx) {
-    const st = baseState();
+  // Clipboard selalu dipegang bersama, tanpa sakelar: yang disalin di sini selama sesi terkirim ke PC itu saat jendela aktif lagi
+  // (isi dari sebelum sesi tidak), yang disalin di sana masuk ke sini, dan pilihan "mati" dari versi lama dilupakan.
+  async 'clipboard: teks dua arah, selalu menyala'(ctx) {
+    const st = Object.assign(baseState(), { storage: { 'bd.clipsync': '0' } });
+    const clip = localClip(st, 'password-lama');
     const { page } = await openSession(ctx, st);
     await waitFor(page, () => sessionUp(page));
-    await page.evaluate(() => {
-      window.__clipLocal = 'password-lama';
-      Object.defineProperty(navigator.clipboard, 'readText', { configurable: true, value: async () => window.__clipLocal });
-      window.__clipDeny = false; document.hasFocus = () => true;
-      Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async (t) => { if (window.__clipDeny) throw new Error('ditolak'); window.__clipLocal = t; } });
-    });
-    await page.evaluate((m) => window.__pcs[0].dcs.ctrl.push(m), hostInfo('ok'));
-    const ctrl = () => page.evaluate(() => window.__pcs[0].dcs.ctrl.sent.filter((m) => m.t === 'clipsync'));
-    const inputs = () => page.evaluate(() => window.__pcs[0].dcs.input.sent);
-    const sentClips = async () => (await inputs()).filter((m) => m[0] === 'c').map((m) => m[1]);
-    const focus = async () => { await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await page.waitForTimeout(80); };
-    await waitFor(page, async () => (await ctrl()).length === 1);
-    expect(JSON.stringify(await ctrl()) === '[{"t":"clipsync","on":true}]', 'PC itu tidak diberi tahu: ' + JSON.stringify(await ctrl()));
-    expect(!(await page.$('#clipText')) && !(await page.$('#clipSend')), 'kotak Clipboard lama masih ada');
-    await page.click('#ccBtn');
-    expect(await visible(page, '#bClipSync') && (await page.$eval('#bClipSync', (b) => b.classList.contains('on'))), 'sakelar Sinkronkan clipboard tidak menyala');
-    if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'sesi-pusat-kontrol.png') });
-    await page.click('#ccBtn');
-    // isi clipboard dari sebelum sesi tidak terkirim sendiri; salinan baru terkirim saat jendela aktif lagi, sekali
-    await page.waitForTimeout(100);
-    await focus();
-    expect((await sentClips()).length === 0, 'isi clipboard dari sebelum sesi terkirim: ' + JSON.stringify(await sentClips()));
-    await page.evaluate(() => { window.__clipLocal = 'teks baru dari PC ini'; });
-    await focus();
-    await focus();
-    expect(JSON.stringify(await sentClips()) === '["teks baru dari PC ini"]', 'salinan baru: ' + JSON.stringify(await sentClips()));
-    // info dikirim ulang (setelan gambar diubah di sesi mana pun): titik awal tidak dipasang ulang, jadi salinan yang
-    // belum terkirim tetap terkirim, dan PC itu tidak diberi tahu berulang-ulang
-    await page.evaluate(() => { window.__clipLocal = 'disalin sebelum info ulang'; });
-    await page.evaluate((m) => window.__pcs[0].dcs.ctrl.push(m), hostInfo('ok'));
-    await page.waitForTimeout(100);
-    await focus();
-    expect(JSON.stringify(await sentClips()) === '["teks baru dari PC ini","disalin sebelum info ulang"]', 'salinan hilang setelah info ulang: ' + JSON.stringify(await sentClips()));
-    expect((await ctrl()).length === 1, 'clipsync dikirim ulang tiap info: ' + JSON.stringify(await ctrl()));
-    // isi dari PC itu masuk ke PC ini tanpa pemberitahuan, dan tidak dikirim balik
-    await page.evaluate(() => { document.querySelector('#toast').hidden = true; window.__pcs[0].dcs.ctrl.push({ t: 'clip', text: 'dari PC remote' }); });
-    await waitFor(page, () => page.evaluate(() => window.__clipLocal === 'dari PC remote'));
+    await page.evaluate(() => { window.__front = true; document.hasFocus = () => window.__front; });
+    const S1 = clipSide(page);
+    await S1.push(clipInfo());
+    await must(page, async () => (await S1.ctrl('clipsync')).length === 1);
+    expect(JSON.stringify(await S1.ctrl('clipsync')) === '[{"t":"clipsync","on":true,"new":true}]', 'PC itu tidak diberi tahu: ' + JSON.stringify(await S1.ctrl('clipsync')));
+    expect(!(await page.$('#bClipSync')) && (await page.evaluate(() => localStorage.getItem('bd.clipsync'))) === null, 'sakelar lama atau pilihannya masih ada');
+    await must(page, async () => clip.asked.length === 1);
+    expect(clip.asked[0] === 'peek', 'isi dari sebelum sesi dibaca: ' + clip.asked);
+    // isi dari sebelum sesi tidak terkirim sendiri; salinan baru terkirim saat jendela aktif lagi, sekali
+    await S1.focus();
+    expect((await S1.texts()).length === 0, 'isi clipboard dari sebelum sesi terkirim: ' + JSON.stringify(await S1.texts()));
+    clip.set('teks baru dari PC ini');
+    await S1.focus(); await S1.focus();
+    expect(JSON.stringify(await S1.texts()) === '["teks baru dari PC ini"]', 'salinan baru: ' + JSON.stringify(await S1.texts()));
+    // info dikirim ulang (setelan gambar diubah di sesi mana pun): titik awal tidak dipasang ulang, dan PC itu tidak diberi tahu lagi
+    clip.set('disalin sebelum info ulang');
+    await S1.push(clipInfo());
+    await S1.focus();
+    expect(JSON.stringify(await S1.texts()) === '["teks baru dari PC ini","disalin sebelum info ulang"]', 'salinan hilang setelah info ulang: ' + JSON.stringify(await S1.texts()));
+    expect((await S1.ctrl('clipsync')).length === 1, 'clipsync dikirim ulang tiap info');
+    // dari PC itu: masuk ke sini tanpa pemberitahuan, dan tidak dikirim balik
+    await page.evaluate(() => { document.querySelector('#toast').hidden = true; });
+    await S1.push({ t: 'clipnew' }, { t: 'clip', text: 'dari PC remote' });
+    await must(page, async () => clip.text === 'dari PC remote');
     expect(!(await visible(page, '#toast')), 'salinan yang berhasil diberitahukan: ' + (await page.textContent('#toast')));
-    await focus();
-    expect((await sentClips()).length === 2, 'isi dari PC itu dikirim balik: ' + JSON.stringify(await sentClips()));
-    // browser menolaknya: ditawarkan dengan sekali klik, dan sesudah diklik tidak ada pemberitahuan lagi
-    await page.evaluate(() => { window.__clipDeny = true; window.__pcs[0].dcs.ctrl.push({ t: 'clip', text: 'dari PC remote' }); });
-    await waitFor(page, () => visible(page, '#toast'));
-    expect((await page.textContent('#toast')) === 'Clipboard remote berubahSalin', 'yang ditolak browser: ' + (await page.textContent('#toast')));
+    await S1.focus();
+    expect((await S1.texts()).length === 2, 'isi dari PC itu dikirim balik: ' + JSON.stringify(await S1.texts()));
+    // Ctrl+C di sana lalu langsung pindah ke jendela lain: tetap masuk, walau jendela ini sudah tidak aktif
+    await page.evaluate(() => { window.__front = false; S.lastIn = Date.now() - 300; });
+    await S1.push({ t: 'clipnew' }, { t: 'clip', text: 'buru-buru' });
+    await must(page, async () => clip.text === 'buru-buru');
+    // orang lain yang menyalin di sana selagi jendela ini ditinggal: yang dikerjakan di sini tidak tertimpa, sampai jendelanya dibuka lagi
+    await page.evaluate(() => { S.lastIn = Date.now() - 60000; });
+    await S1.push({ t: 'clipnew' }, { t: 'clip', text: 'milik orang di sana' });
+    await page.waitForTimeout(150);
+    expect(clip.text === 'buru-buru' && !(await visible(page, '#toast')), 'clipboard di sini tertimpa: ' + clip.text);
+    await page.evaluate(() => { window.__front = true; });
+    await S1.focus();
+    expect(clip.text === 'milik orang di sana', 'isinya hilang sesudah jendelanya dibuka: ' + clip.text);
+    // sama, tetapi di sini sempat menyalin yang lain: yang terakhir itu yang berlaku di kedua sisi
+    await page.evaluate(() => { window.__front = false; S.lastIn = Date.now() - 60000; });
+    await S1.push({ t: 'clipnew' }, { t: 'clip', text: 'milik orang di sana 2' });
+    await page.waitForTimeout(100);
+    clip.set('disalin di sini belakangan');
+    await page.evaluate(() => { window.__front = true; });
+    await S1.focus();
+    expect(clip.text === 'disalin di sini belakangan' && (await S1.texts()).pop() === 'disalin di sini belakangan', 'yang terakhir disalin kalah: ' + clip.text + ' / ' + (await S1.texts()).pop());
+    // program lain di sini menuliskan isi yang sama sekali lagi: tidak dikirim lagi. Isi yang sama datang dari sana: di sini tidak ditulis
+    // ulang, supaya tabel dari Excel di sini tetap tabel
+    const n = (await S1.texts()).length, posts = clip.posts;
+    clip.set('disalin di sini belakangan');
+    await S1.focus();
+    await S1.push({ t: 'clipnew' }, { t: 'clip', text: 'disalin di sini belakangan' });
+    await page.waitForTimeout(150);
+    expect((await S1.texts()).length === n && clip.posts === posts, 'isi yang sama ditulis atau dikirim ulang');
+    // clipboard PC ini sedang dipegang program lain dan browser juga menolak: ditawarkan dengan sekali klik
+    clip.busy = true;
+    await page.evaluate(() => { Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async () => { throw new Error('ditolak'); } }); });
+    await S1.push({ t: 'clipnew' }, { t: 'clip', text: 'tertahan' });
+    await must(page, () => visible(page, '#toast'));
+    expect((await page.textContent('#toast')) === 'Clipboard remote berubahSalin', 'yang ditolak: ' + (await page.textContent('#toast')));
     await page.click('#toast button');
     expect(!(await visible(page, '#toast')), 'sesudah Salin: ' + (await page.textContent('#toast')));
-    await page.evaluate(() => { window.__clipDeny = false; });
-    // dimatikan
-    await page.click('#ccBtn');
-    await page.click('#bClipSync');
-    expect(!(await page.$eval('#bClipSync', (b) => b.classList.contains('on'))) && (await page.evaluate(() => localStorage.getItem('bd.clipsync'))) === '0', 'sakelar tidak mati / tidak diingat');
-    await waitFor(page, async () => (await ctrl()).length === 2);
-    expect(JSON.stringify((await ctrl())[1]) === '{"t":"clipsync","on":false}', 'PC itu tidak diberi tahu sinkronisasi mati');
-    expect(!(await visible(page, '#toast')), 'sakelarnya sudah menunjukkannya: ' + (await page.textContent('#toast')));
-    await page.click('#ccBtn');
-    await page.evaluate(() => window.__pcs[0].dcs.ctrl.push({ t: 'clip', text: 'rahasia di PC remote' }));
-    await page.evaluate(() => window.__pcs[0].dcs.ctrl.push({ t: 'clipimg-big', size: 12e6 }));
-    await page.waitForTimeout(200);
-    expect(await page.$eval('#toast', (t) => t.hidden || !/Clipboard|Gambar/.test(t.textContent)), 'isi clipboard PC itu tetap dipakai saat sinkronisasi mati: ' + (await page.textContent('#toast')));
-    await page.evaluate(() => { window.__clipLocal = 'tidak boleh terkirim'; });
-    await focus();
-    expect((await sentClips()).length === 2, 'salinan PC ini terkirim saat sinkronisasi mati: ' + JSON.stringify(await sentClips()));
-    // Ctrl+V langsung ke PC itu (menempel clipboard PC itu sendiri), tanpa mengirim isi clipboard PC ini
-    const before = (await inputs()).length;
-    await page.evaluate(() => window.__key('keydown', 'KeyV'));
-    const after = (await inputs()).slice(before);
-    expect(after.some((m) => m[0] === 'k' && m[1] === 'KeyV' && m[2] === 1) && !after.some((m) => m[0] === 'c'), 'Ctrl+V saat sinkronisasi mati: ' + JSON.stringify(after));
-    await page.evaluate(() => window.__key('keyup', 'KeyV'));
-    // sesi berikutnya: pilihan diingat
-    const st2 = baseState();
-    st2.storage = { 'bd.clipsync': '0' };
-    const b = await openSession(ctx, st2);
-    await waitFor(b.page, () => sessionUp(b.page));
-    await b.page.evaluate((m) => window.__pcs[0].dcs.ctrl.push(m), hostInfo('ok'));
-    await waitFor(b.page, () => b.page.evaluate(() => window.__pcs[0].dcs.ctrl.sent.some((m) => m.t === 'clipsync')));
-    expect(await b.page.evaluate(() => window.__pcs[0].dcs.ctrl.sent.find((m) => m.t === 'clipsync').on === false) &&
-      !(await b.page.$eval('#bClipSync', (x) => x.classList.contains('on'))), 'pilihan sinkronisasi tidak diingat');
-    // clipboard PC ini belum terbaca saat sesi siap (mis. jendela belum fokus): isi lama tetap tidak terkirim
-    const st3 = baseState();
-    const c = await openSession(ctx, st3);
-    await waitFor(c.page, () => sessionUp(c.page));
-    await c.page.evaluate(() => {
-      window.__clipLocal = 'password-lama'; window.__clipOK = false;
-      Object.defineProperty(navigator.clipboard, 'readText', { configurable: true, value: async () => { if (!window.__clipOK) throw new Error('Document is not focused'); return window.__clipLocal; } });
+    clip.busy = false;
+    // clipboard PC itu yang sedang dipegang program lain
+    await S1.push({ t: 'clip-err' });
+    expect(/sedang dipakai program lain, coba tempel lagi/.test(await page.textContent('#toast')), 'clip-err: ' + (await page.textContent('#toast')));
+    // koneksi putus lalu tersambung ulang: sesi baru di PC itu diberi tahu lagi, dan yang disalin selama putus menyusul
+    clip.set('disalin saat putus');
+    await failPc(page);
+    await must(page, () => page.evaluate(() => window.__pcs.length === 2 && window.__pcs[1].connectionState === 'connected' && !!window.__pcs[1].dcs.ctrl), 8000);
+    await S1.focus();
+    expect((await S1.texts()).length === 0, 'terkirim sebelum sambungan baru siap: ' + JSON.stringify(await S1.texts()));
+    await S1.push(clipInfo());
+    await must(page, async () => (await S1.ctrl('clipsync')).length === 1);
+    await S1.focus();
+    expect(JSON.stringify(await S1.texts()) === '["disalin saat putus"]', 'sesudah sambung ulang: ' + JSON.stringify(await S1.texts()));
+  },
+
+  // Ctrl+V hanya mengirim yang lebih baru dari milik PC itu, dan V-nya selalu sesudah isinya. Dulu isi lama di sini menimpa file atau
+  // tabel yang barusan disalin di sana.
+  async 'clipboard: Ctrl+V memakai yang terakhir disalin, di sisi mana pun'(ctx) {
+    const st = baseState(), clip = localClip(st, 'dari sebelum sesi');
+    const { page } = await openSession(ctx, st);
+    await waitFor(page, () => sessionUp(page));
+    const S1 = clipSide(page);
+    await S1.push(clipInfo());
+    await must(page, async () => clip.asked.length === 1);
+    // isi dari sebelum sesi ikut waktu Ctrl+V, dan urutannya tetap walau tombolnya sudah dilepas sebelum isinya terbaca
+    clip.slow = 120;
+    let x = await S1.paste();
+    expect(x === 'Ctrl+ c:dari sebelum sesi V+ V- Ctrl-', 'Ctrl+V pertama: ' + x);
+    clip.slow = 0;
+    x = await S1.paste();
+    expect(x === 'Ctrl+ V+ V- Ctrl-', 'isi yang sudah ada di sana dikirim lagi: ' + x);
+    // file disalin di PC itu (tidak bisa dipindahkan ke sini): Ctrl+V menempel file itu, bukan teks lama dari sini
+    await S1.push({ t: 'clipnew' });
+    x = await S1.paste();
+    expect(x === 'Ctrl+ V+ V- Ctrl-', 'file yang disalin di sana tertimpa: ' + x);
+    // juga bila clipboard di sini sempat berganti tanpa jendelanya ditinggal, sebelum file itu disalin
+    clip.set('ditulis program lain di sini');
+    await page.evaluate(() => { document.hasFocus = () => true; });
+    await S1.push({ t: 'clipnew' });
+    x = await S1.paste();
+    expect(x === 'Ctrl+ V+ V- Ctrl-', 'file di sana kalah dari isi yang lebih lama di sini: ' + x);
+    // begitu juga teksnya, yang di sana mungkin tabel
+    await S1.push({ t: 'clipnew' }, { t: 'clip', text: 'tabel\tdari\tExcel\r\n' });
+    await must(page, async () => /tabel/.test(clip.text));
+    x = await S1.paste();
+    expect(x === 'Ctrl+ V+ V- Ctrl-', 'tabel di sana ditimpa teksnya: ' + x);
+    // disalin lagi di sini: yang ini yang terbaru, juga tanpa sempat mengaktifkan jendelanya
+    clip.set('terbaru dari sini');
+    x = await S1.paste();
+    expect(x === 'Ctrl+ c:terbaru dari sini V+ V- Ctrl-', 'yang terbaru dari sini: ' + x);
+    // isinya sudah tidak ada di sana (dikosongkan, atau diganti pengontrol lain): dikirim lagi
+    await S1.push({ t: 'clipnew', gone: true });
+    x = await S1.paste();
+    expect(x === 'Ctrl+ c:terbaru dari sini V+ V- Ctrl-', 'sesudah hilang di sana: ' + x);
+    // jendela diaktifkan dan Ctrl+V ditekan saat itu juga: isinya tetap mendahului V, sekali saja
+    clip.set('cepat'); clip.slow = 60;
+    await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
+    x = await S1.paste();
+    expect(x === 'Ctrl+ c:cepat V+ V- Ctrl-', 'fokus lalu langsung Ctrl+V: ' + x);
+    clip.slow = 0;
+    // Ctrl+C lalu Ctrl+V dalam sekejap: kabar dari sana belum datang, jadi ditunggu
+    clip.set('gambar', 'image');
+    await page.evaluate(() => { window.__mark = window.__pcs[0].dcs.input.sent.length; __key('keydown', 'ControlLeft'); __key('keydown', 'KeyC'); __key('keyup', 'KeyC'); __key('keydown', 'KeyV'); __key('keyup', 'KeyV'); __key('keyup', 'ControlLeft'); });
+    await page.waitForTimeout(120);
+    expect(!/V\+/.test(await S1.since()), 'V tidak menunggu kabar dari sana: ' + await S1.since());
+    await S1.push({ t: 'clipnew' });
+    await must(page, async () => /Ctrl-$/.test(await S1.since()));
+    expect(await S1.since() === 'Ctrl+ C+ C- V+ V- Ctrl-', 'Ctrl+C lalu Ctrl+V: ' + await S1.since());
+    // Ctrl+V dua kali beruntun, yang kedua selagi yang pertama masih mencari isinya: isinya sekali, V dua kali
+    clip.set('beruntun'); clip.slow = 80;
+    x = await S1.keys([['keydown', 'ControlLeft'], ['keydown', 'KeyV'], ['keyup', 'KeyV'], ['keydown', 'KeyV'], ['keyup', 'KeyV'], ['keyup', 'ControlLeft']]);
+    expect(x === 'Ctrl+ c:beruntun V+ V- V+ V- Ctrl-', 'dua kali beruntun: ' + x);
+    clip.slow = 0;
+    // isi dari sana yang terlambat, sesudah yang lebih baru dikirim dari sini: tidak masuk ke sini, dan tidak dianggap dipegang di sana
+    await S1.push({ t: 'clipnew' });
+    await page.evaluate(() => CB.q);
+    clip.set('lebih baru');
+    await S1.focus();
+    await S1.push({ t: 'clip', text: 'terlambat dari sana' });
+    await page.waitForTimeout(100);
+    expect(clip.text === 'lebih baru', 'tertimpa isi yang terlambat: ' + clip.text);
+    clip.set('terlambat dari sana');
+    x = await S1.paste();
+    expect(x === 'Ctrl+ c:terlambat dari sana V+ V- Ctrl-', 'isi yang tidak ada di sana dianggap sudah ada: ' + x);
+    // Shift+Insert sama dengan Ctrl+V
+    clip.set('lewat Shift+Insert');
+    x = await S1.keys([['keydown', 'ShiftLeft'], ['keydown', 'Insert'], ['keyup', 'Insert'], ['keyup', 'ShiftLeft']]);
+    expect(x === 'Shift+ c:lewat Shift+Insert Insert+ Insert- Shift-', 'Shift+Insert: ' + x);
+    // aplikasi tidak menjawab: tombolnya tidak tertahan lama
+    st.routes['/api/local/clip'] = () => {};
+    const t0 = Date.now();
+    x = await S1.paste();
+    expect(/V\+ V- Ctrl-$/.test(x) && Date.now() - t0 < 2500, 'aplikasi yang diam menahan tombol: ' + x + ' (' + (Date.now() - t0) + ' ms)');
+    x = await S1.keys([['keydown', 'KeyA'], ['keyup', 'KeyA']]);
+    expect(x === 'A+ A-', 'sesudahnya: ' + x);
+  },
+
+  // Teks di atas batas satu pesan dipotong-potong, dua arah. Dulu hilang tanpa kabar, dan Ctrl+V-nya tidak menempel apa pun.
+  async 'clipboard: teks yang sangat panjang'(ctx) {
+    const st = baseState(), clip = localClip(st, '');
+    const { page } = await openSession(ctx, st);
+    await waitFor(page, () => sessionUp(page));
+    await page.evaluate(() => { document.hasFocus = () => true; });
+    const S1 = clipSide(page);
+    await S1.push(clipInfo());
+    await must(page, async () => clip.asked.length === 1);
+    const long = 'baris é 😀\r\n'.repeat(40000); // 640 KB
+    // ke sana: Ctrl+V ditekan begitu semuanya sampai
+    clip.set(long);
+    let x = await S1.paste();
+    expect(x === 'Ctrl+ Ctrl-', 'V mendahului isinya: ' + x.slice(0, 80));
+    await must(page, async () => { const p = await S1.ctrl('cliptext'); return p.length > 0 && p.length === p[0].n; });
+    const parts = await S1.ctrl('cliptext');
+    expect(await page.evaluate(([p, t]) => new TextDecoder().decode(__join(p)) === t, [parts, long]), 'isinya berubah di jalan');
+    expect((await page.textContent('#toast')).startsWith('Mengirim teks'), 'kemajuannya: ' + await page.textContent('#toast'));
+    await S1.push({ t: 'cliptext-ok', id: parts[0].id });
+    expect(JSON.stringify((await S1.ctrl('combo')).map((m) => m.keys)) === '[["ControlLeft","KeyV"]]', 'Ctrl+V tidak ditekan sesudah sampai');
+    expect(!(await visible(page, '#toast')), 'kemajuannya tertinggal di layar');
+    x = await S1.paste();
+    expect(x === 'Ctrl+ V+ V- Ctrl-' && (await S1.ctrl('cliptext')).length === parts.length, 'dikirim dua kali: ' + x);
+    // ditolak PC itu
+    clip.set(long + 'x');
+    await S1.paste();
+    await must(page, async () => (await S1.ctrl('cliptext')).length > parts.length);
+    await S1.push({ t: 'cliptext-err', id: (await S1.ctrl('cliptext')).pop().id, err: 'Teks tidak bisa dimasukkan ke clipboard PC itu' });
+    expect(/^Teks tidak bisa ditempel di PC remote: Teks tidak bisa dimasukkan/.test(await page.textContent('#toast')) && (await S1.ctrl('combo')).length === 1, 'penolakan: ' + await page.textContent('#toast'));
+    // dari sana
+    await page.evaluate((t) => {
+      const u = new TextEncoder().encode(t), n = Math.ceil(u.length / 32768), c = window.__pcs[0].dcs.ctrl;
+      c.push({ t: 'clipnew' });
+      for (let i = 0; i < n; i++) { let s = ''; for (const b of u.subarray(i * 32768, (i + 1) * 32768)) s += String.fromCharCode(b); c.push({ t: 'cliptext', id: '9', i, n, d: btoa(s) }); }
+    }, 'dari sana ' + long);
+    await must(page, async () => clip.text === 'dari sana ' + long);
+    // di atas 8 MB, ke mana pun: dikatakan, dan V tidak menempel isi yang lain
+    clip.set('', 'text', { big: true });
+    x = await S1.paste();
+    expect(x === 'Ctrl+ Ctrl-' && /^Teks terlalu panjang/.test(await page.textContent('#toast')), 'terlalu panjang: ' + x + ' / ' + await page.textContent('#toast'));
+    await S1.push({ t: 'cliptext-big' });
+    expect(/terlalu panjang untuk disalin ke sini/.test(await page.textContent('#toast')), 'terlalu panjang dari sana: ' + await page.textContent('#toast'));
+    // PC itu versi lama: sampai batas satu pesan masih utuh, di atasnya disebut sebabnya
+    await S1.push(hostInfo('ok'));
+    const mid = 'y'.repeat(230 * 1024);
+    clip.set(mid);
+    x = await S1.paste();
+    expect(x === 'Ctrl+ c:' + mid + ' V+ V- Ctrl-', '230 KB ke PC versi lama: ' + x.length);
+    clip.set(long);
+    x = await S1.paste();
+    expect(x === 'Ctrl+ Ctrl-' && /update FarGrip di sana/.test(await page.textContent('#toast')), 'panjang ke PC versi lama: ' + x.slice(0, 60) + ' / ' + await page.textContent('#toast'));
+  },
+
+  // Halaman di browser tidak tahu kapan clipboard-nya berganti: isinya baru terlihat waktu Ctrl+V, dan hanya bisa berganti selagi
+  // jendelanya ditinggal.
+  async 'clipboard: di browser'(ctx) {
+    const { page } = await openSession(ctx, Object.assign(baseState(), { browser: true }));
+    await page.evaluate(() => { connect('444555666', '', 'wss://hub.contoh.id'); });
+    await waitFor(page, () => page.evaluate(() => S.connected), 8000);
+    expect(!(await page.evaluate(() => NUMBERED || APP)), 'halaman ini harus halaman biasa');
+    const S1 = clipSide(page);
+    await page.evaluate(() => {
+      window.__front = true; document.hasFocus = () => window.__front;
+      Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async (t) => { window.__wrote = t; } });
     });
-    await c.page.evaluate((m) => window.__pcs[0].dcs.ctrl.push(m), hostInfo('ok'));
-    await waitFor(c.page, () => c.page.evaluate(() => window.__pcs[0].dcs.ctrl.sent.some((m) => m.t === 'clipsync')));
-    await c.page.waitForTimeout(100);
-    const sent3 = () => c.page.evaluate(() => window.__pcs[0].dcs.input.sent.filter((m) => m[0] === 'c').map((m) => m[1]));
-    await c.page.evaluate(() => { window.__clipOK = true; window.dispatchEvent(new Event('focus')); });
-    await c.page.waitForTimeout(80);
-    expect((await sent3()).length === 0, 'isi lama terkirim setelah pembacaan awal gagal: ' + JSON.stringify(await sent3()));
-    await c.page.evaluate(() => { window.__clipLocal = 'salinan baru'; window.dispatchEvent(new Event('focus')); });
-    await c.page.waitForTimeout(80);
-    expect(JSON.stringify(await sent3()) === '["salinan baru"]', 'salinan baru setelah pembacaan awal gagal: ' + JSON.stringify(await sent3()));
-    // koneksi putus lalu tersambung ulang otomatis: sesi baru di PC itu diberi tahu lagi, dan salinan berikutnya
-    // terkirim lewat sambungan baru
-    await c.page.evaluate(() => { const pc = window.__pcs[0]; pc.connectionState = 'failed'; pc.onconnectionstatechange(); });
-    await waitFor(c.page, () => c.page.evaluate(() => window.__pcs.length === 2 && window.__pcs[1].connectionState === 'connected' && !!window.__pcs[1].dcs.ctrl), 6000);
-    // sebelum PC itu mengirim info: titik awal sambungan lama tidak dipakai, jadi yang disalin selama putus tidak terkirim sendiri
-    const sent4 = () => c.page.evaluate(() => window.__pcs[1].dcs.input.sent.filter((m) => m[0] === 'c').map((m) => m[1]));
-    await c.page.evaluate(() => { window.__clipLocal = 'disalin saat putus'; window.dispatchEvent(new Event('focus')); });
-    await c.page.waitForTimeout(80);
-    expect((await sent4()).length === 0, 'terkirim sebelum sambungan baru siap: ' + JSON.stringify(await sent4()));
-    await c.page.evaluate((m) => window.__pcs[1].dcs.ctrl.push(m), hostInfo('ok'));
-    await waitFor(c.page, () => c.page.evaluate(() => window.__pcs[1].dcs.ctrl.sent.some((m) => m.t === 'clipsync')));
-    expect(JSON.stringify(await c.page.evaluate(() => window.__pcs[1].dcs.ctrl.sent.filter((m) => m.t === 'clipsync'))) === '[{"t":"clipsync","on":true}]', 'PC itu tidak diberi tahu lagi setelah sambung ulang');
-    await c.page.waitForTimeout(100);
-    await c.page.evaluate(() => { window.__clipLocal = 'setelah sambung ulang'; window.dispatchEvent(new Event('focus')); });
-    await c.page.waitForTimeout(80);
-    expect(JSON.stringify(await sent4()) === '["setelah sambung ulang"]', 'salinan setelah sambung ulang: ' + JSON.stringify(await sent4()));
+    await S1.push(clipInfo());
+    await must(page, async () => (await S1.ctrl('clipsync')).length === 1);
+    let x = await S1.paste('baris satu\nbaris dua');
+    expect(x === 'Ctrl+ c:baris satu\r\nbaris dua V+ V- Ctrl-', 'Ctrl+V pertama (akhir baris untuk Windows): ' + JSON.stringify(x));
+    // event paste-nya terlambat, dan tombolnya sudah dilepas: isinya tetap mendahului V
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    x = await S1.paste('terlambat', 300);
+    expect(x === 'Ctrl+ c:terlambat V+ V- Ctrl-', 'event yang terlambat: ' + x);
+    // disalin di sana selagi jendela ini aktif: isi lama di sini tidak dikirim, tanpa menunggu apa pun
+    await S1.push({ t: 'clipnew' });
+    x = await S1.paste('terlambat');
+    expect(x === 'Ctrl+ V+ V- Ctrl-', 'file yang disalin di sana tertimpa: ' + x);
+    // jendelanya ditinggal lalu dibuka lagi: isi yang sama tidak dikirim, yang baru dikirim
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    x = await S1.paste('terlambat');
+    expect(x === 'Ctrl+ V+ V- Ctrl-', 'isi lama dikirim sesudah jendelanya dibuka lagi: ' + x);
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    x = await S1.paste('baru di sini');
+    expect(x === 'Ctrl+ c:baru di sini V+ V- Ctrl-', 'yang baru di sini: ' + x);
+    // teks dari sana: masuk ke clipboard ini tanpa \r, dan ditempel balik tanpa dikirim
+    await S1.push({ t: 'clipnew' }, { t: 'clip', text: 'a\r\nb' });
+    await must(page, () => page.evaluate(() => window.__wrote === 'a\nb'));
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    x = await S1.paste('a\nb');
+    expect(x === 'Ctrl+ V+ V- Ctrl-', 'isi dari sana dikirim balik: ' + x);
+    // jendelanya tidak aktif: browser menolak menulis, jadi ditawarkan
+    await page.evaluate(() => { window.__front = false; });
+    await S1.push({ t: 'clipnew' }, { t: 'clip', text: 'c' });
+    await must(page, async () => (await page.textContent('#toast')) === 'Clipboard remote berubahSalin');
+    // browser tidak menyerahkan apa pun: tombolnya tidak tertahan lama
+    // Ctrl+V lagi selagi yang pertama masih menunggu browser: isinya tetap sampai sebelum V yang pertama
+    await page.evaluate(() => { window.__front = true; window.dispatchEvent(new Event('blur')); });
+    x = await S1.keys([['keydown', 'ControlLeft'], ['keydown', 'KeyV'], ['keyup', 'KeyV'], ['keydown', 'KeyV'], ['keyup', 'KeyV'], ['keyup', 'ControlLeft']], 'dua kali', 200);
+    expect(x === 'Ctrl+ c:dua kali V+ V- V+ V- Ctrl-', 'dua kali beruntun di browser: ' + x);
+    await page.evaluate(() => { window.dispatchEvent(new Event('blur')); });
+    const t0 = Date.now();
+    x = await S1.paste(null);
+    expect(x === 'Ctrl+ V+ V- Ctrl-' && Date.now() - t0 < 2000, 'tanpa event paste: ' + x + ' (' + (Date.now() - t0) + ' ms)');
   },
 
   // Tolak kendali balik: jendela sesi menyebut ID PC ini saat menyambung (PC yang sedang kita kendalikan menolaknya),
@@ -9505,7 +9711,7 @@ const SCENARIOS = {
     const sent = () => page.evaluate(() => ({ ctrl: window.__pcs[0].dcs.ctrl.sent, input: window.__pcs[0].dcs.input.sent }));
     const clear = () => page.evaluate(() => { window.__pcs[0].dcs.ctrl.sent.length = 0; window.__pcs[0].dcs.input.sent.length = 0; });
     const vDown = (x) => x.input.some((m) => m[0] === 'k' && m[1] === 'KeyV' && m[2] === 1);
-    await page.evaluate(async () => { window.__png = await __makePNG(200, 150, 3); });
+    await page.evaluate(async () => { window.__png = await __makePNG(200, 150, 3); window.__pngB = await __makePNG(190, 150, 4); });
     // Ctrl ditahan, V ditekan, lalu keduanya dilepas sebelum gambarnya sampai
     await clear();
     await page.evaluate(() => { __key('keydown', 'ControlLeft'); __key('keydown', 'KeyV'); __paste(window.__png); });
@@ -9521,11 +9727,20 @@ const SCENARIOS = {
     await page.evaluate((id) => window.__pcs[0].dcs.ctrl.push({ t: 'clipimg-ok', id }), chunks[0].id);
     x = await sent();
     expect(x.ctrl.some((m) => m.t === 'combo' && JSON.stringify(m.keys) === '["ControlLeft","KeyV"]'), 'Ctrl+V tidak ditekan di PC remote setelah gambar sampai: ' + JSON.stringify(x.ctrl.filter((m) => m.t !== 'clipimg')));
-    // Ctrl masih ditahan saat jawabannya datang: cukup V
+    // gambar yang sama sekali lagi: sudah ada di clipboard PC itu, jadi langsung V
     await clear();
-    await page.evaluate(() => { __key('keydown', 'ControlLeft'); __key('keydown', 'KeyV'); __paste(window.__png); });
+    await page.evaluate(() => { __key('keydown', 'ControlLeft'); __key('keydown', 'KeyV'); __paste(window.__png); __key('keyup', 'KeyV'); __key('keyup', 'ControlLeft'); });
+    await waitFor(page, async () => vDown(await sent()));
+    expect(vDown(await sent()) && !(await sent()).ctrl.some((m) => m.t === 'clipimg'), 'gambar yang sudah ada di sana dikirim lagi');
+    // Ctrl masih ditahan saat jawabannya datang: cukup V. Ctrl+V yang diulang karena tidak sabar tidak mengirimnya dari awal.
+    await clear();
+    await page.evaluate(() => { __key('keydown', 'ControlLeft'); __key('keydown', 'KeyV'); __paste(window.__pngB); });
     await waitFor(page, async () => (await sent()).ctrl.some((m) => m.t === 'clipimg'));
     let id = (await sent()).ctrl.find((m) => m.t === 'clipimg').id;
+    await page.evaluate(() => { __key('keyup', 'KeyV'); window.dispatchEvent(new Event('blur')); __key('keydown', 'ControlLeft'); __key('keydown', 'KeyV'); __paste(window.__pngB); });
+    await page.waitForTimeout(150);
+    expect((await sent()).ctrl.filter((m) => m.t === 'clipimg').every((m) => m.id === id) && !vDown(await sent()), 'Ctrl+V kedua mengirim gambar yang sama dari awal');
+    await page.evaluate(() => { window.__pcs[0].dcs.input.sent.length = 0; });
     await page.evaluate((i) => window.__pcs[0].dcs.ctrl.push({ t: 'clipimg-ok', id: i }), id);
     x = await sent();
     const vs = x.input.filter((m) => m[1] === 'KeyV').map((m) => m[2]).join('');
@@ -9558,6 +9773,7 @@ const SCENARIOS = {
     await page.evaluate((m) => window.__pcs[0].dcs.ctrl.push(m), hostInfo('ok'));
     await clear();
     await page.evaluate(() => { __key('keydown', 'ControlLeft'); __key('keydown', 'KeyV'); __paste(window.__png); });
+    await waitFor(page, async () => vDown(await sent()));
     x = await sent();
     expect(vDown(x) && !x.ctrl.some((m) => m.t === 'clipimg'), 'PC versi lama: harus Ctrl+V biasa');
     expect((await page.textContent('#toast')).includes('belum bisa menerima gambar'), 'toast PC versi lama: ' + await page.textContent('#toast'));
@@ -9604,6 +9820,7 @@ const SCENARIOS = {
     await page.evaluate((m) => window.__pcs[0].dcs.ctrl.push(m), hostInfo('ok'));
     await page.evaluate(() => { window.__pcs[0].dcs.input.sent.length = 0; window.__pcs[0].dcs.file.sent.length = 0; });
     await page.evaluate(() => { __key('keydown', 'ControlLeft'); __key('keydown', 'KeyV'); __pasteFiles([['b.docx', 'application/msword', 10]]); });
+    await waitFor(page, async () => vDown(await st2()));
     x = await st2();
     expect(vDown(x) && !x.file.some((m) => m.t === 'begin'), 'PC versi lama: harus Ctrl+V biasa tanpa kirim file');
     expect((await page.textContent('#toast')).includes('belum bisa menerima file'), 'toast PC versi lama: ' + await page.textContent('#toast'));

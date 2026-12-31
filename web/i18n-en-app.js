@@ -1,4 +1,4 @@
-// Katalog Inggris: teks di app.js (sesi remote dan halaman awal browser).
+// Katalog Inggris: teks di app.js dan clip.js (sesi remote dan halaman awal browser).
 // Hanya data: satu JSON, satu teks per baris, kuncinya persis teks Indonesia di sumbernya. Diperiksa tests/i18n.test.js.
 bdLang.add('en', 'app', {
 "PC itu menolak sambungan (kode: {r}). Perbarui FarGrip di kedua perangkat.": "That PC refused the connection (code: {r}). Update FarGrip on both devices.",
@@ -121,6 +121,13 @@ bdLang.add('en', 'app', {
 "Mengirim gambar ke PC remote…": "Sending the image to the remote PC…",
 "Gambar tidak sampai ke PC remote, coba tempel lagi": "The image didn't reach the remote PC, try pasting again",
 "Gambar tidak bisa ditempel di PC remote: {err}": "The image can't be pasted on the remote PC: {err}",
+"Clipboard PC itu sedang dipakai program lain, coba tempel lagi": "That PC's clipboard is in use by another program, try pasting again",
+"Teks yang disalin di PC itu terlalu panjang untuk disalin ke sini (maks 8 MB)": "The text copied on that PC is too long to copy here (max. 8 MB)",
+"Teks terlalu panjang untuk ditempel ke PC remote (maks 8 MB)": "The text is too long to paste on the remote PC (max. 8 MB)",
+"Teks sepanjang itu belum bisa diterima PC itu: update FarGrip di sana": "That PC can't receive text that long yet: update FarGrip there",
+"Mengirim teks ke PC remote…": "Sending text to the remote PC…",
+"Teks tidak sampai ke PC remote, coba tempel lagi": "The text didn't reach the remote PC, try pasting again",
+"Teks tidak bisa ditempel di PC remote: {err}": "The text can't be pasted on the remote PC: {err}",
 "gagal": "unknown error",
 "Folder belum bisa dikirim ({names}): buka foldernya lalu pilih file di dalamnya": "Folders can't be sent yet ({names}): open the folder, then choose the files inside it",
 "Masuk ke Windows di PC itu, lalu buka FarGrip di sana.": "Sign in to Windows on that PC, then open FarGrip there.",

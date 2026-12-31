@@ -12,7 +12,6 @@ import (
 
 	"fargrip/internal/input"
 	"fargrip/internal/transfer"
-	"fargrip/internal/winapi"
 
 	"golang.org/x/sys/windows"
 )
@@ -29,7 +28,7 @@ func clipboardFiles(t *testing.T) ([]string, []byte) {
 	if err := input.CbOpen(); err != nil {
 		t.Fatal(err)
 	}
-	defer input.ProcCbClose.Call()
+	defer input.CbClose()
 	h, _, _ := input.ProcCbGet.Call(transfer.CfHDROP)
 	if h == 0 {
 		return nil, nil
@@ -52,10 +51,10 @@ func TestClipboardFilesWindows(t *testing.T) {
 	os.WriteFile(a, []byte("a"), 0o644)
 	os.WriteFile(b, []byte("b"), 0o644)
 	h := &Host{}
-	if err := h.setClipboardFiles([]string{a, b}); err != nil {
+	if err := h.setClipFiles(nil, []string{a, b}); err != nil {
 		t.Fatal(err)
 	}
-	if r, _, _ := winapi.ProcClipSeq.Call(); h.clipSeq.Load() != uint32(r) {
+	if !h.clip.watch.Knows(input.ClipSeq()) {
 		t.Fatal("nomor clipboard tidak dicatat")
 	}
 	got, effect := clipboardFiles(t)

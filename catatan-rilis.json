@@ -1,4 +1,21 @@
 [
+ {"version": "0.3.1", "date": "2026-12-31",
+  "id": [
+   "Copy dan paste selalu memakai yang terakhir disalin, di PC mana pun itu. File, tabel, atau teks tebal yang barusan kamu salin di PC remote tidak lagi tertimpa isi lama dari PC ini.",
+   "Yang disalin di PC remote langsung ada di PC ini, juga kalau kamu cepat pindah ke jendela lain.",
+   "Sesudah Alt+Tab ke jendela sesi, ketikan dan Ctrl+V langsung sampai ke PC remote. Gambarnya tidak perlu diklik dulu.",
+   "Isi lama clipboard PC remote tidak lagi menimpa clipboard-mu waktu sesi dimulai.",
+   "Teks yang sangat panjang bisa disalin dan ditempel, sampai 8 MB.",
+   "Program lain yang memakai clipboard pada saat yang sama tidak lagi bisa mengosongkannya atau membuat FarGrip tertutup.",
+   "Sakelar Sinkronkan clipboard dihapus. Clipboard-nya sekarang selalu tersambung."],
+  "en": [
+   "Copy and paste always use what you copied last, on whichever PC that was. Files, tables and bold text you just copied on the remote PC are no longer overwritten by older content from this PC.",
+   "What you copy on the remote PC is on this PC right away, even if you quickly switch to another window.",
+   "After Alt+Tab to the session window, your typing and Ctrl+V reach the remote PC straight away. You no longer have to click the picture first.",
+   "Old content on the remote PC's clipboard no longer overwrites yours when a session starts.",
+   "You can copy and paste very long text, up to 8 MB.",
+   "Another program using the clipboard at the same moment can no longer empty it or make FarGrip close.",
+   "The Sync clipboard switch is gone. The clipboard is now always shared."]},
  {"version": "0.3.0", "date": "2026-12-31",
   "id": [
    "Nomor versi mulai lagi dari 0.3.0 dan sekarang sama untuk Windows dan Android. Versi ini lebih baru dari 2.0.10. Di PC yang masih 2.0.10, update-nya tertulis 2.0.11.",

@@ -610,7 +610,7 @@ async function tourSession(ctx, prep, stop, hp) {
     }, [i, hp]);
     if (there) await stop('Pusat Kontrol: submenu ' + (i + 1), page, '#ccMenu .cm-item:' + (hp ? 'is(.open)' : 'focus-within') + ' > .cm-sub');
   }
-  for (const s of ['#bClipSync', '#bView', '#bFetch', '#bView', '[data-power="lock"]', '[data-power="restart"]', '[data-power="shutdown"]', '[data-combo^="ControlLeft,AltLeft"]']) await tap(page, s);
+  for (const s of ['#bView', '#bFetch', '#bView', '[data-power="lock"]', '[data-power="restart"]', '[data-power="shutdown"]', '[data-combo^="ControlLeft,AltLeft"]']) await tap(page, s);
   await page.evaluate(() => {
     window.__pcs[0].getStats = async () => new Map([
       ['p', { type: 'candidate-pair', nominated: true, state: 'succeeded', currentRoundTripTime: 0.02, localCandidateId: 'l', remoteCandidateId: 'r' }],

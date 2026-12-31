@@ -42,7 +42,7 @@ func WriteClipboardFiles(paths []string) error {
 	if err := input.CbOpen(); err != nil {
 		return err
 	}
-	defer input.ProcCbClose.Call()
+	defer input.CbClose()
 	if r, _, _ := input.ProcCbEmpty.Call(); r == 0 {
 		return errors.New("clipboard tidak bisa dikosongkan")
 	}

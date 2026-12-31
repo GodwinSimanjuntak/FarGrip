@@ -146,18 +146,9 @@ func trimPNG(b []byte) []byte {
 }
 
 // ClipChunks memotong PNG menjadi pesan kanal ctrl.
-func ClipChunks(id string, p []byte) []map[string]any {
-	n := (len(p) + clipChunk - 1) / clipChunk
-	out := make([]map[string]any, 0, n)
-	for i := 0; i < n; i++ {
-		end := min(len(p), (i+1)*clipChunk)
-		out = append(out, map[string]any{"t": "clipimg", "id": id, "i": i, "n": n,
-			"d": base64.StdEncoding.EncodeToString(p[i*clipChunk : end])})
-	}
-	return out
-}
+func ClipChunks(id string, p []byte) []map[string]any { return ClipParts("clipimg", id, p) }
 
-// ClipAssembler menyusun kembali potongan gambar clipboard dari satu pengirim. Potongan dari gambar lain (id baru)
+// ClipAssembler menyusun kembali potongan gambar atau teks clipboard dari satu pengirim. Potongan dari kiriman lain (id baru)
 // membuang yang belum lengkap.
 type ClipAssembler struct {
 	id    string
@@ -166,8 +157,8 @@ type ClipAssembler struct {
 	size  int
 }
 
-// Add menerima satu potongan; done = true dan png berisi gambar utuh bila semua potongan sudah datang.
-func (a *ClipAssembler) Add(id string, i, n int, d string) (png []byte, done bool, err error) {
+// Add menerima satu potongan; done = true dan all berisi semuanya bila potongannya sudah lengkap.
+func (a *ClipAssembler) Add(id string, i, n int, d string) (all []byte, done bool, err error) {
 	if id == "" || n <= 0 || n > ClipImgMax/clipChunk+1 || i < 0 || i >= n {
 		return nil, false, errors.New("potongan gambar tidak valid")
 	}

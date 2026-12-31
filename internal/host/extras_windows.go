@@ -17,6 +17,7 @@ import (
 
 	"fargrip/internal/common"
 	"fargrip/internal/desktop"
+	"fargrip/internal/input"
 	"fargrip/internal/install"
 	"fargrip/internal/proto"
 	"fargrip/internal/release"
@@ -24,8 +25,6 @@ import (
 	"fargrip/internal/update"
 	"fargrip/internal/wake"
 	"fargrip/internal/winapi"
-
-	"github.com/atotto/clipboard"
 )
 
 // watchCards mendaftarkan PC ini lagi ke hub bila kartu jaringan yang menyala berubah (cardwatch.go). Sesi yang sedang
@@ -259,7 +258,7 @@ func (h *Host) serveClipInvite(w http.ResponseWriter, r *http.Request) {
 		common.WriteJSON(w, map[string]any{})
 		return
 	}
-	txt, err := clipboard.ReadAll()
+	txt, err := input.ReadClipboardText()
 	if err != nil {
 		common.WriteJSON(w, map[string]any{})
 		return

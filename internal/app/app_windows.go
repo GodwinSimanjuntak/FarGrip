@@ -56,7 +56,7 @@ const (
 	wmDestroy       = 0x0002
 	wmMove          = 0x0003
 	wmSize          = 0x0005
-	wmActivate      = 0x0006
+	wmSetFocus      = 0x0007
 	wmClose         = 0x0010
 	wmEraseBkgnd    = 0x0014
 	wmEndSession    = 0x0016
@@ -603,9 +603,11 @@ func appWndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		if w.web != nil {
 			w.web.NotifyParentWindowPositionChanged()
 		}
-	case wmActivate:
-		if wp&0xffff != 0 && w.web != nil {
+	case wmSetFocus: // Jendela yang diaktifkan mendapat fokusnya di sini, dari DefWindowProc untuk WM_ACTIVATE. Diteruskan ke halamannya
+		// sebelum itu (di WM_ACTIVATE), fokusnya langsung direbut lagi: sesudah Alt+Tab tidak ada ketikan yang sampai, sampai gambarnya diklik.
+		if w.web != nil {
 			w.web.Focus()
+			return 0
 		}
 	case wmGetMinMaxInfo:
 		mi := (*minMaxInfo)(unsafe.Pointer(lp))

@@ -90,8 +90,8 @@ const S = {
   seq: 0, rcEnd: 0, discAt: 0, aliveAt: 0, // nomor sambungan, dan waktu untuk menyambung ulang (retryConnect)
   ws: null, pc: null, ch: {}, ice: [], early: [], id: '', connected: false, info: null, settings: null,
   game: false, keys: new Set(), chain: Promise.resolve(), cursor: null, last: null,
-  statsTimer: null, pendingPaste: null, remoteClip: '', fileWait: null, hkUp: '',
-  clipIn: null, pasteWait: null, remoteImg: null, // clipboard gambar & tempel file (lihat "clipboard gambar" di bawah)
+  statsTimer: null, fileWait: null, hkUp: '',
+  hold: null, pasteWait: null, // tombol yang menunggu isi clipboard, dan isi yang masih dikirim untuk ditempel (clip.js)
   local: null, peers: null, appFull: false, // peers null = daftar PC di jaringan belum dibaca
 };
 
@@ -981,14 +981,14 @@ function cleanup(again) {
   $('#stallNote').hidden = true;
   clearInterval(S.idleTimer);
   if (S.term) termCleanup();
+  clipDown(again);
   releaseKeys();
   bdLend.down(again);
   sayBye(again);
   if (S.pc) { const pc = S.pc; setTimeout(() => { try { pc.close(); } catch { /* */ } }, 150); }
   if (S.ws) { const w = S.ws; S.ws = null; try { w.close(); } catch { /* */ } }
   S.pc = null; S.ch = {}; S.connected = false; S.game = false; S.last = null; S.net = null; S.src = null; S.slowFor = 0; S.audioRx = null; S.lastA = null; S.lossAvg = 0;
-  if (S.pasteWait) clearTimeout(S.pasteWait.timer);
-  S.clipIn = null; S.pasteWait = null; S.remoteImg = null; S.secure = false; S.clipInit = false; S.clipBase = null;
+  S.secure = false; S.clipInit = false;
   clearTimeout(S.privT); S.privBusy = '';
   if (!again) privForget();
   fmReset();
@@ -1085,6 +1085,7 @@ function setupChannel(dc) {
 function sendIn(...a) {
   S.lastIn = Date.now(); // dipakai "putus otomatis saat idle"
   if (S.viewOnly) return; // mode lihat: tidak mengirim input apa pun
+  if (S.hold) { S.hold.push(a); return; } // Ctrl+V menunggu isi clipboard-nya (clip.js): yang sesudahnya ikut menunggu
   rawSend(); // gerakan yang masih menunggu gilirannya mendahului klik dan tombol
   const c = S.ch.input, mv = S.mv;
   if (!c || c.readyState !== 'open') return;
@@ -1270,9 +1271,8 @@ function onCtrl(m) {
       if (S.opts) { const o = S.opts; S.opts = null; applyOpts(o); }
       if (!S.clipInit) { // sekali per sambungan: info dikirim ulang tiap kali setelan gambar diubah
         S.clipInit = true;
-        sendCtrl({ t: 'clipsync', on: clipSyncOn() });
+        clipStart();
         if (HP) sendCtrl({ t: 'phone' }); // bitrate Otomatis menghemat kuotanya; PC versi lama mengabaikannya
-        clipBaseline();
         pcStart(m);
       }
       bdLend.info();
@@ -1307,19 +1307,8 @@ function onCtrl(m) {
       noteFps();
       onStall(m.stall);
       break;
-    case 'clip':
-      if (!clipSyncOn()) break; // Sinkronkan clipboard mati: isi clipboard PC itu tidak dipakai (host lama tetap mengirim)
-      S.remoteClip = m.text;
-      if (window.isSecureContext && navigator.clipboard && document.hasFocus()) {
-        navigator.clipboard.writeText(m.text).catch(offerCopy);
-      } else offerCopy();
-      break;
-    case 'clipimg': if (clipSyncOn()) onClipImgPart(m); return;
-    case 'clipimg-ok': case 'clipimg-err': return onClipImgAck(m);
-    case 'clipimg-big':
-      if (!clipSyncOn()) break;
-      toast(tr('Gambar di clipboard PC itu terlalu besar untuk disalin ke sini ({mb} MB, maks 8 MB)', { mb: (m.size / 1048576).toFixed(1) }), null, null, 6000);
-      break;
+    case 'clip': case 'clipnew': case 'clip-err': case 'clipimg': case 'clipimg-ok': case 'clipimg-err': case 'clipimg-big':
+    case 'cliptext': case 'cliptext-ok': case 'cliptext-err': case 'cliptext-big': return onClip(m);
   }
 }
 
@@ -1388,8 +1377,6 @@ function setViewOnly(on) {
   if (on) toastBusy(tr('Mode lihat: mouse & keyboard tidak dikirim'), null, null, 3500); else toastDone();
 }
 
-function offerCopy() { toast(tr('Clipboard remote berubah'), tr('Salin'), () => copyText(S.remoteClip, true)); }
-
 function copyText(t, quiet) {
   const ta = document.createElement('textarea');
   ta.value = t; document.body.append(ta); ta.select();
@@ -1397,13 +1384,8 @@ function copyText(t, quiet) {
   ta.remove();
 }
 
-// ---------------- clipboard gambar ----------------
-// Gambar yang disalin di PC remote (Win+Shift+S, Print Screen, salin gambar) datang sebagai PNG per potongan
-// {t:'clipimg', id, i, n, d} lalu dimasukkan ke clipboard PC ini. Sebaliknya, Ctrl+V di sesi dengan gambar di
-// clipboard PC ini: gambarnya dikirim dulu ke clipboard PC remote, Ctrl+V baru ditekan di sana setelah 'clipimg-ok'.
-const CLIP_CHUNK = 32 * 1024, CLIP_MAX = 8 * 1024 * 1024;
-const canClipImg = () => window.isSecureContext && navigator.clipboard && navigator.clipboard.write && window.ClipboardItem;
-
+// Isi yang besar (gambar, teks panjang) lewat kanal ctrl per potongan, sebagai base64.
+const CLIP_CHUNK = 32 * 1024;
 function b64ToBytes(s) {
   const bin = atob(s), u = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
@@ -1415,119 +1397,24 @@ function bytesToB64(u) {
   return btoa(s);
 }
 
-function onClipImgPart(m) {
-  let a = S.clipIn;
-  if (!a || a.id !== m.id || a.n !== m.n) a = S.clipIn = { id: m.id, n: m.n, parts: new Array(m.n), got: 0 };
-  if (!(m.i >= 0 && m.i < a.n)) return;
-  try {
-    if (!a.parts[m.i]) a.got++;
-    a.parts[m.i] = b64ToBytes(m.d);
-  } catch { S.clipIn = null; return; }
-  if (a.got < a.n) return;
-  S.clipIn = null;
-  const blob = new Blob(a.parts, { type: 'image/png' });
-  S.remoteImg = { blob, print: null };
-  imgPrint(blob).then((p) => { if (S.remoteImg && S.remoteImg.blob === blob) S.remoteImg.print = p; }, () => {});
-  if (canClipImg() && document.hasFocus()) {
-    navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]).catch(offerImage);
-  } else offerImage();
-}
-
-function offerImage() { toast(tr('Clipboard PC remote berisi gambar'), tr('Salin'), () => copyImage(S.remoteImg && S.remoteImg.blob)); }
-
-function copyImage(blob) {
-  if (!blob) return;
-  if (canClipImg()) navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]).catch(() => saveImage(blob));
-  else saveImage(blob);
-}
-
-// browser yang tidak mengizinkan menyalin gambar (mis. halaman http lewat LAN): simpan sebagai file
-function saveImage(blob) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'clipboard-remote-' + new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-') + '.png';
-  document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-  toast(tr('Browser ini tidak mengizinkan menyalin gambar, jadi gambarnya disimpan sebagai file'), null, null, 6000);
-}
-
-// sidik gambar: ukuran + versi kecilnya, untuk mengenali gambar yang barusan datang dari PC remote
-async function imgPrint(blob) {
-  const bm = await createImageBitmap(blob);
-  const c = document.createElement('canvas'); c.width = c.height = 32;
-  const g = c.getContext('2d', { willReadFrequently: true });
-  g.drawImage(bm, 0, 0, 32, 32);
-  const p = { w: bm.width, h: bm.height, d: g.getImageData(0, 0, 32, 32).data };
-  if (bm.close) bm.close();
-  return p;
-}
-function samePrint(a, b) {
-  if (!a || !b || a.w !== b.w || a.h !== b.h) return false;
-  for (let i = 0; i < a.d.length; i++) if (Math.abs(a.d[i] - b.d[i]) > 4) return false;
-  return true;
-}
-
-// Ctrl+V di PC remote setelah gambarnya sampai: Ctrl yang masih ditahan cukup ditambah V, kalau sudah dilepas
-// kirim kombinasi utuh
-function pressPaste() {
-  if (S.keys.has('ControlLeft') || S.keys.has('ControlRight')) { sendKey('KeyV', true); sendKey('KeyV', false); } else sendCombo(['ControlLeft', 'KeyV']);
-}
-
-async function pasteImage(file) {
-  const id = 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  S.pasteWait = { id, timer: 0 };
-  const mine = () => S.pasteWait && S.pasteWait.id === id;
-  if (file.size > CLIP_MAX) { S.pasteWait = null; toast(tr('Gambar terlalu besar untuk ditempel ke PC remote (maks 8 MB)'), null, null, 6000); return; }
-  // gambar yang barusan datang dari PC remote masih ada di clipboard PC itu: langsung tempel, tidak usah dikirim balik
-  const fp = await imgPrint(file).catch(() => null);
-  if (!mine()) return;
-  if (fp && S.remoteImg && samePrint(fp, S.remoteImg.print)) { S.pasteWait = null; pressPaste(); return; }
-  let buf;
-  try { buf = new Uint8Array(await file.arrayBuffer()); } catch { if (mine()) { S.pasteWait = null; toast(tr('Gambar di clipboard tidak bisa dibaca')); } return; }
-  const n = Math.ceil(buf.length / CLIP_CHUNK);
-  if (buf.length > 512 * 1024) toastBusy(tr('Mengirim gambar ke PC remote…'));
-  for (let i = 0; i < n; i++) {
-    const c = S.ch.ctrl;
-    while (c && c.readyState === 'open' && c.bufferedAmount > 256 * 1024 && mine()) await new Promise((r) => setTimeout(r, 10));
-    if (!mine() || !c || c.readyState !== 'open') return; // dibatalkan, ditimpa tempel baru, atau putus
-    c.send(JSON.stringify({ t: 'clipimg', id, i, n, d: bytesToB64(buf.subarray(i * CLIP_CHUNK, (i + 1) * CLIP_CHUNK)) }));
-  }
-  S.pasteWait.timer = setTimeout(() => { if (mine()) { S.pasteWait = null; toast(tr('Gambar tidak sampai ke PC remote, coba tempel lagi')); } }, 20000);
-}
-
-function onClipImgAck(m) { pasteAck(m.id, m.t === 'clipimg-err' ? tr('Gambar tidak bisa ditempel di PC remote: {err}', { err: trHost(m.err) || tr('gagal') }) : ''); }
-
-// jawaban PC itu untuk tempel yang sedang menunggu: err kosong = isinya sudah di clipboard-nya, tekan Ctrl+V di sana
-function pasteAck(id, err) {
-  const p = S.pasteWait;
-  if (!p || p.id !== id) return;
-  clearTimeout(p.timer); S.pasteWait = null;
-  if (err) { toast(err, null, null, 6000); return; }
-  toastDone();
-  pressPaste();
-}
-
-// file yang di-Ctrl+C di PC ini: dikirim ke folder tempel PC itu, dimasukkan ke clipboard-nya sebagai daftar file,
-// lalu Ctrl+V ditekan di sana, jadi file masuk ke folder / aplikasi yang sedang terbuka di PC remote
-function pasteFiles(dt) {
-  const files = pickFiles(dt);
-  if (!files.length) return;
-  const id = newBatch();
-  S.pasteWait = { id, timer: 0, files: true };
-  sendFiles(files, { to: 'clip', id });
-}
-
 const newBatch = () => 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 // file dari DataTransfer (seret / tempel); folder dilewati dengan pemberitahuan (belum didukung)
 function pickFiles(dt) {
+  const { files, folders } = splitFiles(dt);
+  noFolders(folders);
+  return files;
+}
+function noFolders(list) {
+  if (list.length) toast(tr('Folder belum bisa dikirim ({names}): buka foldernya lalu pilih file di dalamnya', { names: list.map((f) => f.name).join(', ') }), null, null, 7000);
+}
+function splitFiles(dt) {
   const files = [...(dt.files || [])], items = [...(dt.items || [])].filter((it) => it.kind === 'file');
   const folders = [];
   if (items.length === files.length) {
     items.forEach((it, i) => { const en = it.webkitGetAsEntry && it.webkitGetAsEntry(); if (en && en.isDirectory) folders.push(files[i]); });
   }
-  if (folders.length) toast(tr('Folder belum bisa dikirim ({names}): buka foldernya lalu pilih file di dalamnya', { names: folders.map((f) => f.name).join(', ') }), null, null, 7000);
-  return files.filter((f) => !folders.includes(f));
+  return { files: files.filter((f) => !folders.includes(f)), folders };
 }
 
 // Kursor standar Windows cukup disebut namanya (cursor.go), lalu digambar sistem di sini: hanya itu yang bisa membalik warna di
@@ -1647,7 +1534,6 @@ function sendKey(code, down) {
 }
 
 function releaseKeys() {
-  if (S.pendingPaste) { clearTimeout(S.pendingPaste); S.pendingPaste = null; }
   for (const k of S.keys) sendIn('k', k, 0);
   S.keys.clear();
 }
@@ -1760,11 +1646,11 @@ window.addEventListener('keydown', (e) => {
   }
   if (runHotkey(e)) return;
   if (lkHas(lkCombo(e))) { S.lkUp = e.code; return; } // dijalankan di PC ini, tidak dikirim
-  if (e.code === 'KeyV' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.repeat && clipSyncOn()) {
-    // biarkan browser memicu event paste agar teks clipboard lokal ikut terkirim
-    S.pendingPaste = setTimeout(() => { S.pendingPaste = null; sendKey('KeyV', true); }, 150);
-    return;
+  if (isPasteKey(e)) {
+    if (e.repeat && !S.keys.has(e.code)) { e.preventDefault(); return; } // ditahan, padahal di sana belum ditekan: isinya masih dikirim
+    if (!e.repeat) { clipKey(e.code); return; } // tanpa preventDefault: browser lalu menyerahkan isi clipboard-nya (event paste)
   }
+  if (e.ctrlKey && !e.altKey && COPY_KEYS.has(e.code)) CB.copied = performance.now();
   e.preventDefault();
   sendKey(e.code, true);
 }, true);
@@ -1779,36 +1665,9 @@ window.addEventListener('keyup', (e) => {
     if (MODS.size) { modTap(e.code); return; }
     sendKey(e.code, true);
   }
-  if (e.code === 'KeyV' && S.pendingPaste) {
-    clearTimeout(S.pendingPaste); S.pendingPaste = null; sendKey('KeyV', true);
-  }
-  if (e.code === 'KeyV' && S.pasteWait && !S.keys.has('KeyV')) return; // V belum ditekan di sana: menunggu gambar / file sampai
+  if (!S.keys.has(e.code) && PASTE_KEYS.has(e.code)) return; // belum ditekan di sana: menunggu isinya sampai
   sendKey(e.code, false);
 }, true);
-
-window.addEventListener('paste', (e) => {
-  if (S.term || !S.connected || !S.pendingPaste) return;
-  e.preventDefault();
-  clearTimeout(S.pendingPaste); S.pendingPaste = null;
-  const d = e.clipboardData;
-  const text = d && d.getData('text/plain');
-  const files = (!text && d && [...(d.files || [])]) || [];
-  // gambar di clipboard (screenshot, "Salin gambar") datang dari browser sebagai satu file image.png; selain itu
-  // file yang di-Ctrl+C di File Explorer
-  const bitmap = files.length === 1 && files[0].type === 'image/png' && files[0].name === 'image.png';
-  if (files.length && !S.viewOnly) {
-    if (S.pasteWait && S.pasteWait.files) { toast(tr('Masih mengirim file untuk ditempel…')); return; }
-    // Ctrl+V di PC remote menyusul setelah isinya sampai di clipboard PC itu
-    if (bitmap && hostHas('clipimg')) { pasteImage(files[0]); return; }
-    if (!bitmap && hostHas('pastefiles')) { pasteFiles(d); return; }
-    if (sysHost()) toast(sysNote(bitmap ? tr('FarGrip di PC itu belum dibuka oleh pengguna Windows-nya, jadi gambar belum bisa ditempel.')
-      : tr('FarGrip di PC itu belum dibuka oleh pengguna Windows-nya, jadi file belum bisa ditempel.')), null, null, 9000);
-    else toast(bitmap ? tr('PC itu belum bisa menerima gambar dari clipboard: update FarGrip di sana')
-      : tr('PC itu belum bisa menerima file lewat Ctrl+V: update FarGrip di sana'), null, null, 6000);
-  }
-  if (text) sendIn('c', text);
-  sendKey('KeyV', true);
-});
 
 window.addEventListener('blur', releaseKeys);
 document.addEventListener('visibilitychange', () => { if (document.hidden) releaseKeys(); });
@@ -2660,49 +2519,6 @@ $('#bReport').onclick = () => {
   ccClose();
   releaseKeys();
   bdFeedback.open({ from: S.term ? 'terminal' : 'sesi', session: sessionSnap() });
-};
-
-// ---------------- sinkronkan clipboard ----------------
-// Menyala (bawaan, diingat di PC ini): yang disalin di PC itu masuk ke clipboard PC ini (teks & gambar), dan yang disalin
-// di PC ini selama sesi sampai di PC itu begitu jendela sesi aktif lagi, jadi bisa ditempel di sana dengan cara apa
-// pun (klik kanan › Tempel juga); Ctrl+V juga membawa gambar / file. Isi clipboard dari sebelum sesi / sebelum
-// sinkronisasi dinyalakan tidak dikirim otomatis (bisa berisi password), hanya lewat Ctrl+V. Mati: tidak ada yang
-// berpindah, PC itu berhenti mengirim (pesan clipsync), dan Ctrl+V menempel clipboard PC itu sendiri.
-const clipSyncOn = () => localStorage.getItem('bd.clipsync') !== '0';
-async function readLocalClip() {
-  if (!(APP || DROID) || !navigator.clipboard || !navigator.clipboard.readText) throw new Error('tidak bisa membaca clipboard'); // i18n-ok: tidak pernah tampil
-  return navigator.clipboard.readText();
-}
-function clipBaseline() {
-  // Android memberi tahu penggunanya tiap kali isi clipboard dibaca: di sana titik awalnya cukup jam salinnya
-  if (DROID) { S.clipBase = ''; S.clipAt = DROID.clipAt(); return; }
-  S.clipBase = null; // belum diketahui: pembacaan pertama hanya menjadi titik awal
-  readLocalClip().then((t) => { S.clipBase = t; }, () => {});
-}
-async function pushLocalClip() {
-  if (!clipSyncOn() || !S.connected || S.term || S.viewOnly) return;
-  if (DROID) {
-    const at = DROID.clipAt(), was = S.clipAt;
-    if (!at || at === was) return;
-    S.clipAt = at;
-    if (!was) return; // sesinya dimulai selagi clipboard belum boleh dilihat: ini titik awalnya
-  }
-  let t;
-  try { t = await readLocalClip(); } catch { return; }
-  if (S.clipBase == null) { S.clipBase = t; return; }
-  if (t === S.clipBase) return;
-  S.clipBase = t;
-  if (!t || t === S.remoteClip || t.length > 1 << 20) return; // isi dari PC itu sendiri tidak dikirim balik
-  sendIn('c', t);
-}
-window.addEventListener('focus', () => { pushLocalClip(); });
-$('#bClipSync').classList.toggle('on', clipSyncOn());
-$('#bClipSync').onclick = () => {
-  const on = !clipSyncOn();
-  localStorage.setItem('bd.clipsync', on ? '1' : '0');
-  $('#bClipSync').classList.toggle('on', on);
-  if (S.connected) sendCtrl({ t: 'clipsync', on });
-  if (on) clipBaseline();
 };
 
 // ---------------- statistik ----------------

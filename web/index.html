@@ -1043,7 +1043,6 @@
     <symbol id="s-desk" viewBox="0 0 20 20"><rect x="2.5" y="4" width="15" height="12" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 7.5h.01M5.5 10.5h.01M5.5 13.2h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="s-wins" viewBox="0 0 20 20"><path d="M3 4.5h8v5H3zM13.5 4.5H17v5h-3.5zM3 12h4v4H3zM9.5 12H17v4H9.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="s-eye" viewBox="0 0 20 20"><path d="M2.5 10S5.2 5 10 5s7.5 5 7.5 5-2.7 5-7.5 5-7.5-5-7.5-5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="10" r="2.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-    <symbol id="s-clip" viewBox="0 0 20 20"><rect x="4.5" y="3.5" width="11" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M7.5 3.5h5v2.2h-5zM7.5 9.5h5M7.5 12.5h3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="s-file" viewBox="0 0 20 20"><path d="M2.5 5.5a1.5 1.5 0 011.5-1.5h3.5l1.6 1.8H16a1.5 1.5 0 011.5 1.5v7.2a1.5 1.5 0 01-1.5 1.5H4a1.5 1.5 0 01-1.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 11.2h5M11 9.2l2 2-2 2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="s-sound" viewBox="0 0 20 20"><path d="M3 8h3l4-3.5v11L6 12H3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M13 7.2a4 4 0 010 5.6M15.3 5a7 7 0 010 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="s-mic" viewBox="0 0 20 20"><path d="M10 2.8a2.3 2.3 0 012.3 2.3v4.4a2.3 2.3 0 01-4.6 0V5.1A2.3 2.3 0 0110 2.8zM5 9.3a5 5 0 0010 0M10 14.3v3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -1167,7 +1166,6 @@
             <button id="bCombo" class="cm" type="button"><span>Kombinasi lain…</span></button>
           </div>
         </div>
-        <button id="bClipSync" class="cm cm-act cm-tog on" type="button" title="Salin di satu PC, tempel di PC lainnya: teks, gambar, dan file"><svg aria-hidden="true"><use href="#s-clip"/></svg><span>Sinkronkan clipboard</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
         <button id="bFetch" title="Buka dialog pilih file di layar PC remote, lalu file itu diunduh ke perangkat ini" class="cm cm-act" type="button"><svg aria-hidden="true"><use href="#s-file"/></svg><span>Ambil file dari PC remote</span></button>
         <button id="bSound" class="cm cm-act cm-tog on" type="button"><svg aria-hidden="true"><use href="#s-sound"/></svg><span>Suara</span><svg aria-hidden="true" class="cm-check"><use href="#s-check"/></svg></button>
         <button id="bLend" class="cm cm-act" type="button" title="Bicara di sini, terdengar di program PC remote"><svg aria-hidden="true"><use href="#s-mic"/></svg><span>Mikrofon &amp; kamera</span></button>
@@ -1286,6 +1284,7 @@
 <script src="pemandangan.js"></script>
 <script src="overlay.js"></script>
 <script src="app.js"></script>
+<script src="clip.js"></script>
 <script src="touch.js"></script>
 <script src="mickam.js"></script>
 <script src="term.js"></script>

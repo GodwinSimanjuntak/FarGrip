@@ -252,6 +252,7 @@ bdLang.addHost('en', 'host', {
 // ---------- gambar clipboard ----------
 "Tidak tersedia di sesi ini": "Not available in this session",
 "Gambar tidak bisa dimasukkan ke clipboard PC itu": "The image couldn't be put on the clipboard of that PC",
+"Teks tidak bisa dimasukkan ke clipboard PC itu": "The text couldn't be put on the clipboard of that PC",
 "potongan gambar tidak valid": "invalid image chunk",
 "potongan gambar rusak": "damaged image chunk",
 "gambar clipboard terlalu besar": "the clipboard image is too large",
