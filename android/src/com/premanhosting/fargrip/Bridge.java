@@ -89,6 +89,13 @@ final class Bridge {
 
     @JavascriptInterface public void view(String id) { act.runOnUiThread(() -> saves.view(id)); }
 
+    // ---------- masuk dengan Google ----------
+    /** Buka halaman masuk hub di browser HP ini: Google menolak halamannya di dalam WebView. */
+    @JavascriptInterface public void browse(String url) { act.runOnUiThread(() -> act.browse(url)); }
+
+    /** "permintaan/tiket" dari browser yang baru kembali, sekali saja; "" = tidak ada. Kabarnya lewat window.bdGoogle(). */
+    @JavascriptInterface public String google() { return act.takeBack(); }
+
     // ---------- lapor bug ----------
     @JavascriptInterface public String sys() {
         PackageInfo w = WebView.getCurrentWebViewPackage();

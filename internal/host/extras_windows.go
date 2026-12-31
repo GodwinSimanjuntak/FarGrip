@@ -110,22 +110,20 @@ func (h *Host) checkUpdate() (*release.ReleaseInfo, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, errors.New("server di alamat itu belum mendukung cek update")
 	}
-	var v struct {
-		Latest *release.ReleaseInfo `json:"latest"`
-	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 1<<14)).Decode(&v) != nil {
+	rel, err := release.Announced(io.LimitReader(resp.Body, 1<<14))
+	if err != nil {
 		return nil, errors.New("balasan server tidak terbaca")
 	}
-	if v.Latest != nil {
+	if rel != nil {
 		// validasi ulang di sisi aplikasi: versi angka, sha256, url https (http hanya bila bertanda tangan)
-		if _, err := release.ParseRelease(v.Latest.Spec()); err != nil {
+		if _, err := release.ParseRelease(rel.Spec()); err != nil {
 			return nil, errors.New("info update dari server tidak valid")
 		}
-		if !strings.HasPrefix(hub, "https://") && v.Latest.Verify(true) != nil {
+		if !strings.HasPrefix(hub, "https://") && rel.Verify(true) != nil {
 			return nil, errors.New("hub tanpa https: update hanya diterima bila bertanda tangan kunci rilis versi ini")
 		}
 	}
-	return v.Latest, nil
+	return rel, nil
 }
 
 func (h *Host) updateState() map[string]any {

@@ -2,7 +2,9 @@ package privacy
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
+	"image/color"
 	"log"
 	"os"
 	"os/exec"
@@ -414,12 +416,155 @@ func TestSceneOnScreen(t *testing.T) {
 	}
 }
 
+// Overlay buatan sendiri: selama gambarnya masih di jalan layarnya sudah tertutup warna dan tulisannya, dan sesudah sampai tiap monitor memuat
+// gambar jadinya, titik demi titik, tanpa tulisan kedua di atasnya.
+func TestOwnOnScreen(t *testing.T) {
+	oldPics(t)
+	vs := VirtualScreen()
+	W, H := int(vs.R-vs.L), int(vs.B-vs.T)
+	dc, pix := drawingDC(t, W, H)
+	hwnd := needGDI(t, winapi.OvUser32.NewProc("CreateWindowExW"), 0, uintptr(unsafe.Pointer(winapi.Utf16("STATIC"))), 0, 0x80000000 /* WS_POPUP */, uintptr(vs.L), uintptr(vs.T), 64, 64, 0, 0, 0, 0)
+	defer winapi.ProcDestroyWindow.Call(hwnd)
+	sp := OverlaySpec{BG: "#102030", FG: "#FFFFFF", Title: "Lagi rapat", Pic: fileID(0), Layer: fileID(1)}
+	look := func() (bg, other int) {
+		for i := range pix {
+			pix[i] = 0x123456
+		}
+		ovDraw(dc, hwnd, sp)
+		OvGdi32.NewProc("GdiFlush").Call()
+		for _, m := range winapi.ListMonitors() {
+			for y := range int(m.H) {
+				row := pix[(int(m.Y-vs.T)+y)*W+int(m.X-vs.L):]
+				for x := range int(m.W) {
+					if row[x]&0xFFFFFF == 0x102030 {
+						bg++
+					} else {
+						other++
+					}
+				}
+			}
+		}
+		return bg, other
+	}
+	if bg, ink := look(); ink == 0 || bg < ink {
+		t.Errorf("sebelum gambarnya sampai: %d titik latar, %d titik tulisan (%s)", bg, ink, guiCount())
+	}
+	putPic(t, 0, pngOf(t, 320, 200, func(x, y int) color.NRGBA { return color.NRGBA{uint8(x / 2), uint8(y), 90, 255} }))
+	if bg, ink := look(); ink == 0 || bg < ink { // sudah sampai, belum disusun: tidak menunggu
+		t.Errorf("sebelum gambarnya disusun: %d titik latar, %d titik tulisan", bg, ink)
+	}
+	frames.build(sp, ovSizes(), func() bool { return true })
+	if bg, _ := look(); bg != 0 {
+		t.Errorf("gambarnya sampai, tapi %d titik masih warna latar", bg)
+	}
+	putPic(t, 1, pngOf(t, 1920, 1080, func(x, y int) color.NRGBA { return color.NRGBA{255, 255, 255, uint8(x / 960 * 255)} }))
+	begin := time.Now()
+	frames.build(sp, ovSizes(), func() bool { return true })
+	made := time.Since(begin)
+	begin = time.Now()
+	look()
+	t.Logf("layar %dx%d: menyusunnya %v, menampilkannya %v", W, H, made, time.Since(begin))
+	for _, m := range winapi.ListMonitors() {
+		want, said, _ := frames.get(sp, int(m.W), int(m.H))
+		if !said {
+			t.Fatal("lapisan tulisannya tidak dipakai")
+		}
+		bad := 0
+		for y := range int(m.H) {
+			row := pix[(int(m.Y-vs.T)+y)*W+int(m.X-vs.L):]
+			for x := range int(m.W) {
+				if row[x]&0xFFFFFF != want[y*int(m.W)+x] {
+					if bad++; bad == 1 {
+						t.Errorf("monitor %+v: titik %d,%d = #%06X, harusnya #%06X", m, x, y, row[x]&0xFFFFFF, want[y*int(m.W)+x])
+					}
+				}
+			}
+		}
+		if bad > 0 {
+			t.Errorf("monitor %+v: %d titik salah", m, bad)
+		}
+	}
+}
+
+// Menyusun gambarnya bisa lama. Selama itu layarnya sudah tertutup, isi yang lama tetap menutupinya waktu diganti, dan pintasan darurat membukanya seketika;
+// gambar yang selesai belakangan tidak menyalakannya lagi.
+func TestShortcutWhileComposing(t *testing.T) {
+	oldPics(t)
+	scr := WinScreen{}
+	t.Cleanup(scr.Hide)
+	solid := func(c color.NRGBA) []byte { return pngOf(t, 64, 36, func(int, int) color.NRGBA { return c }) }
+	sp := OverlaySpec{BG: "#112233", FG: "#FFFFFF", ID: "own-1", Pic: putPic(t, 0, solid(red))}
+	getDC, releaseDC, getPixel := winapi.OvUser32.NewProc("GetDC"), winapi.OvUser32.NewProc("ReleaseDC"), OvGdi32.NewProc("GetPixel")
+	cur := func() *OverlayWin {
+		OvMu.Lock()
+		defer OvMu.Unlock()
+		return OvCur
+	}
+	colour := func() uintptr { // 0x00BBGGRR
+		w := cur()
+		dc, _, _ := getDC.Call(w.Hwnd)
+		defer releaseDC.Call(w.Hwnd, dc)
+		c, _, _ := getPixel.Call(dc, 100, 100)
+		return c
+	}
+	quick := func(what string, f func()) {
+		t.Helper()
+		begin := time.Now()
+		if f(); time.Since(begin) > 5*time.Second {
+			t.Fatalf("%s menunggu gambarnya", what)
+		}
+	}
+	release := func() func() { frames.work.Lock(); return sync.OnceFunc(frames.work.Unlock) }
+
+	go1 := release() // penyusunannya tertahan
+	defer go1()
+	var err error
+	quick("menutup layarnya", func() { _, _, err = scr.Show(sp) })
+	if errors.Is(err, errPrivCapture) {
+		t.Skip("Windows di mesin ini tidak mengecualikan jendela dari tangkapan")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	if cur() == nil {
+		t.Fatal("belum tertutup selagi gambarnya disusun")
+	}
+	if c := colour(); c != 0x332211 {
+		t.Skipf("isi jendela berlapis tidak bisa dibaca di mesin ini (#%06X)", c)
+	}
+	go1()
+	testkit.WaitUntil("gambar pertama tampil", t, func() bool { return colour() == 0x0000FF })
+
+	next := sp
+	next.Pic = putPic(t, 1, solid(blue))
+	go2 := release()
+	defer go2()
+	quick("mengganti isinya", func() { _, _, err = scr.Show(next) })
+	time.Sleep(100 * time.Millisecond)
+	if c := colour(); err != nil || c != 0x0000FF {
+		t.Errorf("selagi yang baru disusun: #%06X, %v", c, err)
+	}
+	w := cur()
+	quick("pintasan darurat", func() {
+		winapi.ProcPostMessage.Call(w.Hwnd, OvMsgKill, 0, 0)
+		w.Wait()
+	})
+	if cur() != nil {
+		t.Fatal("pintasan darurat tidak membuka layarnya selagi gambarnya disusun")
+	}
+	go2()
+	time.Sleep(300 * time.Millisecond)
+	if frames.mu.Lock(); cur() != nil || len(frames.sets) != 0 {
+		t.Error("menyala lagi, atau gambarnya masih dipegang, sesudah dibuka")
+	}
+	frames.mu.Unlock()
+}
+
 // "Gelapkan layar" dan "Matikan layar" sungguh hitam: tidak ada satu titik pun yang digambar di atasnya.
 func TestBlackOverlayIsBlack(t *testing.T) {
-	const W, H = 640, 360
-	dc, pix := drawingDC(t, W, H)
 	vs := VirtualScreen()
-	hwnd := needGDI(t, winapi.OvUser32.NewProc("CreateWindowExW"), 0, uintptr(unsafe.Pointer(winapi.Utf16("STATIC"))), 0, 0x80000000 /* WS_POPUP */, uintptr(vs.L), uintptr(vs.T), W, H, 0, 0, 0, 0)
+	W, H := int(vs.R-vs.L), int(vs.B-vs.T)
+	dc, pix := drawingDC(t, W, H)
+	hwnd := needGDI(t, winapi.OvUser32.NewProc("CreateWindowExW"), 0, uintptr(unsafe.Pointer(winapi.Utf16("STATIC"))), 0, 0x80000000 /* WS_POPUP */, uintptr(vs.L), uintptr(vs.T), uintptr(W), uintptr(H), 0, 0, 0, 0)
 	defer winapi.ProcDestroyWindow.Call(hwnd)
 	ink := func(sp OverlaySpec) (n int) {
 		for i := range pix {

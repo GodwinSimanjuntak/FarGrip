@@ -51,7 +51,7 @@ func TestServeAccountConfig(t *testing.T) {
 	}
 	// tanpa kunci akun, masuk ulang pun ditolak (di atas): Pengaturan tidak boleh menyarankannya
 	onlyAcct := httptest.NewRequest("POST", "/api/local/settings", strings.NewReader(`{"verify":"acct"}`))
-	if msg := h.applySettings(onlyAcct); !strings.Contains(msg, "password akun baru") || strings.Contains(msg, "masuk ulang") {
+	if msg := h.applySettings(onlyAcct); !strings.Contains(msg, "buat atau masukkan password akun") || strings.Contains(msg, "masuk ulang") {
 		t.Fatalf("mode hanya-akun di PC tanpa kunci akun: %q", msg)
 	}
 

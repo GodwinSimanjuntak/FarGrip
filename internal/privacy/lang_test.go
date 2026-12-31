@@ -36,9 +36,19 @@ func TestPrivacySpecLanguage(t *testing.T) {
 	if sent == nil || !strings.Contains(sent[1], "lang: bdLang.lang") {
 		t.Fatalf("app.js tidak mengirim bahasanya di dalam spec: %q", sent)
 	}
-	for _, kv := range strings.Split(sent[1], ", ") {
+	keys := strings.Split(sent[1], ", ")
+	for _, m := range regexp.MustCompile(`spec\.(\w+) = `).FindAllStringSubmatch(testkit.GoSource(t, "web/overlay.js"), -1) { // yang digambar di sana
+		keys = append(keys, m[1]+":")
+	}
+	if len(keys) < 17 {
+		t.Errorf("isian yang ditemukan hanya %q", keys)
+	}
+	for _, kv := range keys {
 		name, _, _ := strings.Cut(kv, ":")
-		if !slices.ContainsFunc(reflect.VisibleFields(reflect.TypeFor[OverlaySpec]()), func(f reflect.StructField) bool { return f.Tag.Get("json") == name }) {
+		if !slices.ContainsFunc(reflect.VisibleFields(reflect.TypeFor[OverlaySpec]()), func(f reflect.StructField) bool {
+			tag, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			return tag == name
+		}) {
 			t.Errorf("app.js mengirim spec.%s, tapi overlaySpec tidak membacanya", name)
 		}
 	}

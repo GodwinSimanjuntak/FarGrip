@@ -1,8 +1,13 @@
 package account
 
 import (
+	"fmt"
+	"maps"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -134,4 +139,119 @@ func (f *fakeWS) last() proto.Msg {
 		return proto.Msg{}
 	}
 	return f.out[len(f.out)-1]
+}
+
+// from internal/hub/google_test.go
+
+// gHub = hub sungguhan dengan akun, email, dan Google tiruan.
+type gHub struct {
+	t    *testing.T
+	srv  *testkit.FakeHub
+	hub  *hub.Hub
+	st   *hub.AccountStore
+	g    *testkit.FakeGoogle
+	code func() string // kode dari email terakhir
+}
+
+func newGHub(t *testing.T) *gHub {
+	mail, _ := fakeSMTP(t)
+	h := &gHub{t: t, g: testkit.NewFakeGoogle(t), hub: hub.NewHub(nil)}
+	if err := h.hub.EnableAccounts(filepath.Join(t.TempDir(), "acc.json"), mail); err != nil {
+		t.Fatal(err)
+	}
+	h.st = h.hub.Accts
+	h.srv = testkit.NewFakeHub(t, h.hub.Handler().ServeHTTP)
+	if err := h.hub.EnableGoogle(testkit.GClient, testkit.GSecret, h.srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	h.hub.Google.Auth, h.hub.Google.Token = h.g.URL+"/auth", h.g.URL+"/token"
+	return h
+}
+
+func (h *gHub) post(path, tok string, body map[string]string) (int, map[string]any) {
+	h.t.Helper()
+	return hubPost(h.t, h.srv.URL, path, tok, body)
+}
+
+func (h *gHub) ok(path, tok string, body map[string]string) map[string]any {
+	h.t.Helper()
+	code, out := h.post(path, tok, body)
+	if code != 200 {
+		h.t.Fatalf("%s %v: %d %v", path, body, code, out)
+	}
+	return out
+}
+
+// get = satu kunjungan browser, tanpa mengikuti pengalihannya.
+func (h *gHub) get(to string) (int, string) {
+	h.t.Helper()
+	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	r, err := c.Get(to)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	r.Body.Close()
+	return r.StatusCode, r.Header.Get("Location")
+}
+
+// ask = tombolnya ditekan; hasilnya isi yang dikirim peminta sesudah itu (flow dan secret), dan alamat yang dibuka browser.
+func (h *gHub) ask(app, tok string, more map[string]string) (map[string]string, string) {
+	h.t.Helper()
+	body := map[string]string{"app": app, "name": "PC-UJI", "port": "8780", "lang": "id", "hub": h.srv.URL}
+	maps.Copy(body, more)
+	out := h.ok("google/start", tok, body)
+	return map[string]string{"flow": out["flow"].(string), "secret": out["secret"].(string), "id": testkit.AcctPC}, out["url"].(string)
+}
+
+// toGoogle: browser membuka tautannya, dan sampai di halaman Google dengan permintaan ini.
+func (h *gHub) toGoogle(link string) url.Values {
+	h.t.Helper()
+	code, to := h.get(link)
+	if code != 303 || !strings.HasPrefix(to, h.g.URL+"/auth?") {
+		h.t.Fatalf("%s: %d %s", link, code, to)
+	}
+	u, _ := url.Parse(to)
+	return u.Query()
+}
+
+// pick: orangnya memilih akun Google sub; hasilnya alamat balik yang dibuka browsernya.
+func (h *gHub) pick(q url.Values, sub, email string) string {
+	h.g.Mu.Lock()
+	defer h.g.Mu.Unlock()
+	h.g.N++
+	code := fmt.Sprintf("kode-%d", h.g.N)
+	q.Set("x-sub", sub)
+	q.Set("x-email", email)
+	h.g.Codes[code] = q
+	return q.Get("redirect_uri") + "?" + url.Values{"state": {q.Get("state")}, "code": {code}}.Encode()
+}
+
+// visit = seluruh perjalanan browser; hasilnya tiket di alamat terakhirnya.
+func (h *gHub) visit(link, sub, email string) string {
+	h.t.Helper()
+	return h.ticket(h.pick(h.toGoogle(link), sub, email))
+}
+
+func (h *gHub) ticket(back string) string {
+	h.t.Helper()
+	code, to := h.get(back)
+	i := strings.LastIndexAny(to, ".=")
+	if code != 303 || i < 0 || !proto.TicketRe.MatchString(to[i+1:]) {
+		h.t.Fatalf("sesudah Google: %d %s", code, to)
+	}
+	return to[i+1:]
+}
+
+// signedIn = masuk lengkap di perangkat baru dengan akun Google sub.
+func (h *gHub) signedIn(sub, email string) string {
+	h.t.Helper()
+	in, link := h.ask(hub.AskWeb, "", nil)
+	return h.ok("google/finish", "", testkit.With(in, "ticket", h.visit(link, sub, email), "create", "1"))["token"].(string)
+}
+
+// visitLate: seperti visit, untuk jam hub yang sudah digeser tes (tokennya dibuat menurut jam itu).
+func (h *gHub) visitLate(link string) string {
+	h.g.Edit = func(c map[string]any) { c["exp"] = h.hub.Google.Now().Add(time.Hour).Unix() }
+	defer func() { h.g.Edit = nil }()
+	return h.visit(link, testkit.GSub, testkit.GMail)
 }

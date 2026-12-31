@@ -23,10 +23,10 @@ const read = (name) => lf(fs.readFileSync(path.join(WEB, name), 'utf8'));
 const exists = (name) => fs.existsSync(path.join(WEB, name));
 
 // skrip halaman -> katalognya. bangun.* (halaman /bangun) ikut diperiksa begitu ada.
-const SCOPES = { shell: ['shell.js'], app: ['app.js'], misc: ['term.js', 'feedback.js', 'webhub.js', 'mickam.js', 'touch.js', 'droid.js'], bangun: ['bangun.js'], situs: ['situs.js', 'unduh.js'] };
-const NO_TEXT = ['theme.js', 'i18n.js', 'i18n-dom.js', 'pake.js', 'acctauth.js', 'qr.js', 'mickam-suara.js', 'pemandangan-data.js', 'pemandangan.js']; // skrip halaman tanpa teks antarmuka
-const CATALOGS = ['html', 'shell', 'app', 'misc', 'bangun', 'situs', 'host'];
-const PAGE_CAT = { 'index.html': 'html', 'bangun.html': 'bangun', 'situs.html': 'situs', 'unduh.html': 'situs', 'keamanan.html': 'situs', 'bantuan.html': 'situs', 'lisensi.html': 'situs', 'privasi.html': 'situs', 'syarat.html': 'situs' }; // halaman -> katalog teks tetapnya
+const SCOPES = { shell: ['shell.js'], app: ['app.js'], misc: ['term.js', 'feedback.js', 'webhub.js', 'mickam.js', 'touch.js', 'droid.js'], bangun: ['bangun.js'], google: ['google.js'], situs: ['situs.js', 'unduh.js'] };
+const NO_TEXT = ['theme.js', 'i18n.js', 'i18n-dom.js', 'pake.js', 'acctauth.js', 'qr.js', 'mickam-suara.js', 'pemandangan-data.js', 'pemandangan.js', 'overlay.js']; // skrip halaman tanpa teks antarmuka
+const CATALOGS = ['html', 'shell', 'app', 'misc', 'bangun', 'google', 'situs', 'host'];
+const PAGE_CAT = { 'index.html': 'html', 'bangun.html': 'bangun', 'google.html': 'google', 'situs.html': 'situs', 'unduh.html': 'situs', 'keamanan.html': 'situs', 'bantuan.html': 'situs', 'lisensi.html': 'situs', 'privasi.html': 'situs', 'syarat.html': 'situs' }; // halaman -> katalog teks tetapnya
 const PAGES = Object.keys(PAGE_CAT);
 const ID_PAGES = ['admin.html']; // tetap berbahasa Indonesia
 const ATTRS = ['title', 'aria-label', 'placeholder', 'alt', 'data-drop'];
@@ -231,7 +231,7 @@ function checkGlossary(g, entries) { // entries: [[kunci, terjemahan, katalog]]
 // ejaan Britania, dan huruf besar hanya di awal kalimat dan nama.
 const LONG = /\b([Cc]annot|([Cc]an|[Cc]ould|is|are|was|were|does|[Dd]o|did|has|have|had|will|would|should) not)\b/; // "NOT" sebagai penekanan boleh
 const AMERICAN = /\b(cent(er|ered)|colou?rize|colors?|favorites?|behaviors?|gray|canceled|canceling|catalog|(minimi|maximi|recogni|synchroni|organi|initiali|authori)z\w+)\b/i;
-const NAMES = /^(FarGrip|Windows|WebView2|PowerShell|Administrator|Task|Manager|Registry|Editor|Command|Prompt|Terminal|Desktop|Start|Screen|Space|Tab|Alt|Ctrl|Shift|Win|Esc|Del|Delete|Enter|Backspace|Print|WhatsApp|Remote|Settings|Mbps|Tailscale|Linux|Android)$/;
+const NAMES = /^(FarGrip|Google|Windows|WebView2|PowerShell|Administrator|Task|Manager|Registry|Editor|Command|Prompt|Terminal|Desktop|Start|Screen|Space|Tab|Alt|Ctrl|Shift|Win|Esc|Del|Delete|Enter|Backspace|Print|WhatsApp|Remote|Settings|Mbps|Tailscale|Linux|Android)$/;
 function checkStyle(entries) { // entries: [[tempat, teks Inggris]]
   const out = [];
   for (const [at, v] of entries) {

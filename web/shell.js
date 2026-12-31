@@ -174,7 +174,7 @@ function startShell() {
       const i = out.findIndex((x) => x.id === a.id);
       // out = keluar dari akun, tetapi masih tersambung ke hub: bisa disambung dengan password PC itu, tidak dengan kunci akun
       const gone = !a.online && !!a.out, up = !!a.online || gone;
-      const info = { acct: true, count: a.count || 0, aOn: !!a.online, out: gone, keyOld: a.keyOld, wake: !!a.wake };
+      const info = { acct: true, count: a.count || 0, aOn: !!a.online, out: gone, keyOld: a.keyOld, noKey: !!a.noKey, wake: !!a.wake };
       if (i >= 0) {
         const x = out[i];
         out[i] = { ...x, ...info, on: x.on || up, via: x.via || (a.online ? 'akun' : undefined), last: Math.max(x.last || 0, (a.last || 0) * 1000), name: x.name || a.name }; // i18n-ok: kode, tulisannya di viaText
@@ -375,6 +375,7 @@ function startShell() {
     note.classList.toggle('info', acctOnly() && ready);
     note.textContent = !acctOnly() ? ''
       : ready ? tr('Hanya perangkat yang masuk ke akun kamu yang bisa meremote PC ini. ID + password ditolak, jadi password PC ini tidak dipakai.')
+        : acctBare() ? tr('PC ini tidak bisa diremote: hanya perangkat di akun yang diizinkan, dan itu butuh password akun, sedangkan PC ini masuk lewat Google. Buat atau masukkan password akun di menu akun, atau ganti metode verifikasi di Pengaturan › Keamanan.')
         : tr('PC ini tidak bisa diremote: hanya perangkat di akun yang diizinkan, tapi PC ini belum masuk akun. Masuk akun, atau ganti metode verifikasi di Pengaturan › Keamanan.');
   }
   // Akses akun PC ini dicabut dari perangkat lain dan PC ini tetap di hub bawaan tanpa akun (hubNoAcct dari /api/local):
@@ -552,7 +553,7 @@ function startShell() {
     add(tr('Nama PC'), s.name || d.name || '—');
     add(tr('Status'), d.out ? OUT : d.on ? tr('Siap, lewat {via}', { via: viaText(d.via) }) : tr('Offline'));
     add(tr('Terakhir tersambung'), d.last ? ago(d.last) : tr('Belum pernah'));
-    add(tr('Password'), hasPw(s) ? tr('Tersimpan di PC ini (terenkripsi)') : tr('Tidak disimpan'));
+    add(tr('Password'), !hasPw(s) ? tr('Tidak disimpan') : WEB ? tr('Tersimpan di perangkat ini') : tr('Tersimpan di PC ini (terenkripsi)'));
     $('#ifRemove').disabled = !savedOf(d.id) && !d.acct;
     openModal('#infoModal', '#ifRename');
   }
@@ -586,6 +587,7 @@ function startShell() {
     if (st.sel === d.id) st.sel = '';
     render(true);
     if (left) toast(tr('{name} sudah keluar dari akun, jadi cukup dihapus dari daftar', { name: label(d) })); // kunci akunnya tidak ada atau sudah tidak berlaku
+    else if (d.noKey) toast(tr('{name} dikeluarkan dari akun. Password PC lain yang tersimpan di sana tidak ikut terhapus: kalau PC itu hilang, buat password baru di PC lainmu.', { name: label(d) }), null, null, 12000);
     else if (d.acct) { // kunci akunnya sama di semua PC dan baru berganti bersama password akun (acctkey.go)
       $('#rmTitle').textContent = tr('{name} dikeluarkan dari akun', { name: label(d) });
       $('#rmUnless').hidden = d.aOn || typeof d.keyOld === 'boolean'; // hub belum tahu kunci yang dipegang PC itu
@@ -610,15 +612,21 @@ function startShell() {
     const p = $(sel + ' .old-pcs'), text = !on ? '' : blind ? OLD_LOST : oldWarn();
     p.hidden = !text; p.textContent = text;
   }
-  $('#rmGo').onclick = () => { closeModal('#rmModal'); changeAcctPw(); };
+  // Kunci akun yang dipegang PC itu baru tidak berlaku sesudah password akunnya sungguh diganti, juga dari perangkat yang masuk lewat Google
+  const newAcctPw = () => { if (acctOld()) openReset(); else openPw(st.acct.noPw ? 'first' : 'change'); };
+  $('#rmGo').onclick = () => { closeModal('#rmModal'); newAcctPw(); };
   // Sebab sambungan gagal. Perangkat lain yang mengaku PC itu dijelaskan di dialog: toast hilang sebelum sempat dibaca, dan
   // ini satu-satunya tempat pemilik akun mengetahuinya.
   function sayFail(d, code, text) {
+    if (code === 'acct-only' && st.acct.loggedIn && (acctBare() || d.noKey)) { // keduanya sudah masuk akun yang sama; yang kurang kuncinya
+      toast(tr('{name} hanya menerima perangkat yang memegang password akun. Masukkan atau buat password itu di menu akun, di perangkat ini dan di PC itu.', { name: label(d) }), null, null, 10000);
+      return;
+    }
     if (code !== 'acct-other') { toast(text); return; }
     $('#imTitle').textContent = tr('Yang menjawab bukan {name}', { name: label(d) });
     openModal('#imModal', '#imGo');
   }
-  $('#imGo').onclick = () => { closeModal('#imModal'); changeAcctPw(); };
+  $('#imGo').onclick = () => { closeModal('#imModal'); newAcctPw(); };
 
   // ---------- pengaturan ----------
   // nilai dari /api/local/settings; null = layanan lokal tidak menjawab
@@ -742,6 +750,10 @@ function startShell() {
       $('#setRotate').value = c.rotatePassword ? '1' : '0';
       $('#setVerify').value = c.verify || '';
       $('#setDelAcct').disabled = !st.acct.loggedIn;
+      $('#setGoogleCard').hidden = !st.acct.google;
+      $('#setGoogleDesc').textContent = st.acct.noPw ? tr('Tersambung. Sekarang ini satu-satunya cara masuk ke akunmu. Untuk memutusnya, buat password akun dulu di menu akun.')
+        : tr('Tersambung. Kamu bisa masuk ke {email} dengan Google atau dengan password akun.', { email: st.acct.email });
+      $('#setGoogleCut').hidden = !!st.acct.noPw;
       $('#setDelDesc').textContent = st.acct.loggedIn ? tr('Hapus akun {email} beserta daftar PC-nya dari server.', { email: st.acct.email }) : tr('Masuk akun dulu untuk menghapusnya.');
       $('#setFiles').checked = c.allowFiles !== false;
       $('#setLock').checked = !!c.lockOnDisconnect;
@@ -754,6 +766,7 @@ function startShell() {
       $('#setRelay').checked = c.wakeRelay !== false;
       $('#setRelay').disabled = !st.acct.loggedIn;
       $('#setRelayOld').hidden = !acctOld();
+      $('#setRelayBare').hidden = !acctBare();
       renderGuards();
       renderPrepRow();
       $('#setAutoUpd').checked = !!c.autoUpdate;
@@ -949,13 +962,18 @@ function startShell() {
   }
   // PC ini masuk sejak versi lama dan belum punya kunci akun. Di hub, akunnya masih bentuk lama: password yang benar pun
   // ditolak, juga untuk masuk ulang. Jalannya password baru lewat kode email, tanpa keluar dari akun dulu.
-  function acctOld() { return !!st.acct.loggedIn && st.acct.hasKey === false; }
+  function acctOld() { return !!st.acct.loggedIn && st.acct.hasKey === false && !st.acct.bare; }
+  // Masuk lewat Google: kunci akunnya memang belum pernah ada di sini, sampai password akunnya dimasukkan (atau dibuat, noPw)
+  function acctBare() { return !!st.acct.loggedIn && !st.acct.hasKey && !!st.acct.bare; }
+  const acctNoKey = () => acctOld() || acctBare(); // tidak bisa membuka PC di akun tanpa password PC itu, dan tidak bisa ikut menyalakan PC
   function renderAcct() {
     const a = st.acct, on = !!a.loggedIn, old = acctOld();
     const name = on ? a.email.split('@')[0] : tr('Masuk / Daftar');
     $('#acctName').textContent = name;
     $('#acctSub').textContent = old ? tr('Buat password akun baru') : on ? a.email : tr('Akun FarGrip');
-    $('#acctPwText').textContent = old ? tr('Buat password akun baru') : tr('Ganti password');
+    $('#acctPwText').textContent = old ? tr('Buat password akun baru') : a.noPw ? tr('Buat password akun') : acctBare() ? tr('Masukkan password akun') : tr('Ganti password');
+    $('#acctCut').hidden = !a.google || !!a.noPw;
+    $('#acctDel').hidden = !a.google;
     $('#acctEmail').textContent = a.email || '—';
     const av = $('#acctAv');
     av.classList.toggle('on', on);
@@ -972,31 +990,45 @@ function startShell() {
     if (m !== 'login' && m !== st.authMode) { $('#authPw').value = ''; $('#authPw2').value = ''; $('#authCode').value = ''; }
     st.authMode = m;
     const reg = m === 'register', fg = m === 'forgot', sent = fg && st.forgotSent, old = fg && acctOld();
+    const G = st.google || {}, wait = m === 'wait', make = m === 'new', link = m === 'link', trip = wait || make || link; // langkah Google (googleStep)
     $$('#authModal [data-auth]').forEach((t) => {
       t.classList.toggle('on', t.dataset.auth === m);
       t.setAttribute('aria-selected', String(t.dataset.auth === m));
     });
-    $('#authModal .auth-tabs').hidden = !!st.acct.loggedIn; // password baru dari akun yang sedang masuk (openReset)
-    $('#authTitle').textContent = old ? tr('Buat password akun baru') : fg ? tr('Lupa password') : reg ? tr('Buat akun FarGrip') : tr('Masuk ke FarGrip');
-    $('#authSub').textContent = fg
+    $('#authModal .auth-tabs').hidden = !!st.acct.loggedIn || trip; // password baru dari akun yang sedang masuk (openReset)
+    $('#authTitle').textContent = wait ? (st.acct.loggedIn ? tr('Pastikan ini kamu') : tr('Masuk dengan Google')) : make ? tr('Buat akun FarGrip?') : link ? tr('Sambungkan Google') : old ? tr('Buat password akun baru') : fg ? tr('Lupa password') : reg ? tr('Buat akun FarGrip') : tr('Masuk ke FarGrip');
+    $('#authSub').textContent = wait
+      ? (G.code ? tr('Lanjutkan di browser yang baru terbuka. Sebelum menyetujui, pastikan kode di sana sama dengan ini:') : G.back ? tr('Menyelesaikan masuk dengan Google…') : tr('Membuka halaman Google…'))
+      : make ? tr('Belum ada akun FarGrip untuk {email}. Akunnya dibuat tanpa password akun: PC lain dibuka dengan password PC itu, yang bisa diingat di perangkat ini.', { email: G.email })
+      : link ? tr('{email} sudah punya akun FarGrip. Masukkan password akunnya sekali. Sesudah itu kamu bisa masuk dengan Google.', { email: G.email })
+      : fg
       ? (sent ? tr('Kode sudah dikirim ke email itu (kalau terdaftar). Periksa juga folder Spam. Isi kode dan password baru. Setelah password diganti, PC lain di akun ini keluar dari akun.') + ' ' + OTHERS_HOW
         : old ? tr('Akun ini dibuat di FarGrip versi lama. Dengan password baru (yang belum pernah kamu pakai), PC di akun ini bisa saling tersambung tanpa password. Kode untuk membuatnya dikirim ke email ini.')
           : tr('Isi email akun kamu. Kode untuk mengganti password akan dikirim ke sana.'))
       : reg ? tr('Satu akun untuk semua PC kamu. Password minimal 12 karakter: password ini membuka semua PC di akun kamu.') : tr('Masuk dengan akun FarGrip kamu.');
     showOldWarn('#authModal', sent, !st.acct.loggedIn || $('#authEmail').value.trim().toLowerCase() !== String(st.acct.email).toLowerCase());
-    $('#authPw').hidden = fg && !sent;
-    $('#authPwLab').textContent = fg ? tr('Password baru') : tr('Password');
+    $('#authGCode').hidden = !(wait && G.code);
+    $('#authGCode').textContent = G.code || '';
+    $('#authG').hidden = trip || fg || !st.googleOn;
+    $('#authEmail').hidden = trip;
+    $('#authKeepRow').hidden = trip;
+    $('#authPw').hidden = wait || make || (fg && !sent);
+    $('#authPwLab').textContent = fg ? tr('Password baru') : link ? tr('Password akun') : tr('Password');
     $('#authCode').hidden = !sent;
     $('#authPw2').hidden = !(reg || sent);
-    $('#authRules').hidden = !(reg && rulesApply());
-    $('#authShow').parentElement.hidden = fg && !sent;
+    $('#authRules').hidden = !((reg || make) && rulesApply());
+    $('#authShow').parentElement.hidden = wait || make || (fg && !sent);
     $('#authPw').autocomplete = reg || fg ? 'new-password' : 'current-password';
-    $('#authGo').textContent = fg ? (sent ? tr('Ganti password') : tr('Kirim kode')) : reg ? tr('Daftar') : tr('Masuk');
-    $('#authForgot').hidden = m !== 'login';
+    $('#authGo').hidden = wait && !G.code; // situs hub: halamannya sedang pindah sendiri
+    $('#authBack').hidden = !(WEB && trip);
+    $('#authGo').textContent = wait ? tr('Buka lagi di browser') : make ? tr('Buat akun') : link ? tr('Sambungkan') : fg ? (sent ? tr('Ganti password') : tr('Kirim kode')) : reg ? tr('Daftar') : tr('Masuk');
+    $('#authForgot').hidden = m !== 'login' && !link;
     $('#authErr').textContent = '';
   }
   function openAuth(m) {
+    googleStop(); // yang ditunggu di browser ditinggalkan
     st.forgotSent = false;
+    googleSeen();
     authMode(m || 'login');
     $('#authPw').value = ''; $('#authPw2').value = ''; $('#authCode').value = ''; $('#authShow').checked = false; syncShow();
     openModal('#authModal', '#authEmail');
@@ -1007,17 +1039,136 @@ function startShell() {
     const t = $('#authShow').checked ? 'text' : 'password';
     $('#authPw').type = t; $('#authPw2').type = t;
   }
+
+  // ---------- masuk dengan Google ----------
+  // Yang menjalankannya layanan lokal (googleapp.go), atau webhub.js di browser. Di sini hanya langkahnya di layar:
+  //   wait  orangnya di browser (aplikasi Windows dan Android), atau halaman ini sedang pindah ke Google (situs hub)
+  //   new   belum ada akun FarGrip untuk akun Google itu
+  //   link  emailnya sudah punya akun FarGrip: password akunnya sekali
+  //   sure  pemilik akun yang sedang masuk sudah dipastikan: lanjut ke st.gNext ('first' = password pertama, 'delete' = hapus akun)
+  // gRun naik tiap kali permintaan dimulai atau ditinggalkan, supaya jawaban yang terlambat tidak membuka dialognya lagi. st.gTrip = ada
+  // permintaan yang dibatalkan bila dialognya ditinggalkan, juga selagi hub baru ditanya.
+  let gTimer = 0, gRun = 0;
+  const gDo = async (action, more) => { try { return await localPost('/api/local/account', { action, ...more }); } catch { return { error: tr('Layanan lokal FarGrip tidak menjawab') }; } };
+  // tombolnya hanya ada di hub yang menerima Google; jawaban terakhir langsung dipakai, supaya formnya tidak bergeser
+  function googleSeen() {
+    st.googleOn = localStorage.getItem('bd.googleOn') === '1';
+    localGet('/api/local/account?google=1', HUB_WAIT).then((r) => {
+      const on = r.ok && r.body ? r.body.googleOn : undefined;
+      if (typeof on !== 'boolean') { setTimeout(() => { if (!$('#authModal').hidden) googleSeen(); }, 5000); return; } // hub belum menjawab
+      localStorage.setItem('bd.googleOn', on ? '1' : '0');
+      if (on === st.googleOn) return;
+      st.googleOn = on;
+      $('#authG').hidden = !on || (st.authMode !== 'login' && st.authMode !== 'register');
+    }).catch(() => { /* hub tidak terjangkau: seperti terakhir diketahui */ });
+  }
+  async function googleGo(more) {
+    const run = ++gRun;
+    st.gNext = (more && more.next) || '';
+    st.gTrip = true;
+    $('#authGoogle').disabled = true;
+    const r = await gDo('google', { lang: bdLang.lang, ...more });
+    $('#authGoogle').disabled = false;
+    if (run !== gRun) return '';
+    if (!r || r.error) { st.gTrip = false; return (r && r.error) || tr('Gagal'); }
+    googleStep(r);
+    return '';
+  }
+  function googleWatch(on) {
+    clearInterval(gTimer);
+    if (on) gTimer = setInterval(async () => { const r = await gDo('google-state'); if (gTimer && r && (r.step || !r.error)) googleStep(r); }, 1000); // galat tanpa step: layanannya sedang tidak menjawab
+    else gTimer = 0;
+  }
+  // r = keadaannya sekarang, dari mana pun datangnya
+  function googleStep(r) {
+    const step = (r && r.step) || '', open = !$('#authModal').hidden, same = open && st.authMode === step;
+    st.gTrip = ['wait', 'busy', 'new', 'link', 'sure'].includes(step);
+    if (step === 'wait' || step === 'busy') { // layarnya tidak berubah selagi ditunggu
+      st.google = r;
+      if (!open || st.authMode !== 'wait') { authMode('wait'); if (!open) showAuth('#authGo'); }
+      if (!gTimer) googleWatch(true);
+      return;
+    }
+    googleWatch(false);
+    if (step === 'done') { signedIn(r, r.fresh); return; }
+    if (step === 'sure') {
+      if (open) hideAuth();
+      openPw(r.next || st.gNext || 'first', true);
+      return;
+    }
+    if ((step === 'new' || step === 'link') && !same) {
+      if (step === 'link' && r.noPw) { // akun itu dibuat dengan akun Google lain, jadi tidak ada password yang bisa diketik
+        st.forgotSent = false; authMode('forgot'); $('#authEmail').value = r.email;
+        $('#authSub').textContent = tr('{email} sudah punya akun FarGrip yang memakai akun Google lain. Untuk memakainya di sini, buat password akun lewat kode yang dikirim ke email itu.', { email: r.email });
+      } else { st.google = r; authMode(step); $('#authPw').value = ''; }
+      const at = step === 'link' && !r.noPw ? '#authPw' : '#authGo';
+      if (open) $(at).focus(); else showAuth(at);
+      return;
+    }
+    if (same) return;
+    if (step === 'fail' || (open && st.authMode === 'wait')) { // gagal, atau dibatalkan dari tempat lain
+      if (st.acct.loggedIn) { if (open) hideAuth(); if (r.error) toast(r.error, null, null, 8000); return; }
+      authMode('login');
+      if (!open) showAuth('#authEmail');
+      $('#authErr').textContent = r.error || '';
+    }
+  }
+  function googleStop() {
+    gRun++;
+    googleWatch(false);
+    if (st.gTrip) gDo('google-stop');
+    st.gTrip = false;
+  }
+  function showAuth(focus) { openModal('#authModal', focus); if (WEB) $('#authModal').classList.add('page'); }
+  function hideAuth() { $('#authModal').hidden = true; $('#authModal').classList.remove('page'); st.authMode = 'login'; } // tanpa membatalkan apa pun
+  $('#authGoogle').onclick = async () => {
+    const bad = await googleGo({ create: st.authMode === 'register' ? '1' : '' }); // di Daftar aturannya sudah tampil: tidak ditanya lagi
+    if (bad) $('#authErr').textContent = bad;
+  };
+  $('#authBack').onclick = () => { googleStop(); if (st.acct.loggedIn) hideAuth(); else authMode('login'); };
+  // masuk berhasil, lewat jalan mana pun
+  function signedIn(r, fresh) {
+    gRun++; st.gTrip = false; // permintaan Google yang masih berjalan sudah ditinggalkan layanannya sendiri
+    setAcct(r);
+    loadAcctDevs();
+    uploadWallpaper(4);
+    $('#authPw').value = ''; $('#authPw2').value = '';
+    hideAuth();
+    render(true);
+    toast(fresh ? tr('Akun dibuat. Kamu sudah masuk sebagai {email}', { email: r.email }) : tr('Masuk sebagai {email}', { email: r.email }));
+  }
+
   $('#sideAcct').onclick = (e) => {
     e.stopPropagation();
-    if (st.acct.loggedIn) togglePop('#acctMenu'); else openAuth('login');
+    if (!st.acct.loggedIn) { openAuth('login'); return; }
+    togglePop('#acctMenu');
+    waysAgain();
   };
-  $$('#authModal [data-auth]').forEach((t) => { t.onclick = () => { authMode(t.dataset.auth); $('#authEmail').focus(); }; });
+  // cara masuk akunnya bisa sudah berubah dari perangkat lain: password akun dibuat, atau Google diputus
+  const waysAgain = () => (st.acct.google || acctBare() ? loadAcct(true) : null);
+  $$('#authModal [data-auth]').forEach((t) => { t.onclick = () => { googleStop(); authMode(t.dataset.auth); $('#authEmail').focus(); }; });
   $('#authShow').onchange = syncShow;
-  $('#authForgot').onclick = () => { st.forgotSent = false; authMode('forgot'); $('#authEmail').focus(); };
+  $('#authForgot').onclick = () => {
+    const mail = st.authMode === 'link' ? st.google.email : ''; // akun Google-nya ikut tersambung begitu password barunya dibuat
+    st.forgotSent = false; authMode('forgot');
+    if (mail) $('#authEmail').value = mail;
+    $('#authEmail').focus();
+  };
   $('#authForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const reg = st.authMode === 'register', err = $('#authErr');
     const email = $('#authEmail').value.trim(), pw = $('#authPw').value;
+    if (st.authMode === 'wait') { gDo('google-open'); return; }
+    if (st.authMode === 'new' || st.authMode === 'link') {
+      const link = st.authMode === 'link', b = $('#authGo');
+      if (link && !pw) { err.textContent = tr('Isi password akunnya'); return; }
+      b.disabled = true; err.textContent = '';
+      const r = await gDo('google-go', link ? { password: pw } : { create: '1' });
+      b.disabled = false;
+      if (!r || r.error) { err.textContent = (r && r.error) || tr('Gagal'); return; }
+      googleStep(r);
+      return;
+    }
     if (st.authMode === 'forgot') {
       if (!email) { err.textContent = tr('Isi email akun kamu'); return; }
       const body = { action: 'forgot', email };
@@ -1038,7 +1189,7 @@ function startShell() {
       $('#authPw').value = ''; $('#authPw2').value = ''; $('#authCode').value = '';
       closeModal('#authModal'); render(true);
       await devs; // daftarnya menentukan isi pesannya; yang keluar dari akun baru memuatnya sekarang
-      toast(tr('Password diganti. Kamu masuk sebagai {email}.', { email: r.email }) + ' ' + othersNow(), null, null, 10000);
+      toast(tr('Password diganti. Kamu masuk sebagai {email}.', { email: r.email }) + (r.cut ? ' ' + tr('Google ikut terputus dari akun ini. Untuk menyambungkannya lagi, pilih "Lanjutkan dengan Google" waktu masuk.') : '') + ' ' + othersNow(), null, null, 10000);
       sayPairAgain();
       return;
     }
@@ -1051,13 +1202,7 @@ function startShell() {
     try { r = await localPost('/api/local/account', { action: st.authMode, email, password: pw }); } catch { r = { error: tr('Layanan lokal FarGrip tidak menjawab') }; }
     go.disabled = false;
     if (!r || r.error) { err.textContent = (r && r.error) || tr('Gagal'); return; }
-    setAcct(r);
-    loadAcctDevs();
-    uploadWallpaper(4);
-    $('#authPw').value = ''; $('#authPw2').value = '';
-    closeModal('#authModal');
-    render(true);
-    toast(reg ? tr('Akun dibuat. Kamu sudah masuk sebagai {email}', { email: r.email }) : tr('Masuk sebagai {email}', { email: r.email }));
+    signedIn(r, reg);
   });
   // Nasib PC lain sesudah password akun diganti atau akunnya dihapus (dipakai juga di authMode)
   const OTHERS_HOW = tr('Yang menerima ID + password tetap bisa diremote dengan itu; yang hanya menerima perangkat di akun tidak bisa diremote sampai ada yang masuk akun di PC itu.');
@@ -1071,53 +1216,96 @@ function startShell() {
       : tr('PC lain bisa tampil "Offline" di daftar sampai ada yang masuk akun lagi di sana. Selama itu, sambungkan lewat Mulai Sesi dengan ID dan password PC-nya.');
   }
   // ganti password / hapus akun
-  function openPw(mode) {
+  // sure = pemiliknya baru saja dipastikan lewat Google. Akun tanpa password akun memastikannya dulu, sebelum password pertamanya dibuat
+  // ('first') atau akunnya dihapus. 'unlock' = password akun dimasukkan di perangkat yang masuk lewat Google; 'cut' = Google diputus.
+  function openPw(mode, sure) {
     st.pwMode = mode;
-    const del = mode === 'delete';
-    $('#acpwTitle').textContent = del ? tr('Hapus akun FarGrip?') : tr('Ganti password akun');
-    $('#acpwSub').textContent = del
+    st.pwSure = !!sure;
+    if (!sure) googleStop();
+    const del = mode === 'delete', first = mode === 'first', one = mode === 'unlock' || mode === 'cut';
+    const ask = !sure && (first || (del && !!st.acct.noPw)); // langkah pertama: ke Google
+    $('#acpwTitle').textContent = del ? tr('Hapus akun FarGrip?') : first ? tr('Buat password akun') : mode === 'unlock' ? tr('Masukkan password akun') : mode === 'cut' ? tr('Putuskan Google?') : tr('Ganti password akun');
+    $('#acpwSub').textContent = first ? tr('Dengan password akun, PC di akunmu bisa dibuka tanpa password PC, dan kamu tetap bisa masuk kalau Google tidak bisa dipakai. Password ini tidak pernah dikirim ke server.')
+        + (ask ? ' ' + tr('Pastikan dulu ini kamu lewat Google.') : ' ' + tr('Perangkat lain tetap masuk. Masukkan password ini di sana juga, dari menu akun.'))
+      : mode === 'unlock' ? tr('Perangkat ini masuk lewat Google. Dengan password akun, perangkat ini bisa membuka PC di akunmu tanpa password PC, selama di PC itu password akunnya juga sudah dimasukkan.')
+      : mode === 'cut' ? tr('Sesudah ini akun {email} hanya bisa dimasuki dengan password akun. Perangkat yang masuk lewat Google dan belum memasukkan password akun ikut keluar.', { email: st.acct.email })
+      : del
       ? tr('Akun {email} dan daftar PC-nya dihapus dari server. Tidak bisa dibatalkan. PC ini dan PC lain di akun ini keluar dari akun.', { email: st.acct.email }) + ' ' + OTHERS_HOW
-        + (st.cfg && !st.cfg.hub ? ' ' + tr('PC ini juga lepas dari hub, jadi hanya bisa diremote dari jaringan yang sama.') : '')
+        + (st.cfg && !st.cfg.hub ? ' ' + tr('PC ini juga lepas dari hub, jadi hanya bisa diremote dari jaringan yang sama.') : '') + (ask ? ' ' + tr('Pastikan dulu ini kamu lewat Google.') : '')
       : tr('Setelah password diganti, PC lain di akun ini keluar dari akun.') + ' ' + OTHERS_HOW;
-    showOldWarn('#acpwModal');
-    $('#acpwNew').hidden = del; $('#acpwNew2').hidden = del;
-    $('#acpwGo').textContent = del ? tr('Hapus akun') : tr('Simpan');
-    $('#acpwGo').classList.toggle('danger', del);
+    showOldWarn('#acpwModal', !first && !one);
+    $('#acpwOld').hidden = ask || !!sure;
+    $('#acpwOldLab').textContent = one ? tr('Password akun') : tr('Password akun sekarang');
+    $('#acpwNew').hidden = $('#acpwNew2').hidden = del || one || ask;
+    $('#acpwForgot').hidden = ask || !!sure;
+    $('#acpwGo').hidden = ask; $('#acpwGoogle').hidden = !ask;
+    $('#acpwGo').textContent = del ? tr('Hapus akun') : mode === 'unlock' ? tr('Masukkan') : mode === 'cut' ? tr('Putuskan Google') : tr('Simpan');
+    $('#acpwGo').classList.toggle('danger', del || mode === 'cut');
+    st.pwAsk = ask;
     $('#acpwOld').value = ''; $('#acpwNew').value = ''; $('#acpwNew2').value = ''; $('#acpwErr').textContent = '';
-    openModal('#acpwModal', '#acpwOld');
+    openModal('#acpwModal', ask || (del && sure) ? '#acpwModal [data-close]' : sure ? '#acpwNew' : '#acpwOld');
   }
   $('#allLogin').onclick = () => openAuth('login');
-  function changeAcctPw() { if (acctOld()) openReset(); else openPw('change'); }
+  function changeAcctPw() { if (acctOld()) openReset(); else openPw(st.acct.noPw ? 'first' : acctBare() ? 'unlock' : 'change'); }
   $('#acctPwBtn').onclick = () => { closePops(); changeAcctPw(); };
   $('#setDelAcct').onclick = () => { if (st.acct.loggedIn) openPw('delete'); };
+  $('#setGoogleCut').onclick = () => openPw('cut');
+  $('#acctCut').onclick = () => { closePops(); openPw('cut'); };
+  $('#acctDel').onclick = () => { closePops(); openPw('delete'); };
   // password baru lewat kode email untuk akun yang sedang masuk, tanpa keluar dulu: kalau server tidak bisa mengirim
   // email, PC ini tidak kehilangan akunnya
   function openReset() { openAuth('forgot'); $('#authEmail').value = st.acct.email; }
   $('#acpwForgot').onclick = () => { closeModal('#acpwModal'); openReset(); };
+  $('#acpwGoogle').onclick = async () => { // ke Google dulu; googleStep membuka dialog ini lagi
+    const mode = st.pwMode, err = $('#acpwErr');
+    st.pwSure = false;
+    $('#acpwGoogle').disabled = true; err.textContent = '';
+    const bad = await googleGo({ aim: 'sure', next: mode });
+    $('#acpwGoogle').disabled = false;
+    if (bad) err.textContent = bad; else if (!st.pwSure && st.gTrip) $('#acpwModal').hidden = true; // pwSure: sudah dibuka lagi untuk langkah berikutnya
+  };
   $('#acpwForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const del = st.pwMode === 'delete', err = $('#acpwErr');
-    const old = $('#acpwOld').value, nw = $('#acpwNew').value;
-    if (!old) { err.textContent = tr('Isi password akun sekarang'); return; }
-    if (!del && nw.length < 12) { err.textContent = tr('Password baru minimal 12 karakter'); return; }
-    if (!del && nw !== $('#acpwNew2').value) { err.textContent = tr('Password baru dan ulangannya tidak sama'); return; }
-    const go = $('#acpwGo'); go.disabled = true; err.textContent = '';
+    const mode = st.pwMode, del = mode === 'delete', one = mode === 'unlock' || mode === 'cut', err = $('#acpwErr');
+    const old = $('#acpwOld').value, nw = $('#acpwNew').value, go = $('#acpwGo');
+    if (st.pwAsk) return;
+    if (!old && !st.pwSure) { err.textContent = one ? tr('Isi password akunnya') : tr('Isi password akun sekarang'); return; }
+    if (!del && !one && nw.length < 12) { err.textContent = tr('Password baru minimal 12 karakter'); return; }
+    if (!del && !one && nw !== $('#acpwNew2').value) { err.textContent = tr('Password baru dan ulangannya tidak sama'); return; }
+    go.disabled = true; err.textContent = '';
     let r;
-    try { r = await localPost('/api/local/account', { action: del ? 'delete' : 'password', password: old, new: nw }); } catch { r = { error: tr('Layanan lokal FarGrip tidak menjawab') }; }
+    try { r = await localPost('/api/local/account', { action: del ? 'delete' : mode === 'unlock' ? 'unlock' : mode === 'cut' ? 'google-cut' : 'password', password: old, new: nw }); } catch { r = { error: tr('Layanan lokal FarGrip tidak menjawab') }; }
     go.disabled = false;
-    if (!r || r.error) { err.textContent = (r && r.error) || tr('Gagal'); return; }
+    if (!r || r.error) {
+      err.textContent = (r && r.error) || tr('Gagal');
+      if (!st.pwSure) return;
+      $('#acpwGoogle').hidden = false; // bukti dari Google bisa sudah kedaluwarsa: mengulanginya cukup dari sini
+      await loadAcct(true);
+      if (mode === 'first' && st.acct.loggedIn && !st.acct.noPw && !$('#acpwModal').hidden) { // sementara itu dibuat di perangkat lain
+        openPw('unlock');
+        err.textContent = tr('Password akun ini baru saja dibuat di perangkat lain. Masukkan password itu.');
+      }
+      return;
+    }
     setAcct(r);
     if (del) st.acctDevs = [];
     $('#acpwOld').value = ''; $('#acpwNew').value = ''; $('#acpwNew2').value = '';
     closeModal('#acpwModal');
     render(true);
-    if (del) toast(tr('Akun dihapus')); else toast(tr('Password akun diganti.') + ' ' + othersNow(), null, null, 10000);
-    if (!del) sayPairAgain();
+    if (mode === 'first') toast(tr('Password akun dibuat. Masukkan juga di perangkat lain, supaya semuanya saling terbuka tanpa password PC.'), null, null, 10000);
+    else if (mode === 'unlock') toast(tr('Password akun dimasukkan. PC di akunmu yang juga memakainya bisa dibuka tanpa password PC.'), null, null, 8000);
+    else if (mode === 'cut') toast(tr('Google sudah diputus dari akun ini'));
+    else if (del) toast(tr('Akun dihapus'));
+    else toast(tr('Password akun diganti.') + ' ' + othersNow(), null, null, 10000);
+    if (st.cfg && !del) loadSettings(); // baris Google di Pengaturan
+    if (del && WEB) openAuth('login');
+    if (mode === 'change') sayPairAgain();
   });
   $('#acctLogout').onclick = async () => {
     closePops();
     let out = null;
     try { out = await localPost('/api/local/account', { action: 'logout' }); } catch { /* */ }
+    if (WEB && saved.some(hasPw)) { saved.forEach(forgetPw); persist(); } // password PC yang diingat di browser ini
     setAcct(out && !out.error ? out : null);
     st.acctDevs = [];
     render(true);
@@ -1262,14 +1450,14 @@ function startShell() {
     st.hkRec = ''; st.hkMsg = '';
     closePops();
     render(true);
-    if (view === 'set') { st.bareKey = ''; loadSettings(); loadSvc(); }
+    if (view === 'set') { st.bareKey = ''; loadSettings(); loadSvc(); waysAgain(); }
   }
 
   // ---------- koneksi ----------
   // Mesin akun yang sama: tanpa password lewat jalur apa pun (hub, LAN, Tailscale), karena host sendiri yang
   // memeriksa kunci akun. Butuh kunci perangkat (masuk setelah pembaruan keamanan). PC yang sudah keluar dari akun tidak
-  // lagi memegang kunci itu: langsung password-nya.
-  const viaAcct = (d) => !!(d.acct && !d.out && st.acct.loggedIn && st.acct.hasKey);
+  // lagi memegang kunci itu: langsung password-nya. Begitu juga PC yang masuk lewat Google tanpa password akun (noKey).
+  const viaAcct = (d) => !!(d.acct && !d.out && !d.noKey && st.acct.loggedIn && st.acct.hasKey);
   // galat sambung yang artinya "pakai password saja": dialog password dibuka lagi beserta alasannya
   function pwRetryMsg(code) {
     if (code === 'bad-password') return tr('Password salah, coba lagi.');
@@ -1310,6 +1498,8 @@ function startShell() {
     if (!WEB) toast(tr('Membuka jendela remote {name}…', { name: label(d) }));
   }
 
+  // Di browser hanya bila password PC memang jalan satu-satunya, karena salah satunya masuk lewat Google (vault di webhub.js)
+  const mayRemember = (d) => !guest() && (!WEB || acctBare() || !!d.noKey);
   function askPassword(d, o, err, power) {
     st.ask = { d, o, power };
     const P = power && powerOf(power), mustPw = !!(power || (o && o.term)); // perintah daya dan Terminal selalu butuh password
@@ -1321,7 +1511,8 @@ function startShell() {
     btn.textContent = !P ? tr('Sambungkan') : power === 'lock-anyway' ? tr('Tetap kunci') : P.label;
     btn.classList.toggle('danger', !!(P && P.danger));
     $('#pwErr').textContent = err || '';
-    $('#pwRemember').closest('.check').hidden = guest() || WEB; // browser tidak punya DPAPI untuk menyimpannya
+    $('#pwRemember').closest('.check').hidden = !mayRemember(d);
+    if (WEB) $('#pwRemember').nextSibling.data = ' ' + (st.acct.brief ? tr('Ingat password selama tab ini terbuka') : tr('Ingat password di perangkat ini'));
     $('#pwInput').value = '';
     openModal('#pwModal', '#pwInput');
   }
@@ -1333,7 +1524,7 @@ function startShell() {
     const pw = $('#pwInput').value;
     $('#pwInput').value = '';
     closeModal('#pwModal');
-    const remember = !guest() && !WEB && $('#pwRemember').checked;
+    const remember = mayRemember(a.d) && $('#pwRemember').checked;
     if (a.power) sendPower(a.d, pw, a.power, remember);
     else go(a.d, pw, a.o, remember && !!pw);
   });
@@ -1357,6 +1548,10 @@ function startShell() {
       text: tr('Layar PC itu dikunci; untuk masuk lagi perlu password Windows-nya.'), done: (name) => tr('Layar {name} dikunci', { name }),
     },
   };
+  const KICK = { // "Putuskan semua sesi": hanya untuk dialog password-nya
+    label: tr('Putuskan semua sesi'), title: (name) => tr('Putuskan semua sesi di {name}', { name }), send: (name) => tr('Memutus semua sesi di {name}…', { name }),
+    text: tr('Semua yang sedang meremote PC itu terputus.'), done: (name) => tr('Semua sesi di {name} diputus', { name }), danger: true,
+  };
   const POWER_ERR = {
     'not-found': tr('PC tidak ditemukan. Pastikan FarGrip jalan di sana.'),
     'timeout': tr('PC itu tidak menjawab'),
@@ -1365,11 +1560,11 @@ function startShell() {
     'bad-action': tr('Perintah ini belum dikenal PC itu'),
   };
 
-  const powerOf = (action) => POWER[action === 'lock-anyway' ? 'lock' : action];
+  const powerOf = (action) => (action === 'kick' ? KICK : POWER[action === 'lock-anyway' ? 'lock' : action]);
   // Sleep: hanya PC yang tidak bisa dinyalakan dari jauh yang harus dibangunkan di depannya
   const powerText = (d, action) => (action === 'sleep' && d.wake
     ? tr('Setelah sleep, PC itu tidak bisa diremote sampai dibangunkan. Dari jauh bisa dengan "Bangunkan dan sambung", asal PC ini atau sebuah penjaga yang menyala ada di jaringan yang sama dengan PC itu.')
-    : POWER[action].text);
+    : powerOf(action).text);
 
   function askPower(d, action) {
     const P = POWER[action], s = savedOf(d.id), acct = viaAcct(d);
@@ -1509,7 +1704,7 @@ function startShell() {
       if (out.loggedIn === false) { if (!$('#authGo').disabled && !$('#acpwGo').disabled) await loadAcct(); return; }
       next = out.devices || [];
       guards = Array.isArray(out.guards) ? out.guards : null; // null = hub versi lama
-      localStorage.setItem(LS.acctDevs, JSON.stringify({ email: st.acct.email, devices: next.map((x) => ({ id: x.id, name: x.name, last: x.last, pub: x.pub })) }));
+      localStorage.setItem(LS.acctDevs, JSON.stringify({ email: st.acct.email, devices: next.map((x) => ({ id: x.id, name: x.name, last: x.last, pub: x.pub, noKey: x.noKey })) }));
     } catch {
       if (st.acct.email !== who || !newest()) return;
       const cached = st.acctDevs.length ? st.acctDevs : cachedDevs();
@@ -1532,6 +1727,7 @@ function startShell() {
     const s = savedOf(d.id), acct = viaAcct(d);
     let r = acct ? await powerRequest(d.id, '', 'kick', true) : await powerRequest(d.id, (s && s.pw) || '', 'kick', false);
     if (acct && pwRetryMsg(r) && s && hasPw(s)) { await unsealed; if (s.pw) r = await powerRequest(d.id, s.pw, 'kick', false); } // kunci akunnya ditolak
+    if (!acct && pwRetryMsg(r) && (acctBare() || d.noKey)) { askPassword(d, null, pwRetryMsg(r), 'kick'); return; }
     sayFail(d, r, r === 'done' ? tr('Semua sesi di {name} diputus', { name: label(d) }) : (POWER_ERR[r] || REASONS[r] || r));
     loadAcctDevs();
   };
@@ -1634,6 +1830,7 @@ function startShell() {
       st.busy = false; st.pending = null;
       this.relay(name, st.formBusy ? st.formId : id, args);
     },
+    webAgain() { loadAcct(true).then(loadAcctDevs); }, // akun tab ini diganti yang baru masuk di tab lain
     webExpired() {
       setAcct(null); render(true); openAuth('login');
       $('#authErr').textContent = tr('Sesi berakhir, silakan masuk lagi');
@@ -2169,6 +2366,7 @@ function startShell() {
   }
   // penjaga yang dulu satu jaringan dengan PC itu, bila sekarang tidak ada yang cocok (oldMates di wolhub.go); null = tidak ada
   const wakeGuess = (r) => (r.guess && r.guess.length ? { relays: r.guess, guards: r.guards } : null);
+  const BARE_WAKE = tr('Kamu masuk lewat Google, jadi PC lain di akunmu belum bisa membantu menyalakannya. Itu butuh password akun: buat atau masukkan di menu akun, di semua PC.');
   // r = hasil pemeriksaan. sure = pasti ada yang bisa mengirim di jaringan PC itu.
   function wakePlan(r) {
     const sure = r.here || r.net === 'same', guess = !sure && wakeGuess(r), via = wakeNames(guess || r);
@@ -2182,12 +2380,13 @@ function startShell() {
     else if (r.net === 'old') text = tr('Server FarGrip-mu masih versi lama, jadi alamat kartu jaringan PC itu tidak bisa diperiksa dan PC ini tidak mengirim apa pun. Sinyal hanya bisa diteruskan PC lain di akunmu yang juga masih versi lama. Perbarui server dulu.');
     else text = tr('Belum diketahui siapa yang satu jaringan dengan PC itu.') + ' ' + (via
       ? tr('Sinyal dicoba lewat {via}; berhasil hanya kalau salah satunya ada di jaringan yang sama.', { via })
-      : acctOld() ? tr('Sinyal hanya dikirim dari PC ini.') : tr('Tidak ada penjaga lain yang bisa membantu sekarang, jadi sinyal hanya dikirim dari PC ini.'));
+      : acctNoKey() ? tr('Sinyal hanya dikirim dari PC ini.') : tr('Tidak ada penjaga lain yang bisa membantu sekarang, jadi sinyal hanya dikirim dari PC ini.'));
     // tanpa kunci akun, PC lain tidak bisa memeriksa perintah bangun, jadi menolaknya walau sedang menyala
     if (!sure && r.net !== 'old' && acctOld()) text += ' ' + (via
       ? tr('Akunmu dari FarGrip versi lama, jadi PC lainnya di akunmu belum bisa membantu walau sedang menyala. Pilih "Buat password akun baru" di menu akun, lalu masuk lagi di semua PC.')
       : tr('Akunmu dari FarGrip versi lama, jadi PC lain di akunmu belum bisa membantu walau sedang menyala. Pilih "Buat password akun baru" di menu akun, lalu masuk lagi di semua PC.'));
-    if (r.macs && r.macs.length) text += ' ' + (acctOld()
+    if (!sure && r.net !== 'old' && acctBare()) text += ' ' + BARE_WAKE;
+    if (r.macs && r.macs.length) text += ' ' + (acctNoKey()
       ? tr('Alamat kartu jaringannya ({macs}) hanya menurut server dan belum bisa diperiksa PC ini. Lanjutkan hanya kalau kamu percaya server ini.', { macs: r.macs.join(', ') })
       : tr('Alamat kartu jaringannya ({macs}) hanya menurut server dan belum bisa diperiksa PC ini: PC itu memakai FarGrip versi lama, atau belum pernah online bersamaan dengan PC lain di akunmu sejak masuk akun. Lanjutkan hanya kalau kamu percaya server ini.', { macs: r.macs.join(', ') }));
     return { text, sure };
@@ -2209,7 +2408,7 @@ function startShell() {
     st.confirm = () => sendWake(d, r, go);
     openModal('#cfModal', '#cfModal [data-close]');
     // tidak ada penjaga di sana: menambahkannya cukup satu klik dari sini (hub lama dan akun versi lama belum bisa)
-    $('#cfAdd').hidden = p.sure || r.net === 'old' || (!!r.relays.length && !wakeGuess(r)) || !st.guards || acctOld();
+    $('#cfAdd').hidden = p.sure || r.net === 'old' || (!!r.relays.length && !wakeGuess(r)) || !st.guards || acctNoKey();
   }
   $('#cfAdd').onclick = () => { closeModal('#cfModal'); st.confirm = null; showGuards(); openPair('guard'); };
   // PC mati yang disambungi: dibangunkan dulu. Bila sedang dibangunkan, sesinya ikut menunggu.
@@ -2297,6 +2496,7 @@ function startShell() {
     const w = st.wake.get(d.id), pill = $('#devState');
     $('#devWake').hidden = !(w && w.fail);
     $('#devWakeOld').hidden = !acctOld();
+    $('#devWakeBare').hidden = !acctBare();
     if (!w || w.fail) return;
     pill.className = 'pill' + (w.on ? '' : ' warn');
     pill.lastChild.textContent = w.on ? tr('Menyala') : tr('Membangunkan… {lama}', { lama: liveDur(Date.now() - w.at) });
@@ -2385,7 +2585,7 @@ function startShell() {
   // PC di akun ini yang tidak punya penjaga menyala di jaringannya: ditanyakan ke hub per PC, hanya selama Pengaturan
   // terbuka dan hanya bila keadaannya berubah. Pemeriksaan tidak mengirim sinyal apa pun.
   async function loadBare() {
-    const self = S.local && S.local.id, helps = !!st.cfg && st.cfg.wakeRelay !== false && !acctOld();
+    const self = S.local && S.local.id, helps = !!st.cfg && st.cfg.wakeRelay !== false && !acctNoKey();
     const pcs = st.guards && !st.hubOff ? st.acctDevs.filter((x) => x.wake) : [];
     const key = JSON.stringify([owner, helps, pcs.map((x) => x.id), st.acctDevs.map((x) => [x.id, !!x.online]), (st.guards || []).map((g) => [g.id, g.online])]);
     if (key === st.bareKey) return;
@@ -2618,6 +2818,7 @@ function startShell() {
       case 'old': return tr('Penjaga di jaringan ini masih versi lama, jadi belum bisa disuruh menunggu. Perbarui FarGrip di sana dulu.');
       case 'unknown': return tr('Belum pasti ada penjaga yang menyala di jaringan ini, jadi ujinya belum bisa dilakukan. Biarkan PC ini dan penjaganya menyala bersamaan beberapa menit, atau perbarui FarGrip di sana, lalu cek lagi.');
       case 'key': return acctOld() ? tr('Akunmu dari FarGrip versi lama, jadi PC lain di akunmu belum bisa membantu walau sedang menyala. Pilih "Buat password akun baru" di menu akun, lalu masuk lagi di semua PC.')
+        : acctBare() ? BARE_WAKE
         : tr('PC ini belum punya kunci untuk menandatangani perintahnya. Tunggu sekitar satu menit, lalu coba lagi.');
       default: return g.error || tr('Gagal');
     }
@@ -2929,7 +3130,10 @@ function startShell() {
     $(sel).hidden = false;
     setTimeout(() => { if (!$(sel).contains(document.activeElement)) $(focus).focus(); }, 30);
   }
-  function closeModal(sel) { $(sel).hidden = true; $(sel).classList.remove('page'); }
+  function closeModal(sel) {
+    if (sel === '#authModal' || sel === '#acpwModal' && !$(sel).hidden) { googleStop(); st.pwSure = false; } // juga bukti dari Google yang tidak jadi dipakai
+    $(sel).hidden = true; $(sel).classList.remove('page');
+  }
   $$('.modal [data-close]').forEach((b) => { b.onclick = () => closeModal('#' + b.closest('.modal').id); });
   $$('.modal').forEach((m) => m.addEventListener('mousedown', (e) => { if (e.target === m && m.id !== 'fbModal' && m.id !== 'apModal' && !m.classList.contains('page')) closeModal('#' + m.id); }));
   document.addEventListener('keydown', (e) => {
@@ -2962,8 +3166,9 @@ function startShell() {
   if (WEB) {
     const id = rawID(location.hash.slice(1)); // tautan dengan ID
     loadAcct().then(() => {
-      if (id) { show('start'); $('#stTarget').value = fmtID(id); $('#stPass').focus(); } else if (guest()) openAuth('login');
-    });
+      if (id) { show('start'); $('#stTarget').value = fmtID(id); $('#stPass').focus(); } else if (guest()) { openAuth('login'); if (BDWeb.landing()) googleStep({ step: 'busy', back: true }); }
+      return gDo('google-state'); // baru kembali dari Google
+    }).then((r) => { if (r && r.step) googleStep(r); });
     if (!LANPAGE) { // alamat IP hanya bisa dari aplikasi atau halaman PC di jaringan
       $('#stForm .panel-head p').textContent = tr('Sambungkan ke PC lain memakai ID dan password yang tampil di PC itu. Password boleh kosong kalau PC itu cukup minta izin.');
       $('#stTarget').previousElementSibling.textContent = tr('ID PC tujuan');

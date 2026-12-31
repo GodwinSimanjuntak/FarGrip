@@ -13,7 +13,7 @@
   // katalog per halaman: daftar tetap, tidak ada isi simpanan yang masuk ke alamat skrip. Halaman umum hub (situs.go) menandai
   // dirinya di <html>, karena alamat "/" di hub halaman depan, sedangkan di aplikasi dan PC di LAN dasbornya.
   const CATALOGS = (document.documentElement.dataset || {}).katalog === 'situs' ? ['situs']
-    : /^\/bangun(\.html)?$/.test(location.pathname) ? ['bangun', 'host'] : ['html', 'shell', 'app', 'misc', 'host'];
+    : /^\/bangun(\.html)?$/.test(location.pathname) ? ['bangun', 'host'] : /^\/google(\.html)?$/.test(location.pathname) ? ['google', 'host'] : ['html', 'shell', 'app', 'misc', 'host'];
   const ATTRS = ['title', 'aria-label', 'placeholder', 'alt', 'data-drop'];
   const HOST_MAX = 1000, HOST_DEPTH = 6; // batas untuk teks yang dikendalikan PC lain
   const HOLE = /\{([A-Za-z_]\w*)\}/g;
@@ -27,6 +27,7 @@
   function wanted() {
     let v = null;
     try { v = localStorage.getItem(KEY); } catch { /* penyimpanan diblokir */ }
+    if (!valid(v) && location.pathname === '/google') v = new URLSearchParams(location.search).get('l'); // bahasa aplikasi yang membukanya
     if (!valid(v)) { v = window.FarGripAndroid ? window.FarGripAndroid.lang() : window.bdLangInit; hinted = v === 'en'; }
     if (!valid(v)) v = (root.dataset || {}).utama;
     if (!valid(v)) v = fresh();

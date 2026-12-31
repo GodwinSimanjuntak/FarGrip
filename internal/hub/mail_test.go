@@ -139,7 +139,7 @@ func TestResetMailInBackground(t *testing.T) {
 		}
 	}()
 	hub, base := proxiedHub(t)
-	hub.Accts.mail, err = ParseMailer(ln.Addr().String() + "|||FarGrip <noreply@contoh.id>")
+	hub.Accts.Mail, err = ParseMailer(ln.Addr().String() + "|||FarGrip <noreply@contoh.id>")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -122,7 +122,7 @@ func TestAppPairLink(t *testing.T) {
 		t.Fatalf("penjaga tanpa kunci bangun: %d %v", code, out)
 	}
 	keys = testkit.WolKey + " " + testkit.WolKeyAlien
-	for kind, halves := range map[string]int{wakerPhone: 0, proto.WakerGuard: 2} {
+	for kind, halves := range map[string]int{WakerPhone: 0, proto.WakerGuard: 2} {
 		code, out := pair(kind)
 		link, _ := out["link"].(string)
 		rest, ok := strings.CutPrefix(link, h.url+"/bangun#")
@@ -186,7 +186,7 @@ func TestPairLinkRejectsForgedCode(t *testing.T) {
 	defer srv.Close()
 	app := newFakeApp(srv.URL, proto.AcctSess{Email: wakerMail, Token: "tok", Key: testkit.SimKey})
 	app.Wake = func(string) string { return testkit.WolKey }
-	for _, kind := range []string{wakerPhone, proto.WakerGuard} {
+	for _, kind := range []string{WakerPhone, proto.WakerGuard} {
 		for _, x := range []string{good, "", good + "." + wolAlien[0].Half(), good[2:] + "'; ", good + "\n", strings.ToUpper(good)} {
 			code = x
 			want := 502

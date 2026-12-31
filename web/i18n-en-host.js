@@ -52,11 +52,25 @@ bdLang.addHost('en', 'host', {
 "Sesi berakhir, silakan masuk lagi": "Your session has ended, please sign in again",
 "Mesin itu bukan milik akun ini": "That PC doesn't belong to this account",
 
+// ---------- masuk dengan Google ----------
+"Permintaan masuk itu sudah dipakai atau kedaluwarsa. Mulai lagi dari tombol Google.": "That sign-in was already used or has expired. Start again from the Google button.",
+"Masuk dengan Google dibatalkan.": "Sign-in with Google was cancelled.",
+"Google belum bisa memastikan akunmu. Coba lagi sebentar lagi.": "Google couldn't confirm your account. Try again in a moment.",
+"Email akun Google itu belum diverifikasi di Google, jadi belum bisa dipakai untuk masuk.": "That Google account's email isn't verified with Google, so it can't be used to sign in yet.",
+"Itu akun Google lain, bukan yang tersambung ke akun FarGrip ini.": "That's another Google account, not the one connected to this FarGrip account.",
+"Server ini belum menerima masuk dengan Google": "This server doesn't support sign-in with Google yet",
+"Server di alamat itu belum menerima masuk dengan Google": "The server at that address doesn't support sign-in with Google yet",
+"Akun ini tidak tersambung ke Google": "This account isn't connected to Google",
+"Jawaban server tidak sah": "The server's answer isn't valid",
+"Akun ini sudah punya password akun, dibuat di perangkat lain. Masukkan password itu.": "This account already has an account password, created on another device. Enter that password.",
+"Buat password akun dulu. Tanpa itu, Google satu-satunya cara masuk ke akun ini.": "Create an account password first. Without it, Google is the only way into this account.",
+"HP dan penjaga hanya bisa dipakai akun yang punya password akun. Buat, atau masukkan, password akun di menu akun dulu.": "Phones and wake helpers only work for accounts with an account password. Create it, or enter it, in the account menu first.",
+
 // ---------- pengaturan ----------
 "Data pengaturan tidak terbaca": "The settings data couldn't be read",
 "Metode verifikasi tidak dikenal": "Unknown verification method",
 "Pilihan data diagnostik tidak dikenal": "Unknown diagnostic data option",
-"Masuk akun FarGrip dulu di PC ini: mode ini hanya menerima perangkat di akun yang sama. Kalau sudah masuk, buat password akun baru dari menu akun.": "Sign in to a FarGrip account on this PC first: this mode only accepts devices in the same account. If you are already signed in, create a new account password from the account menu.",
+"Masuk akun FarGrip dulu di PC ini: mode ini hanya menerima perangkat di akun yang sama. Kalau sudah masuk, buat atau masukkan password akun dari menu akun.": "Sign in to FarGrip on this PC first: this mode only accepts devices in the same account. If you're already signed in, create or enter an account password from the account menu.",
 "\"Hanya perangkat di akun saya\" butuh \"Izinkan akses dari akun yang sama\" menyala": "\"Only devices in my account\" needs \"Allow access from the same account\" to be on",
 "Alamat hub harus diawali http:// atau https://, mis. https://desk.domainmu.com": "The hub address must start with http:// or https://, e.g. https://desk.domainmu.com",
 "TURN harus diawali turn:, mis. turn:1.2.3.4:3478|user|pass": "The TURN address must start with turn:, e.g. turn:1.2.3.4:3478|user|pass",
@@ -241,6 +255,7 @@ bdLang.addHost('en', 'host', {
 "potongan gambar tidak valid": "invalid image chunk",
 "potongan gambar rusak": "damaged image chunk",
 "gambar clipboard terlalu besar": "the clipboard image is too large",
+"gambarnya tidak bisa dibaca di PC itu": "that PC can't read the image",
 
 // ---------- layar virtual untuk "Matikan layar" ----------
 "FarGrip ini tidak membawa layar virtualnya": "this FarGrip doesn't include the virtual display",
@@ -270,6 +285,8 @@ bdLang.addHost('en', 'host', {
 }, [
 
 // ---------- menyiapkan Wake-on-LAN ----------
+["Di server ini, masuk dengan Google hanya jalan lewat alamat {site}. Ganti alamat hub di Pengaturan › Jaringan, atau masuk dengan password.", "On this server, sign-in with Google only works through {site}. Change the hub address in Settings › Network, or sign in with a password."],
+["Masuk dibatalkan: jawabannya dari server {lain}, bukan dari server yang dipakai FarGrip ini ({hub}).", "Sign-in cancelled: the answer came from the server {lain}, not from the server this FarGrip uses ({hub})."],
 ["Hasil uji tidak bisa disimpan di PC ini, jadi ujinya tidak dimulai: {rest}", "The test result can't be saved on this PC, so the test wasn't started: {rest}"],
 ["nilai semula tidak bisa dicatat, jadi tidak ada yang diubah: {rest}", "the original settings couldn't be recorded, so nothing was changed: {rest}"],
 ["catatan nilai semula tidak bisa dibaca, jadi tidak ada yang diubah: {rest}", "the record of the original settings couldn't be read, so nothing was changed: {rest}"],

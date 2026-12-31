@@ -122,12 +122,40 @@ func versionParts(v string) ([]int, bool) {
 	return out, true
 }
 
+// Nomor lama: sebelum 0.3.0 FarGrip bernomor 2.0.0 sampai 2.0.10. Semua 2.0 karena itu lebih lama dari nomor lain, dan nomor baru
+// yang kelak sampai ke 2 mulai dari 2.1.
+//
+// OldApps = nomor yang diumumkan ke aplikasi yang masih bernomor lama, berapa pun nomor rilisnya: aplikasi itu hanya memasang yang
+// angkanya di atas 2.0.10. Tidak ada rilis bernama 2.0.11.
+const OldApps = "2.0.11"
+
+func oldNumber(v []int) bool { return len(v) > 1 && v[0] == 2 && v[1] == 0 }
+
+// Announced = rilis yang diumumkan sebuah hub, dari jawaban /api/version-nya. "latest" ditulis untuk aplikasi bernomor lama, dan
+// satu-satunya di hub sebelum 0.3.0. nil = belum ada.
+func Announced(r io.Reader) (*ReleaseInfo, error) {
+	var v struct {
+		App    *ReleaseInfo `json:"app"`
+		Latest *ReleaseInfo `json:"latest"`
+	}
+	if err := json.NewDecoder(r).Decode(&v); err != nil {
+		return nil, err
+	}
+	if v.App != nil {
+		return v.App, nil
+	}
+	return v.Latest, nil
+}
+
 // NewerVersion: true bila latest lebih baru dari cur. Build "dev" tidak pernah dianggap ketinggalan.
 func NewerVersion(latest, cur string) bool {
 	a, ok1 := versionParts(latest)
 	b, ok2 := versionParts(cur)
 	if !ok1 || !ok2 {
 		return false
+	}
+	if x, y := oldNumber(a), oldNumber(b); x != y {
+		return y
 	}
 	for i := 0; i < len(a) || i < len(b); i++ {
 		x, y := 0, 0
@@ -152,6 +180,8 @@ func NewerVersion(latest, cur string) bool {
 //	    cetak isi flag -latest hub: "1.4.0|https://...|<sha256>|<tanda tangan>"
 //	fargrip release pubkey -key rilis.key
 //	    cetak kunci publik pasangan rilis.key (untuk dicocokkan dengan BD_RELEASE_PUBKEY)
+//	fargrip release newer 1.4.1 1.4.0
+//	    keluar 0 bila yang pertama lebih baru
 //	fargrip release page -version 1.4.0 -url https://domain/dl -notes catatan-rilis.json windows-installer=berkas.exe ...
 //	    cetak rilis.json untuk halaman unduhan (releasepage.go)
 func RunRelease(args []string) {
@@ -195,6 +225,10 @@ func RunRelease(args []string) {
 			os.Exit(1)
 		}
 		fmt.Println(spec)
+	case "newer":
+		if len(args) != 3 || !NewerVersion(args[1], args[2]) {
+			os.Exit(1)
+		}
 	case "page":
 		fs := flag.NewFlagSet("page", flag.ExitOnError)
 		ver := fs.String("version", "", "versi rilis, mis. 1.4.0")

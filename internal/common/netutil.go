@@ -55,6 +55,20 @@ func SecureHub(u *url.URL) bool {
 	return u.Scheme == "https" || host == "localhost" || (ip != nil && (ip.IsLoopback() || tailnet.Contains(ip)))
 }
 
+// HubName = alamat hub s tanpa path, port bawaan, dan huruf besar, supaya dua tulisan untuk alamat yang sama menjadi satu; "" = bukan
+// alamat hub.
+func HubName(s string) string {
+	u, err := url.Parse(s)
+	if err != nil || u.Hostname() == "" || !SecureHub(u) {
+		return ""
+	}
+	host := strings.ToLower(u.Host)
+	if port := map[string]string{"https": ":443", "http": ":80"}[u.Scheme]; port != "" {
+		host = strings.TrimSuffix(host, port)
+	}
+	return u.Scheme + "://" + host
+}
+
 var (
 	inviteIDRe = regexp.MustCompile(`(?i)\bID\b\s*[:=]?\s*(\d{3}[ -]?\d{3}[ -]?\d{3,6})\b`)
 	invitePwRe = regexp.MustCompile(`(?i)\b(?:password|sandi|pw)\b\s*[:=]?\s*(\S{4,64})`)

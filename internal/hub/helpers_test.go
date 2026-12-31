@@ -9,6 +9,7 @@ import (
 	"net/textproto"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -114,6 +115,31 @@ func fakeSMTP(t *testing.T) (*Mailer, chan string) {
 		t.Fatal(err)
 	}
 	return m, msgs
+}
+
+// realHub = hub sungguhan dengan akun dan email, di belakang pencatat permintaan.
+func realHub(t *testing.T) (*testkit.FakeHub, *AccountStore, func() string) {
+	mail, msgs := fakeSMTP(t)
+	hub := NewHub(nil)
+	if err := hub.EnableAccounts(filepath.Join(t.TempDir(), "acc.json"), mail); err != nil {
+		t.Fatal(err)
+	}
+	code := func() string { // kode dari email terakhir, yang menyusul jawaban hub
+		t.Helper()
+		select {
+		case m := <-msgs:
+			id := regexp.MustCompile(`akun FarGrip Anda: (\d{6})\b`).FindStringSubmatchIndex(m)
+			en := regexp.MustCompile(`FarGrip account password: (\d{6})\b`).FindStringSubmatchIndex(m)
+			if id != nil && en != nil && en[0] < id[0] && m[id[2]:id[3]] == m[en[2]:en[3]] && regexp.MustCompile(`(?m)^Subject: FarGrip password code / .*password FarGrip`).MatchString(m) {
+				return m[id[2]:id[3]] // bahasa Inggris dulu, lalu Indonesia, dengan kode yang sama
+			}
+			t.Fatalf("email tanpa kode, atau tidak dalam kedua bahasa: %s", m)
+		case <-time.After(5 * time.Second):
+			t.Fatal("hub tidak mengirim email")
+		}
+		return ""
+	}
+	return testkit.NewFakeHub(t, hub.Handler().ServeHTTP), hub.Accts, code
 }
 
 // hubPost = permintaan akun langsung ke hub, seperti aplikasi versi lama.

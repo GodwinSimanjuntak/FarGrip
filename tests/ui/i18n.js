@@ -12,18 +12,19 @@ const fs = require('fs');
 const path = require('path');
 const goFile = require('../go-file');
 const { run, WEB, baseState, openSession, openLend, fakePrep, phone, fakeLocalFS, fakeFeedback, relays, posts, stored, hostInfo, sessionUp, fmIdle, visible, waitFor,
-  settled, contrastIssues, expect } = require('./smoke.js');
+  settled, contrastIssues, expect, openGoogle, G_FLOW, G_TICKET, pngOf } = require('./smoke.js');
 const { parseCatalog, technical } = require('../i18n.test.js');
 
 const STRICT = process.env.BD_I18N_STRICT === '1';
-const NAMES = ['html', 'shell', 'app', 'misc', 'host'];
+const NAMES = ['html', 'shell', 'app', 'misc', 'host'], ALL = [...NAMES, 'google']; // ALL: juga untuk halaman /google di tur
+const goText = (file, re) => { const m = new RegExp(re.source, 'i').exec(goFile(file)); expect(m, file + ': kalimatnya tidak ditemukan ' + re); return m[1]; }; // kalimat yang ditulis Go
 const english = (st) => { st.storage = { ...st.storage, 'bd.lang': 'en' }; return st; };
 const js = (body) => (req, res) => { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(body); };
 const gone = (req, res) => { res.writeHead(404); res.end(); };
 // katalog tiruan: { html: {...}, host: [{...}, [...]] }; yang tidak disebut disajikan kosong
 function serve(st, cats) {
   st.routes = { ...st.routes };
-  for (const n of NAMES) {
+  for (const n of ALL) {
     const c = cats[n];
     st.routes['/i18n-en-' + n + '.js'] = js(n === 'host' ? `bdLang.addHost('en', 'host', ${JSON.stringify((c || [{}])[0])}, ${JSON.stringify((c || [0, []])[1])});` : `bdLang.add('en', '${n}', ${JSON.stringify(c || {})});`);
   }
@@ -459,6 +460,83 @@ async function tourGuest(ctx, prep, stop) {
   await stop('pengaturan: akun versi lama', b.page, '#setRelayOld');
 }
 
+// Masuk dengan Google di aplikasi: tiap langkahnya, menu akun, dan dialog password akun sesudahnya
+async function tourGoogle(ctx, prep, stop) {
+  const st = prep(baseState()), mail = 'gilang@contoh.id', bare = { loggedIn: true, email: mail, hasKey: false, bare: true, google: true };
+  let now = { step: '' };
+  Object.assign(st, { acct: { loggedIn: false, email: '' } });
+  Object.assign(st.local, { site: 'https://hub.contoh.id', hub: 'https://hub.contoh.id' });
+  st.devices = [{ id: '444555666', name: 'PC-KANTOR', online: true, count: 0, last: 1, noKey: true }];
+  st.routes = { ...st.routes };
+  st.routes['/api/local/account'] = (req, res, body, json) => {
+    if (req.method === 'GET') return json({ ...st.acct, googleOn: true });
+    if (body.action === 'google') now = { step: body.aim ? 'sure' : 'wait', code: 'K7F-3QX' };
+    if (body.action === 'google-stop') now = { step: '' };
+    return json(/^google(-open|-state|-stop)?$/.test(body.action) ? now : st.acct);
+  };
+  const a = await ctx.open(st, watch), page = a.page;
+  await tap(page, '#sideAcct');
+  await stop('google: tombolnya', page, '#authGoogle');
+  await tap(page, '#authGoogle');
+  await stop('google: menunggu browser', page, '#authGCode');
+  for (const [name, x, sel] of [['akun baru', { step: 'new', email: mail }, '#authRules'], ['akun yang sudah ada', { step: 'link', email: mail, noPw: false }, '#authPw'],
+    ['akun Google lain', { step: 'link', email: mail, noPw: true }, '#authEmail'], ['gagal', { step: 'fail', error: goText('google.go', /googleOther:\s+\{403, "([^"]*)"/) }, '#authErr']]) {
+    await page.evaluate(() => { document.querySelector('#authModal [data-close]').click(); document.querySelector('#sideAcct').click(); });
+    await tap(page, '#authGoogle');
+    await waitFor(page, () => visible(page, '#authGCode'));
+    now = x;
+    await waitFor(page, async () => !(await visible(page, '#authGCode')));
+    await stop('google: ' + name, page, sel);
+  }
+  await shut(page);
+  // sudah masuk lewat Google
+  for (const noPw of [true, false]) {
+    st.acct = { ...bare, ...(noPw ? { noPw } : {}) }; now = { step: '' };
+    await page.reload(); await waitFor(page, () => page.evaluate(() => document.querySelectorAll('#devList .dev-item').length === 1));
+    const what = noPw ? 'tanpa password akun' : 'password akun belum dimasukkan';
+    await tap(page, '#sideAcct');
+    await stop('google: menu akun, ' + what, page, '#acctMenu');
+    await tap(page, '#acctPwBtn');
+    await stop('google: password akun, ' + what, page, '#acpwModal');
+    if (noPw) { await tap(page, '#acpwGoogle'); await waitFor(page, () => visible(page, '#acpwNew')); await stop('google: password akun yang pertama', page, '#acpwNew'); }
+    await shut(page);
+    await tap(page, '#mainMenu [data-go="set"]');
+    await stop('google: pengaturan, ' + what, page, '#setGoogleDesc');
+    await tap(page, '#setDelAcct');
+    await stop('google: hapus akun, ' + what, page, '#acpwModal');
+    await shut(page);
+    if (!noPw) { await tap(page, '#setGoogleCut'); await stop('google: putuskan', page, '#acpwModal'); await shut(page); }
+  }
+}
+
+// Situs hub di HP: form masuk dengan tombol Google, kembali dari Google, password PC, dan halaman persetujuannya
+async function tourGoogleWeb(ctx, prep, stop) {
+  const small = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+  const inner = { ...ctx, open: (st, before, q) => { prep(st); Object.assign(st.pageOpts = st.pageOpts || {}, small); return ctx.open(st, async (pg) => { await watch(pg); await before(pg); }, q); } };
+  const { page, H } = await openGoogle(inner, { step: 'link' });
+  await stop('situs: masuk dengan Google', page, '#authGoogle');
+  await tap(page, '#authGoogle');
+  await waitFor(page, async () => (await visible(page, '#authBack').catch(() => false)) && await visible(page, '#authPw'), 8000);
+  await stop('situs: sambungkan Google', page, '#authBack');
+  H.step = ''; await page.reload();
+  await waitFor(page, () => page.evaluate(() => document.querySelectorAll('#devList .dev-item').length === 1), 8000);
+  await tap(page, '#sideAcct');
+  await stop('situs: menu akun lewat Google', page, '#acctDel');
+  await tap(page, '#devActions [data-act="go"]');
+  await stop('situs: password PC diingat', page, '#pwRemember');
+  const ask = async (look, hash, name, sel) => {
+    const st = prep(baseState()); st.browser = true; st.pageOpts = { ...st.pageOpts, ...small };
+    st.routes = { ...st.routes, '/google': (req, res) => { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(fs.readFileSync(path.join(WEB, 'google.html'), 'utf8')); }, '/api/account/google/look': (req, res, b, json) => json(look) };
+    const p = (await ctx.open(st, watch, 'google' + hash)).page;
+    await stop('halaman Google: ' + name, p, sel);
+  };
+  const look = { app: 'app', name: 'PC-KANTOR', code: 'K7F-3QX', email: 'gilang@contoh.id', back: '/google/x/y', sure: false }, at = '#' + G_FLOW + '.' + G_TICKET;
+  await ask(look, at, 'setuju', '#ggGo');
+  await ask({ ...look, sure: true }, at, 'memastikan', '#ggGo');
+  await ask({ ...look, why: 'denied', error: goText('google.go', /googleDenied:\s+\{400, "([^"]*)"/) }, at, 'dibatalkan', '#ggOther');
+  for (const x of ['selesai', 'lanjut', 'gagal', 'habis']) await ask(look, '#' + x, x, '#ggTitle');
+}
+
 // Halaman awal browser di HP, dengan galatnya
 async function tourStart(ctx, prep, stop) {
   const st = prep(baseState());
@@ -561,6 +639,16 @@ async function tourSession(ctx, prep, stop, hp) {
   if (hp) await tap(page, '#ccBtn'); // di HP lencananya di kepala panel
   await stop('sesi: layar privasi menyala', page, '#privBadge');
   if (hp) await tap(page, '#ccBtn');
+  await tap(page, '#privEdit');
+  await page.fill('#ovTitle', 'FarGrip'); // sama di kedua bahasa
+  await stop('Sesuaikan: teks', page, '#secModal');
+  await tap(page, '#ovBack');
+  await tap(page, '#privGrid [data-id="new"]');
+  await page.fill('#ovTitle', 'FarGrip');
+  await page.setInputFiles('#ovFile', { name: 'a.png', mimeType: 'image/png', buffer: await pngOf(ctx.browser, 32, 18, '#1e5aa0') });
+  await waitFor(page, () => page.$eval('#ovPicDel', (b) => !b.hidden));
+  await stop('Sesuaikan: buatan sendiri', page, '#secModal');
+  await tap(page, '#ovDel');
   await tap(page, '#privGrid [data-id="none"]');
   await ctrl(page, { t: 'privacy', ok: true, on: false });
   await tap(page, '#secModal [data-close]');
@@ -652,8 +740,8 @@ async function tourTerminal(ctx, prep, stop) {
   }
 }
 
-const DESKTOP = { dasbor: tourDashboard, tamu: tourGuest };
-const PHONE = { 'halaman awal HP': tourStart, 'sesi HP': (ctx, prep, stop) => tourSession(ctx, prep, stop, true), 'mikrofon & kamera HP': (ctx, prep, stop) => tourLend(ctx, prep, stop, true) };
+const DESKTOP = { dasbor: tourDashboard, tamu: tourGuest, google: tourGoogle };
+const PHONE = { 'halaman awal HP': tourStart, 'google di situs HP': tourGoogleWeb, 'sesi HP': (ctx, prep, stop) => tourSession(ctx, prep, stop, true), 'mikrofon & kamera HP': (ctx, prep, stop) => tourLend(ctx, prep, stop, true) };
 const TOURS = { ...DESKTOP, ...PHONE, sesi: tourSession, 'mikrofon & kamera': tourLend, terminal: tourTerminal };
 
 // Jalankan tur; see(layar, page) memeriksa tiap perhentian. Hasilnya nama semua perhentian.
@@ -717,7 +805,7 @@ const readable = (page) => page.evaluate(() => {
 const mark = (s) => s.split(/(\{[A-Za-z_]\w*\})/).map((x, i) => (i % 2 || !/\p{L}/u.test(x) ? x : '⟦' + x + '⟧')).join('');
 function catalogs(wrap = (s) => s) {
   const out = {}, both = (v) => (Array.isArray(v) ? v.map(wrap) : wrap(v));
-  for (const n of NAMES) {
+  for (const n of ALL) {
     const c = parseCatalog(n, fs.readFileSync(path.join(WEB, 'i18n-en-' + n + '.js'), 'utf8'));
     expect(!c.problems.length, c.problems.join('; '));
     const table = (m) => Object.fromEntries([...m].map(([k, v]) => [k, both(v)]));
@@ -1073,11 +1161,10 @@ const STRICT_SCENARIOS = {
   // Kalimat yang dikirim Go, layanan, dan PC lain, diambil dari sumbernya; yang tidak dikenal tampil apa adanya
   async 'ketat: teks dari aplikasi dan PC lain berbahasa Inggris'(ctx) {
     const cats = catalogs(mark), bad = [], odd = 'Kalimat baru dari versi lain 7';
-    const go = (file, re) => { const m = new RegExp(re.source, 'i').exec(goFile(file)); expect(m, file + ': kalimatnya tidak ditemukan ' + re); return m[1]; };
     const check = (what, text, raw) => { if (raw ? !text.includes(raw) || /⟦[^⟧]*Kalimat/.test(text) : !text.includes('⟦') || leftover(text)) bad.push(what + ': ' + text); };
     const st = serve(english(quiet(baseState())), cats);
-    const wrong = go('host_windows.go', /return "(Alamat hub harus[^"]*)"/);
-    const texts = [wrong, odd], steps = [go('svc_windows.go', /"(Mengunduh komponen video[^"%]*)/) + '40%'];
+    const wrong = goText('host_windows.go', /return "(Alamat hub harus[^"]*)"/);
+    const texts = [wrong, odd], steps = [goText('svc_windows.go', /"(Mengunduh komponen video[^"%]*)/) + '40%'];
     st.service = { installed: false, running: false, agent: false };
     st.routes['/api/local/settings'] = (req, res, body, json) => json(req.method === 'POST' ? { error: texts.shift() } : st.settings);
     st.routes['/api/local/service'] = (req, res, body, json) => json(req.method === 'POST' ? { ok: true } : st.log.some((l) => l.url === '/api/local/service') ? { installed: false, progress: steps[0] } : st.service);
@@ -1103,7 +1190,7 @@ const STRICT_SCENARIOS = {
     await ctrl(b.page, { ...hostInfo('ok'), caps: ['privacy', 'secure', 'fs'] });
     await b.page.evaluate(() => { __fakeRemote({ 'D:\\': null, 'D:\\Kerja\\satu.txt': 'x' }); });
     const toast = () => b.page.textContent('#toast');
-    for (const [err, raw] of [[go('privacy.go', /privKilledText = "([^"]*)"/), ''], [odd, odd]]) {
+    for (const [err, raw] of [[goText('privacy.go', /privKilledText = "([^"]*)"/), ''], [odd, odd]]) {
       await tap(b.page, '#privGrid [data-id="black"]');
       await ctrl(b.page, { t: 'privacy', ok: false, on: false, err });
       check('layar privasi', await toast(), raw);

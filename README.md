@@ -18,7 +18,7 @@
 - **Get a smooth picture,** 60 to 144 fps with a bitrate of up to 500 Mbps, and hear that PC's sound.
 - **Copy and paste both ways,** and send or fetch files during a session.
 - **Answer the Windows sign-in screen** and administrator prompts remotely.
-- **Hide what you are doing.** While you work, that PC's monitor can go black or show an animated scene, such as an aquarium or a sleeping cat, and its keyboard and mouse are blocked.
+- **Hide what you are doing.** While you work, that PC's monitor can go black or show an animated scene, such as an aquarium or a sleeping cat, with your own words on it, or a picture of your own. Its keyboard and mouse are blocked.
 - **Wake a PC from your phone** if it supports Wake-on-LAN and another FarGrip PC is on in the same network.
 
 Sessions are encrypted end to end, and the password of your PC is never sent, not even to the server. [How that works](https://fargrip.com/security)

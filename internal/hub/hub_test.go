@@ -281,7 +281,12 @@ func TestReleaseAndVersions(t *testing.T) {
 	cases := []struct {
 		a, b string
 		want bool
-	}{{"1.4.0", "1.3.9", true}, {"1.4", "1.4.0", false}, {"1.10.0", "1.9.0", true}, {"1.4.1", "dev", false}, {"dev", "1.0", false}, {"2.0", "2.0.1", false}}
+	}{{"1.4.0", "1.3.9", true}, {"1.4", "1.4.0", false}, {"1.10.0", "1.9.0", true}, {"1.4.1", "dev", false}, {"dev", "1.0", false}, {"2.0", "2.0.1", false},
+		// nomor lama 2.0.x, sebelum 0.3.0
+		{"0.3.0", "2.0.10", true}, {"2.0.10", "0.3.0", false}, {release.OldApps, "0.3.0", false}, {release.OldApps, "2.0.10", true}, {"2.0.10", "2.0.9", true},
+		{"0.3.1", "0.3.0", true}, {"0.10.0", "0.9.0", true}, {"1.0.0", "0.9.0", true}, {"1.0.0", "2.0.10", true}, {"2.1.0", "1.9.0", true}, {"2.1.0", "2.0.10", true}, {"0.3.0", "dev", false},
+		// BebasDesk 0.1.0 sampai 0.3.0 ditandatangani dengan kunci rilis yang sama: tidak satu pun boleh dianggap lebih baru
+		{"0.1.0", "0.3.0", false}, {"0.2.3", "0.3.0", false}, {"0.3.0", "0.3.0", false}}
 	for _, c := range cases {
 		if got := release.NewerVersion(c.a, c.b); got != c.want {
 			t.Fatalf("newerVersion(%s, %s) = %v", c.a, c.b, got)

@@ -464,7 +464,7 @@ func TestJunkCodesDontBlockReset(t *testing.T) {
 	hub, base := proxiedHub(t)
 	hub.acctLim.ip = limitAddrs(1000, 1000, time.Minute)
 	ml, box := fakeSMTP(t)
-	hub.Accts.mail = ml
+	hub.Accts.Mail = ml
 	const mail, home, cafe = "a@contoh.id", "36.86.1.2", "36.86.1.5"
 	type m = map[string]string
 	if c, out := acctFrom(t, base, "register", home, "", m{"email": mail, "password": "password-kuat"}); c != 200 {

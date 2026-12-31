@@ -18,8 +18,9 @@ const Pemandangan = (() => {
   };
   const tri = (a, n) => { if (n <= 0) return 0; a %= 2 * n; return a < n ? a : 2 * n - a; }; // bolak-balik antara 0 dan n
 
+  const SHADE = 0x05060c; // bayangan tulisannya
   class Seni {
-    constructor(w, h) { this.w = w; this.h = h; this.p = new Uint32Array(w * h); }
+    constructor(w, h, marks) { this.w = w; this.h = h; this.p = new Uint32Array(w * h); this.marks = marks; }
     px(x, y, c) { if (x >= 0 && y >= 0 && x < this.w && y < this.h) this.p[y * this.w + x] = c; }
     blend(x, y, c, k) { if (x >= 0 && y >= 0 && x < this.w && y < this.h) { const i = y * this.w + x; this.p[i] = mix(this.p[i], c, k); } }
     rect(x, y, w, h, c) {
@@ -57,15 +58,21 @@ const Pemandangan = (() => {
     }
     text(str, x, y, z, c) {
       for (let i = 0; i < str.length; i++) {
-        const g = D.font[str.charAt(i)];
+        const m = this.marks[str.charCodeAt(i) - 0x80], g = D.font[str.charAt(i)];
+        if (m) this.mark(m, x + (i * 6 + 1) * z, y - z, z, c);
         if (g) for (let r = 0; r < 7; r++) for (let q = 0; q < 5; q++) if (g[r] >> (4 - q) & 1) this.rect(x + (i * 6 + q) * z, y + r * z, z, z, c);
       }
+    }
+    // satu emoji, 9z x 9z titik; warnanya sendiri, kecuali bayangannya dan yang hanya satu warna (flat)
+    mark(m, x, y, z, c) {
+      const p = m.px[z - 1], n = 9 * z;
+      if (p) for (let i = 0; i < n * n; i++) { const a = p[i * 4 + 3]; if (a) this.blend(x + i % n, y + div(i, n), m.flat || c === SHADE ? c : p[i * 4] << 16 | p[i * 4 + 1] << 8 | p[i * 4 + 2], a + (a >> 7)); }
     }
     // tulisan berbayang di tengah kolom selebar room, dilipat per kata; mengembalikan batas bawahnya
     para(str, cx, y, room, z, c) {
       for (const l of lines(str, room, z)) {
         const x = cx - div(width(l, z), 2);
-        this.text(l, x + z, y + z, z, 0x05060c);
+        this.text(l, x + z, y + z, z, SHADE);
         this.text(l, x, y, z, c);
         y += 10 * z;
       }
@@ -73,10 +80,15 @@ const Pemandangan = (() => {
     }
   }
   const width = (s, z) => Math.max(0, s.length * 6 - 1) * z;
-  // hurufnya hanya kapital; yang tidak ada di sana jadi tanda tanya
-  const plain = (s) => {
+  const widest = (rows, z) => Math.max(0, ...rows.map((l) => width(l, z)));
+  // hurufnya hanya kapital, dan tiap emoji (marks) menempati dua huruf; yang tidak ada di sana jadi tanda tanya
+  const plain = (s, marks) => {
     let out = '';
-    for (const ch of String(s).toUpperCase()) out += ch === '\n' || D.font[ch] || ch === ' ' ? ch : ch === '…' ? '...' : '?';
+    for (let i = 0; i < s.length;) {
+      const k = marks.findIndex((m) => s.startsWith(m.k, i)), one = k < 0 ? String.fromCodePoint(s.codePointAt(i)) : marks[k].k, ch = one.toUpperCase();
+      i += one.length;
+      out += k >= 0 ? String.fromCharCode(0x80 + k, 1) : ch === '\n' || D.font[ch] || ch === ' ' ? ch : ch === '…' ? '...' : '?';
+    }
     return out;
   };
   function lines(str, room, z) {
@@ -109,7 +121,7 @@ const Pemandangan = (() => {
   const caption = (s, o, y, c, c2) => captionAt(s, o, div(s.w, 2), s.w - 32, y, c, c2);
   function stars(s, n, y1, t, seed) {
     for (let i = 0; i < n; i++) {
-      const k = 90 + rnd(i, seed, 100) + (sin(div(t, 3) + rnd(i, seed + 1, 1024)) >> 2);
+      const k = 90 + rnd(i, seed, 100) + (sin(div(t, 3 + rnd(i, seed + 4, 5)) + rnd(i, seed + 1, 1024)) >> 2);
       s.blend(rnd(i, seed + 2, s.w), rnd(i, seed + 3, y1), 0xffffff, Math.max(20, Math.min(256, k)));
     }
   }
@@ -137,6 +149,15 @@ const Pemandangan = (() => {
     return (a * (16 - fy) + b * fy) >> 8;
   }
 
+  // derau satu arah dengan belokan halus, untuk garis yang meliuk: 0 sampai 255, petak 256 titik
+  function soft(x, y) {
+    const X = x >> 8, f = x & 255, e = f * f * (768 - 2 * f) >> 16;
+    return (rnd(X, y, 256) * (256 - e) + rnd(X + 1, y, 256) * e) >> 8;
+  }
+  const breathes = (t) => sin(div(t, 5) + (noise(div(t, 90), 17) >> 1)) > 0; // kucingnya: tidak sepenuhnya teratur
+
+  // Tidak ada yang berputar sebagai rekaman: yang keluar dari layar kembali sebagai yang lain (nomornya ikut berapa kali ia sudah lewat), dan yang bergoyang
+  // memakai beberapa irama yang tidak pernah bertemu, atau derau.
   const SCENES = {
     aurora(s, t, o) {
       const { w, h } = s, land = div(h * 80, 100);
@@ -145,7 +166,7 @@ const Pemandangan = (() => {
       for (let k = 0; k < 2; k++) {
         for (let x = 0; x < w; x++) {
           const y0 = div(h * (12 + k * 9), 100) + (sin(x * 3 + div(t, 14) + k * 400) * div(h, 14) >> 8) + (sin(x * 7 - div(t, 10) + k * 300) * div(h, 26) >> 8);
-          const len = div(h * 34, 100) + (sin(x * 11 + div(t, 6) + k * 170) * div(h, 9) >> 8), k0 = 88 + (sin(x * 5 - div(t, 8) + k * 90) * 60 >> 8);
+          const len = div(h * 34, 100) + ((noise(div(x, 2) + div(t, 110) + k * 700, div(t, 150) + k * 300) - 128) * div(h, 7) >> 7), k0 = 34 + (noise(div(x, 3) - div(t, 140) + k * 500, div(t, 130) + 900) * 116 >> 8);
           for (let i = 0; i < len; i++) s.blend(x, y0 + i, mix(k ? 0x35e0c8 : 0x4dffa6, k ? 0x4a55ff : 0x9a4dff, div(i * 256, len)), i < 5 ? div(k0 * i, 5) : div(k0 * (len - i), len));
         }
       }
@@ -161,7 +182,7 @@ const Pemandangan = (() => {
       caption(s, o, div(h * 40, 100), 0xeafff6, 0xb9e8dd);
     },
     hujan(s, t, o) {
-      const { w, h } = s, g = div(h * 86, 100), m = t % 11000, lit = m < 80 || (m > 170 && m < 270) ? 110 : 0;
+      const { w, h } = s, g = div(h * 86, 100), storm = div(t, 11000), m = t % 11000 - rnd(storm, 44, 8000), lit = rnd(storm, 45, 4) > 0 && ((m >= 0 && m < 80) || (m > 170 && m < 270)) ? 110 : 0; // petirnya tidak pernah berjarak sama
       s.grad(0, g, mix(0x0a0f2c, 0xc4ceff, lit), mix(0x43305f, 0xc4ceff, lit));
       const mx = div(w * 90, 100), my = div(h * 15, 100), r = div(Math.min(w, h), 15);
       s.glow(mx, my, r * 3, 0xf3e6b8, 60); s.disc(mx, my, r, 0xf3e6b8); s.disc(mx - (r >> 1), my - (r >> 2), r >> 2, 0xd9c894); s.disc(mx + (r >> 2), my + (r >> 1), r >> 3, 0xd9c894);
@@ -174,7 +195,7 @@ const Pemandangan = (() => {
       const cat = div(w * 13, 100), roof = div(h * 60, 100); // atap dengan kucing yang menunggu
       s.rect(cat - 30, roof, 74, g - roof, 0x080a1c); s.rect(cat - 33, roof - 3, 80, 3, 0x14173a);
       for (let y = roof + 8; y < g - 6; y += 12) for (let q = -20; q < 36; q += 14) if (rnd(y, q + 50, 3) > 0) s.rect(cat + q, y, 5, 6, 0xffc861);
-      s.sprite((t >> 9) % 6 === 0 ? 'duduk2' : 'duduk', cat, roof - 3 - D.sprites.duduk.rows.length, 1, false, 0);
+      s.sprite(rnd(t >> 9, 46, 6) === 0 ? 'duduk2' : 'duduk', cat, roof - 3 - D.sprites.duduk.rows.length, 1, false, 0);
       for (let y = g; y < h; y++) { // jalan basah memantulkan kotanya
         const from = Math.max(0, g - 1 - (y - g) * 2), off = sin(y * 90 + div(t, 2)) * 3 >> 8;
         for (let x = 0; x < w; x++) s.p[y * w + x] = mix(s.p[from * w + Math.max(0, Math.min(w - 1, x + off))], 0x0a0c1d, 150);
@@ -184,7 +205,7 @@ const Pemandangan = (() => {
         if (a < 650) { s.blend(x - e, y, 0xb7c6ff, 110); s.blend(x + e, y, 0xb7c6ff, 110); s.blend(x, y - 1, 0xb7c6ff, 70); s.blend(x, y + 1, 0xb7c6ff, 70); }
       }
       for (let i = 0; i < div(w * h, 620); i++) {
-        const v = 26 + rnd(i, 51, 14), y = (rnd(i, 52, h + 40) + div(t * v, 100)) % (h + 40) - 20, x = rnd(i, 53, w + 60) - div(y, 5);
+        const u = rnd(i, 52, h + 40) + div(t * (26 + rnd(i, 51, 14)), 100), y = u % (h + 40) - 20, x = rnd(i * 5003 + div(u, h + 40), 53, w + 60) - div(y, 5); // tiap jatuh di tempat lain
         for (let j = 0; j < 5; j++) s.blend(x - (j >> 2), y + j, 0xa9bcff, 40 + rnd(i, 54, 70));
       }
       caption(s, o, div(h * 14, 100), 0xffffff, 0xd5dcff);
@@ -193,7 +214,7 @@ const Pemandangan = (() => {
       const { w, h } = s, sand = div(h * 85, 100);
       s.grad(0, h, 0x2aa3cf, 0x05263f);
       for (let k = 0; k < 6; k++) {
-        const x0 = div(w * (k * 19 + 4), 100) + (sin(div(t, 9) + k * 170) * 12 >> 8);
+        const x0 = div(w * (k * 19 + 4), 100) + ((sin(div(t, 9) + k * 170) * 9 + sin(div(t, 23) + k * 310) * 7) >> 8);
         for (let y = 0; y < sand; y++) s.shade(x0 - div(y, 3), y, 12 + div(y, 7), 1, 0xffffff, Math.max(0, 26 - div(y * 26, sand)));
       }
       for (let x = 0; x < w; x++) {
@@ -208,26 +229,26 @@ const Pemandangan = (() => {
       for (let i = 0; i < div(w, 17); i++) {
         const x = rnd(i, 71, w), n = div(h * (14 + rnd(i, 72, 34)), 100), c = rnd(i, 73, 2) ? 0x1f9d62 : 0x127a55;
         for (let j = 0; j < n; j++) {
-          const dx = div(sin(div(t, 5) + j * 9 + x * 40) * j, 256 * 9);
+          const dx = div((sin(div(t, 5) + j * 9 + x * 40) * 3 + sin(div(t, 13) + j * 5 + x * 17) * 2) * j, 256 * 45);
           s.rect(x + dx, sand + 5 - j, j * 3 < n * 2 ? 3 : 2, 1, j % 9 < 5 ? c : mix(c, 0xa6ff9e, 50));
         }
       }
       for (let i = 0; i < 26; i++) {
-        const n = h + 30, y = n - (div(t * (14 + rnd(i, 81, 16)), 1000) + rnd(i, 82, n)) % n - 10, x = div(w * (12 + 38 * (i % 3)), 100) + rnd(i, 83, 14) + (sin(y * 12 + i * 99) * 3 >> 8), r = 1 + i % 3;
+        const n = h + 30, u = div(t * (14 + rnd(i, 81, 16)), 1000) + rnd(i, 82, n), id = i * 5003 + div(u, n), y = n - u % n - 10, x = div(w * (12 + 38 * (i % 3)), 100) + rnd(id, 83, 26) - 6 + (sin(y * 12 + id * 99) * 3 >> 8), r = 1 + i % 3;
         s.blend(x - r, y, 0xdff6ff, 150); s.blend(x + r, y, 0xdff6ff, 150); s.blend(x, y - r, 0xffffff, 220); s.blend(x, y + r, 0xdff6ff, 120);
         if (r > 1) { s.blend(x - 1, y - r + 1, 0xffffff, 160); s.blend(x + 1, y - r + 1, 0xffffff, 90); s.blend(x - 1, y + r - 1, 0xdff6ff, 80); s.blend(x + 1, y + r - 1, 0xdff6ff, 80); }
       }
       for (let i = 0; i < 9; i++) {
-        const z = i % 4 === 3 ? 2 : 1, left = rnd(i, 91, 2) === 1, n = w + 90, d = (div(t * (12 + rnd(i, 92, 22)), 1000) + rnd(i, 93, n)) % n - 45;
-        const y = div(sand * (10 + rnd(i, 94, 70)), 100) + (sin(div(t, 4) + i * 130) * 5 >> 8);
-        s.sprite((div(t, 180) + i) % 2 ? 'ikan2' : 'ikan', left ? w - d - 20 * z : d, y, z, left, [0xff8a2b, 0xffd23f, 0x4f8dff, 0xff5d8f][rnd(i, 95, 4)]);
+        const n = w + 90, u = div(t * (12 + rnd(i, 92, 22)), 1000) + rnd(i, 93, n), id = i * 5003 + div(u, n), z = i % 4 === 3 ? 2 : 1, left = rnd(id, 91, 2) === 1, d = u % n - 45; // tiap lewat ikan lain
+        const y = div(sand * (10 + rnd(id, 94, 70)), 100) + (sin(div(t, 4) + i * 130) * 5 >> 8);
+        s.sprite((div(t, 180) + i) % 2 ? 'ikan2' : 'ikan', left ? w - d - 20 * z : d, y, z, left, [0xff8a2b, 0xffd23f, 0x4f8dff, 0xff5d8f][rnd(id, 95, 4)]);
       }
-      const cx = 10 + tri(div(t, 60), w - 40);
+      const cx = 10 + tri(div(t, 60) + 40 + (sin(div(t, 31)) * 40 >> 8), w - 40);
       s.sprite(div(t, 160) % 2 ? 'kepiting2' : 'kepiting', cx, h - 14, 1, false, 0);
       caption(s, o, div(h * 26, 100), 0xffffff, 0xe0f6ff);
     },
     perapian(s, t, o) {
-      const { w, h } = s, flick = 200 + (sin(div(t, 2)) * 20 >> 8) + (sin(div(t * 7, 5)) * 26 >> 8);
+      const { w, h } = s, flick = 160 + ((noise(div(t, 6), 40) * 56 + noise(div(t, 19), 90) * 34) >> 8);
       s.rect(0, 0, w, h, 0x2b1512);
       for (let y = 0, r = 0; y < h; y += 11, r++) {
         for (let x = r & 1 ? -14 : 0, i = 0; x < w; x += 28, i++) s.rect(x + 1, y + 1, 26, 9, mix(0x57281f, 0x2b1512, rnd(r, i, 110)));
@@ -245,13 +266,13 @@ const Pemandangan = (() => {
       s.rect(lx, ly, lw, 9, 0x5b3320); s.rect(lx, ly, lw, 2, 0x83502f); s.oval(lx, ly + 4, 3, 4, 0xc08a55); s.oval(lx + lw, ly + 4, 3, 4, 0xc08a55);
       s.rect(lx + 14, ly - 7, lw - 28, 8, 0x4b2818); s.rect(lx + 14, ly - 7, lw - 28, 2, 0x73432a);
       for (let i = 0; i < 16; i++) {
-        const a = (t + rnd(i, 101, 2600)) % 2600, x = fx + div(fw * (20 + rnd(i, 102, 60)), 100) + (sin(div(a, 3) + i * 70) * 6 >> 8);
-        s.blend(x, fy + fh - 14 - div(a * fh, 2600), 0xffd76a, Math.max(0, 256 - div(a, 11)));
+        const u = t + rnd(i, 101, 2600), a = u % 2600, id = i * 5003 + div(u, 2600), x = fx + div(fw * (20 + rnd(id, 102, 60)), 100) + (sin(div(a, 3) + id * 70) * (3 + rnd(id, 103, 6)) >> 8);
+        s.blend(x, fy + fh - 14 - div(a * fh * (60 + rnd(id, 104, 41)), 260000), 0xffd76a, Math.max(0, 256 - div(a, 11)));
       }
       s.rect(0, div(h * 88, 100), w, h, 0x3a2116); for (let x = 0; x < w; x += 37) s.rect(x, div(h * 88, 100), 1, h, 0x2a170f);
       s.glow(div(w, 2), fy + div(fh * 3, 4), div(Math.max(w, h) * 45, 100), 0xff8b2e, div(flick * 70, 256));
       const c = D.sprites.kucing, z = 2, by = div(h * 88, 100) + 14 - c.rows.length * z;
-      s.sprite(sin(div(t, 5)) > 0 ? 'kucing' : 'kucing2', fx + fw - 34, by, z, false, 0);
+      s.sprite(breathes(t) ? 'kucing' : 'kucing2', fx + fw - 34, by, z, false, 0);
       caption(s, o, div(h * 5, 100), 0xffe6bd, 0xffc98a);
     },
     angkasa(s, t, o) {
@@ -265,8 +286,8 @@ const Pemandangan = (() => {
       }
       for (let k = 1; k < 4; k++) {
         for (let i = 0; i < div(w * h, 1500); i++) {
-          const x = w - 1 - (rnd(i, 110 + k, w) + div(t * k, 90)) % w;
-          s.blend(x, rnd(i, 114 + k, h), 0xffffff, 60 * k + (sin(div(t, 3) + i * 60) >> 3)); if (k === 3) s.blend(x + 1, rnd(i, 114 + k, h), 0xffffff, 80);
+          const u = rnd(i, 110 + k, w) + div(t * k, 90), x = w - 1 - u % w, y = rnd(i * 5003 + div(u, w), 114 + k, h); // yang lewat tepi kiri kembali sebagai bintang lain
+          s.blend(x, y, 0xffffff, 60 * k + (sin(div(t, 3 + i % 4) + i * 60) >> 3)); if (k === 3) s.blend(x + 1, y, 0xffffff, 80);
         }
       }
       const r = div(Math.min(w, h), 7), cx = div(w * 80, 100), cy = div(h * 24, 100);
@@ -287,9 +308,9 @@ const Pemandangan = (() => {
         }
       }
       ring(true);
-      const a = t % 6500, q = div(t, 6500), sx = rnd(q, 121, w), sy = rnd(q, 122, h >> 1);
-      if (a < 700) for (let i = 0; i < 26; i++) s.blend(sx + div(a, 5) - i, sy + div(a, 11) - (i >> 1), 0xffffff, Math.max(0, 230 - i * 9));
-      const n = w + 160, rx = div(t * 24, 1000) % n - 80, ry = div(h * 74, 100) + (sin(div(t, 7)) * 10 >> 8);
+      const q = div(t, 6500), a = t % 6500 - rnd(q, 124, 5000), sx = rnd(q, 121, w), sy = rnd(q, 122, h >> 1);
+      if (a >= 0 && a < 700) for (let i = 0; i < 26; i++) s.blend(sx + div(a, 5) - i, sy + div(a, 11) - (i >> 1), 0xffffff, Math.max(0, 230 - i * 9));
+      const n = w + 160, fly = div(t * 24, 1000), rx = fly % n - 80, ry = div(h * (66 + rnd(div(fly, n), 123, 15)), 100) + (sin(div(t, 7)) * 10 >> 8);
       for (let i = 0; i < 18; i++) s.rect(rx - 4 - i * 2, ry + 8 + (sin(i * 90 - div(t * 3, 2)) * 3 >> 8), 2, 6 - div(i, 4), i < 5 ? 0xfff2b8 : i < 10 ? 0xffa62b : 0xe0481c);
       s.sprite('roket', rx, ry, 2, false, 0);
       caption(s, o, div(h * 46, 100), 0xffffff, 0xcfc6ff);
@@ -300,19 +321,23 @@ const Pemandangan = (() => {
       s.rect(0, floor, w, h, 0x4a3040); for (let y = floor, i = 0; y < h; y += 8, i++) s.rect(0, y, w, 1, 0x3b2533); s.rect(0, floor - 4, w, 4, 0x1d1b3a);
       const ww = Math.min(div(h * 40, 100), div(w * 26, 100)), wh = div(h * 42, 100), wx = div(w * 6, 100), wy = div(h * 13, 100);
       s.rect(wx - 5, wy - 5, ww + 10, wh + 10, 0x6b4a3a); s.rect(wx, wy, ww, wh, 0x0d1438);
-      for (let i = 0; i < 26; i++) s.blend(wx + rnd(i, 131, ww), wy + rnd(i, 132, wh), 0xffffff, 100 + (sin(div(t, 3) + i * 90) >> 2));
+      for (let i = 0; i < 26; i++) s.blend(wx + rnd(i, 131, ww), wy + rnd(i, 132, wh), 0xffffff, 100 + (sin(div(t, 3 + rnd(i, 139, 5)) + i * 90) >> 2));
       const mr = div(Math.min(ww, wh), 6);
       s.disc(wx + div(ww * 64, 100), wy + div(wh * 34, 100), mr, 0xfff0c0); s.disc(wx + div(ww * 64, 100) + div(mr * 3, 5), wy + div(wh * 34, 100) - div(mr, 4), mr - 1, 0x0d1438);
       s.rect(wx + (ww >> 1) - 1, wy, 3, wh, 0x6b4a3a); s.rect(wx, wy + (wh >> 1) - 1, ww, 3, 0x6b4a3a); s.rect(wx - 9, wy + wh + 5, ww + 18, 4, 0x82594a);
       const px = wx + ww - 16, py = wy + wh + 5; // tanaman di ambang jendela
       s.rect(px, py - 8, 11, 8, 0xc4623f); for (let i = 0; i < 9; i++) s.rect(px + 5 + div((i - 4) * 10, 8), py - 10 - (i % 3) * 5, 2, 6 + (i % 2) * 4, i & 1 ? 0x3fae6a : 0x2b8a52);
-      const z = Math.max(2, div(Math.min(w, h * 2), 135)), c = D.sprites.kucing, cw = c.rows[0].length * z, cx = div(w * 60, 100) - (cw >> 1), base = div(h * 87, 100), breath = sin(div(t, 5)) > 0;
+      const z = Math.max(2, div(Math.min(w, h * 2), 135)), c = D.sprites.kucing, cw = c.rows[0].length * z, cx = div(w * 60, 100) - (cw >> 1), base = div(h * 87, 100);
       s.oval(cx + (cw >> 1), base + z, (cw >> 1) + 9 * z, 8 * z, 0x8a2f55); s.oval(cx + (cw >> 1), base - z, (cw >> 1) + 7 * z, 6 * z, 0xd4567f); s.oval(cx + (cw >> 1), base - 2 * z, (cw >> 1) + 4 * z, 4 * z, 0xb8416a);
-      s.sprite(breath ? 'kucing' : 'kucing2', cx, base - c.rows.length * z + z, z, false, 0);
-      for (let i = 0; i < 3; i++) {
-        const a = (t + i * 1300) % 3900, k = Math.min(256, Math.min(a, 3900 - a) >> 1);
-        if (k < 40) continue;
-        s.text('Z', cx + 4 * z + div(a, 90) + (sin(div(a, 3)) * 5 >> 8), base - c.rows.length * z - 6 - div(a, 60), 1 + (a > 1300 ? 1 : 0) + (a > 2600 ? 1 : 0), mix(0x2a2850, 0xffffff, k));
+      s.sprite(breathes(t) ? 'kucing' : 'kucing2', cx, base - c.rows.length * z + z, z, false, 0);
+      for (let i = 0; i < 3; i++) { // huruf Z: jalan tiap huruf lain, tapi naiknya hampir sama cepat, jadi tidak pernah bertumpuk
+        const u = t + i * 1300, a = u % 3900, id = i * 5003 + div(u, 3900), k = Math.min(256, Math.min(a, 3900 - a) >> 1) * (150 + rnd(id, 135, 107)) >> 8;
+        if (k < 30) continue;
+        const n = 8 + div(a, 320 + rnd(id, 138, 120)), m = div(n * 3, 4) + 1, ink = mix(0x2a2850, 0xffffff, k); // tinggi dan lebarnya
+        const x = cx + 4 * z + rnd(id, 133, 13) - 3 - (m >> 1) + div(a, 70 + rnd(id, 134, 50)) + (sin(div(a, 3) + id * 70) * (3 + rnd(id, 136, 5)) >> 8);
+        const y = base - c.rows.length * z + 1 - n - div(a, 64 + rnd(id, 137, 4));
+        s.rect(x, y, m, 2, ink); s.rect(x, y + n - 2, m, 2, ink);
+        for (let j = 2; j < n - 2; j++) s.rect(x + div((m - 2) * (n - 3 - j), n - 5), y + j, 2, 1, ink);
       }
       captionAt(s, o, div(wx + ww + 14 + w, 2), w - wx - ww - 34, div(h * 15, 100), 0xffffff, 0xd8d3ff);
     },
@@ -321,16 +346,16 @@ const Pemandangan = (() => {
       s.grad(0, table, 0x3a2318, 0x6b3f28);
       for (let i = 0; i < 14; i++) { // cahaya lampu yang kabur di belakang
         const r = 6 + rnd(i, 141, 14);
-        s.glow(rnd(i, 142, w), rnd(i, 143, table), r, [0xffc861, 0xff9a52, 0xffe3a6][i % 3], 60 + (sin(div(t, 8) + i * 170) * 24 >> 8));
+        s.glow(rnd(i, 142, w), rnd(i, 143, table), r, [0xffc861, 0xff9a52, 0xffe3a6][i % 3], 60 + (sin(div(t, 6 + rnd(i, 146, 9)) + i * 170) * 24 >> 8));
       }
       s.rect(0, table, w, h, 0x4a2a1a); s.rect(0, table, w, 3, 0x8a5636); for (let i = 0; i < 9; i++) s.rect(rnd(i, 144, w), table + 8 + i * 6, 30 + rnd(i, 145, 50), 1, 0x3b2014);
       s.oval(cx + div(m.rows[0].length * z, 2) - 2 * z, table + 3 * z, m.rows[0].length * z * 5 >> 3, 3 * z, 0x2e180f);
       s.oval(cx + div(m.rows[0].length * z, 2) - 2 * z, table + 2 * z, m.rows[0].length * z * 9 >> 4, 2 * z, 0xf1e4d2);
       const top = cy + z, mid = cx + 9 * z;
-      for (let k = 0; k < 3; k++) {
+      for (let k = 0; k < 3; k++) { // uap: derau yang naik, jadi bentuknya tidak pernah sama
         for (let i = 0; i < top; i++) {
-          const a = Math.max(0, 110 - div(i * 110, Math.max(1, div(top * 9, 10)))), x = mid + (k - 1) * 5 * z + (sin(i * 13 - div(t, 3) + k * 330) * (3 + div(i, 7)) >> 8);
-          s.shade(x, top - i, 2 + (i >> 4), 1, 0xfff4e6, Math.min(a, i * 12));
+          const a = Math.max(0, 110 - div(i * 110, Math.max(1, div(top * 9, 10)))), x = mid + (k - 1) * 5 * z + ((soft(i * 9 - div(t * 9, 40), 31 + k) - 128) * (1 + div(i, 4)) >> 7) + ((soft(i * 23 - div(t * 3, 5), 41 + k) - 128) * (1 + div(i, 14)) >> 7);
+          s.shade(x, top - i, 2 + (i >> 4), 1, 0xfff4e6, Math.min(div(a * (140 + noise(i * 2 - div(t, 30) + k * 500, 700 + k * 50)), 256), i * 12));
         }
       }
       s.sprite('cangkir', cx, cy, z, false, 0);
@@ -339,15 +364,16 @@ const Pemandangan = (() => {
     logo(s, t, o) {
       const { w, h } = s, l = D.sprites.logo, z = Math.max(1, div(h, 74)), lw = l.rows[0].length * z, lh = l.rows.length * z, mx = w - lw, my = h - lh;
       s.rect(0, 0, w, h, 0x050507);
+      caption(s, o, div(h * 40, 100), 0xffffff, 0xb8bdc7);
       const at = (u) => [tri(div(u * w, 9000), mx), tri(div(u * w, 11000) + 40, my)];
       const n = div(div(t * div(w, 4), 2250), Math.max(1, mx)) + div(div(t * div(w, 4), 2750) + 40, Math.max(1, my)), tint = [0x3b82ff, 0xff4d6d, 0x2ee6a6, 0xffc23d, 0xb56bff, 0xff7a3d, 0x35d6ff][n % 7];
-      const now = t % 1800000;
-      for (let i = 5; i > 0; i--) { const [x, y] = at(Math.max(0, now - i * 90)); s.shade(x, y, lw, lh, tint, 26 - i * 4); }
-      const [x, y] = at(now);
+      for (let i = 5; i > 0; i--) { const [x, y] = at(Math.max(0, t - i * 90)); s.shade(x, y, lw, lh, tint, 26 - i * 4); }
+      const [x, y] = at(t);
       s.sprite('logo', x, y, z, false, tint);
     },
     jam(s, t, o) {
-      const { w, h } = s, z = Math.max(1, div(Math.min(w, div(h * 16, 9)), 62)), cw = 7 * z, ch = 11 * z, gap = z, tw = 6 * cw + 5 * gap + 6 * z, y = div(h - ch, 2) - div(h, 24);
+      const { w, h } = s, z = Math.max(1, div(Math.min(w, div(h * 16, 9)), 62)), cw = 7 * z, ch = 11 * z, gap = z, tw = 6 * cw + 5 * gap + 6 * z;
+      let y = !o.mini && o.title + o.sub ? div(h * 20, 100) : div(h - ch, 2) - div(h, 24); // yang bertulisan: tempatnya di bawah
       s.grad(0, h, 0x0d1b2e, 0x26183f); stars(s, div(w * h, 1400), h, t, 150);
       const d = [div(o.now[0], 10), o.now[0] % 10, div(o.now[1], 10), o.now[1] % 10, div(o.now[2], 10), o.now[2] % 10];
       let x = div(w - tw, 2);
@@ -358,14 +384,16 @@ const Pemandangan = (() => {
         x += cw + gap;
         if (i === 1 || i === 3) { if (o.now[2] & 1) { s.rect(x + (z >> 1), y + 3 * z, z, z, 0x7fb4ff); s.rect(x + (z >> 1), y + 7 * z, z, z, 0x7fb4ff); } x += 3 * z; }
       }
-      if (!o.mini && o.day) s.para(o.day, div(w, 2), y + ch + 12, w - 32, 2, 0xb9c8ea);
+      y += ch + 12;
+      if (!o.mini && o.day) y = s.para(o.day, div(w, 2), y, w - 32, 2, 0xb9c8ea);
+      caption(s, o, y + div(h, 20), 0xffffff, 0xb9c8ea);
     },
     mata(s, t, o) {
-      const { w, h } = s, r = div(h, 7), cy = div(h * 38, 100), q = div(t, 1700), f = Math.min(256, t % 1700), b = t % 4300;
+      const { w, h } = s, r = div(h, 7), cy = div(h * 38, 100), q = div(t, 1700), f = Math.min(256, t % 1700), b = t % 4300 - rnd(div(t, 4300), 164, 3900);
       s.grad(0, h, 0x0a0d20, 0x1b1236);
-      const spot = (n) => [rnd(n, 161, 201) - 100, rnd(n, 162, 141) - 70], [ax, ay] = spot(q), [bx, by] = spot(q + 1);
+      const spot = (n) => { if (rnd(n, 163, 3) === 0) n--; return [rnd(n, 161, 201) - 100, rnd(n, 162, 141) - 70]; }, [ax, ay] = spot(q), [bx, by] = spot(q + 1); // kadang diam lebih lama
       const px = div((ax * (256 - f) + bx * f) * r, 256 * 170), py = div((ay * (256 - f) + by * f) * r, 256 * 170);
-      const lid = b < 90 ? div(b * 256, 90) : b < 150 ? 256 : b < 260 ? 256 - div((b - 150) * 256, 110) : 0;
+      const lid = b < 0 ? 0 : b < 90 ? div(b * 256, 90) : b < 150 ? 256 : b < 260 ? 256 - div((b - 150) * 256, 110) : 0;
       for (let k = -1; k < 2; k += 2) {
         const cx = div(w, 2) + k * div(r * 3, 2);
         s.glow(cx, cy, r * 2, 0x6f7dff, 36); s.oval(cx, cy, r, r + (r >> 2), 0xf6f7ff);
@@ -384,17 +412,23 @@ const Pemandangan = (() => {
         s.rect(x, 0, x2 - x, y1, bars[i]); s.rect(x, y1, x2 - x, y2 - y1, i % 2 ? 0x141414 : bars[6 - i]);
         s.rect(x, y2, x2 - x, h - y2, [0x10264a, 0xf0f0f0, 0x33205c, 0x141414, 0x0a0a0a, 0x1d1d1d, 0x141414][i]);
       }
-      const roll = div(t, 24) % (h + 60) - 30, f = div(t, 70);
+      const pass = div(t, 24), roll = rnd(div(pass, h + 60), 151, 3) > 0 ? pass % (h + 60) - 30 : -99, f = div(t, 70);
       for (let y = 0; y < h; y++) {
         const d = Math.abs(y - roll), k = d < 26 ? 150 - d * 5 : 26, off = d < 26 ? rnd(y, f, 13) - 6 : 0;
         if (off) for (let x = 0, i = y * w; x < w; x++) s.p[i + x] = s.p[i + Math.max(0, Math.min(w - 1, off > 0 ? x + off : x))];
         for (let x = 0; x < w; x++) { const n = rnd(x + y * 1031, f, 256); s.blend(x, y, n * 0x10101, k); }
         if (y & 1) s.shade(0, y, w, 1, 0x000000, 50);
       }
-      const z = o.mini ? 1 : width(o.title, 3) < w - 60 ? 3 : 2, bw = width(o.title, z) + 14 * z, bh = 7 * z + 10 * z, x = tri(div(t, 45), w - bw), y = tri(div(t, 60) + 30, (o.mini || o.sub === '' ? h : h - 40) - bh);
-      s.rect(x, y, bw, bh, 0x0a0a0a); s.rect(x, y, bw, z, 0xe9e9e9); s.rect(x, y + bh - z, bw, z, 0xe9e9e9);
-      s.text(o.title, x + 7 * z, y + 5 * z, z, 0xf4f4f4);
-      if (!o.mini && o.sub !== '') { const u = width(o.sub, 1) + 16, y0 = h - 24; s.rect(div(w - u, 2), y0 - 5, u, 17, 0x0a0a0a); s.para(o.sub, div(w, 2), y0, w, 1, 0xf4f4f4); }
+      if (o.title !== '') {
+        const z = o.mini ? 1 : width(o.title, 3) < w - 60 ? 3 : 2, rows = lines(o.title, w - 60, z), wide = widest(rows, z), bw = wide + 14 * z, bh = (7 + 10 * rows.length) * z;
+        const x = tri(div(t, 45), w - bw), y = tri(div(t, 60) + 30, (o.mini || o.sub === '' ? h : h - 40) - bh);
+        s.rect(x, y, bw, bh, 0x0a0a0a); s.rect(x, y, bw, z, 0xe9e9e9); s.rect(x, y + bh - z, bw, z, 0xe9e9e9);
+        rows.forEach((l, i) => s.text(l, x + 7 * z + div(wide - width(l, z), 2), y + (5 + 10 * i) * z, z, 0xf4f4f4));
+      }
+      if (!o.mini && o.sub !== '') {
+        const rows = lines(o.sub, w - 32, 1), u = widest(rows, 1) + 16, y0 = h - 14 - 10 * rows.length;
+        s.rect(div(w - u, 2), y0 - 5, u, 7 + 10 * rows.length, 0x0a0a0a); s.para(o.sub, div(w, 2), y0, w - 32, 1, 0xf4f4f4);
+      }
     },
     bsod(s, t, o) {
       const { w, h } = s, x = div(w * 12, 100), z = Math.max(1, div(h, 45)), room = div(w * 78, 100);
@@ -427,15 +461,15 @@ const Pemandangan = (() => {
       caption(s, { title: o.title, sub: percent(o.sub, step(t)), mini: false }, div(h * 54, 100), 0xffffff, 0xd8eaff);
     },
     terminal(s, t, o) {
-      const { w, h } = s, loop = 26000, a = t % loop, cr = div(Math.min(w, h), 5), cx = w - cr - div(w, 24), cy = cr + div(h, 12), ang = div(t, 3) & 1023;
+      const { w, h } = s, loop = 26000, a = t % loop, way = 150 + rnd(div(t, loop), 171, 700), cr = div(Math.min(w, h), 5), cx = w - cr - div(w, 24), cy = cr + div(h, 12), ang = div(t, 3) & 1023;
       s.rect(0, 0, w, h, 0x031403);
       for (let k = 1; k < 4; k++) s.ring(cx, cy, div(cr * k, 3), 0x0f5f28);
       s.rect(cx - cr, cy, cr * 2, 1, 0x0c4a1f); s.rect(cx, cy - cr, 1, cr * 2, 0x0c4a1f);
       for (let k = 0; k < 90; k += 2) for (let i = 0; i < cr; i += 1) s.blend(cx + (sin(ang - k) * i >> 8), cy - (sin(ang - k + 256) * i >> 8), 0x33ff66, div(90 - k, 3));
       const far = Math.max(6, cr - 4 - div(a * cr, 21000)), blip = 200 - ((div(t, 3) & 255) * 200 >> 8); // yang mendekat ke tengah
-      s.disc(cx + (sin(150) * far >> 8), cy - (sin(406) * far >> 8), Math.max(1, div(cr, 18)), mix(0x0f5f28, 0xd8ffe0, blip));
+      s.disc(cx + (sin(way) * far >> 8), cy - (sin(way + 256) * far >> 8), Math.max(1, div(cr, 18)), mix(0x031403, mix(0x0f5f28, 0xd8ffe0, blip), Math.min(256, Math.min(a, loop - a) >> 2)));
       const room = o.mini ? w - 12 : w - cr * 2 - div(w, 9), src = o.mini ? '> _' : o.sub;
-      let left = div(a, 45), y = div(h, 12);
+      let left = div(a, 45), y = div(h, 12) - (a > loop - 1400 ? div((a - loop + 1400) * h, 1400) : 0); // bergulir ke atas sebelum mulai mengetik lagi
       for (const row of src.split('\n')) {
         const all = lines(row, room, 1);
         for (let i = 0; i < all.length && left > 0; i++) {
@@ -453,11 +487,11 @@ const Pemandangan = (() => {
   };
   const z3 = (x, r) => div((r - Math.abs(x)) * 5 + x * 3, Math.max(1, r)); // lengkung alis
 
-  // draw = satu gambar: name, ukuran dalam titik, waktu dalam milidetik, dan isinya {title, sub, day, now: [jam, menit, detik], mini}.
-  // mini = untuk kartu kecil: tanpa tulisan yang tidak akan terbaca.
+  // draw = satu gambar: name, ukuran dalam titik, waktu dalam milidetik, dan isinya {title, sub, day, now: [jam, menit, detik], mini, marks}.
+  // mini = untuk kartu kecil: tanpa tulisan yang tidak akan terbaca. marks = emoji di title dan sub (Overlay.say): [{k, px: tiga ukuran, flat}].
   function draw(name, w, h, t, o) {
-    const s = new Seni(w, h);
-    SCENES[name](s, t % 14400000, { title: plain(o.title || ''), sub: plain(o.sub || ''), day: plain(o.day || ''), now: o.now || [0, 0, 0], mini: !!o.mini });
+    const marks = o.marks || [], s = new Seni(w, h, marks);
+    SCENES[name](s, t % 86400000, { title: plain(o.title || '', marks), sub: plain(o.sub || '', marks), day: plain(o.day || '', []), now: o.now || [0, 0, 0], mini: !!o.mini });
     return s;
   }
   // paint menggambarnya di kanvas, satu titik tiap piksel kanvas itu

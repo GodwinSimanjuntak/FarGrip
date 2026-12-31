@@ -2,7 +2,12 @@ package host
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"net/http/httptest"
 	"path/filepath"
@@ -789,6 +794,75 @@ func TestSceneMoves(t *testing.T) {
 		if time.Sleep(50 * time.Millisecond); !black(look()) {
 			t.Fatal("pemandangannya masih digambar sesudah diganti layar hitam")
 		}
+	}
+}
+
+// Gambar overlay buatan sendiri datang sesudah layarnya tertutup: PC ini menyebut yang belum dipegangnya, dan menampilkannya di jendela yang sama
+// begitu lengkap. Yang bukan gambar ditolak, dan layarnya tetap tertutup.
+func TestOwnPictureArrives(t *testing.T) {
+	h := privTestHost(t)
+	showTestOverlay(t, h, testBlack)
+	h.Priv.Clear()
+	var said []map[string]any
+	s := &Session{H: h, Sid: "s1", Media: &media.Media{}, Input: input.NewInput(&media.Media{}, nil), sendFn: func(v any) { said = append(said, v.(map[string]any)) }}
+	m := image.NewRGBA(image.Rect(0, 0, 640, 400))
+	for i := range m.Pix {
+		m.Pix[i] = []byte{30, 160, 90, 255}[i%4]
+	}
+	var b bytes.Buffer
+	png.Encode(&b, m)
+	pic := append(b.Bytes(), make([]byte, 70<<10)...) // tiga potong; sisa di belakangnya tidak dibaca
+	const id = "0123456789abcdef"
+	send := func(id string, p []byte) {
+		const one = 32 << 10
+		n := (len(p) + one - 1) / one
+		for i := range n {
+			msg, _ := json.Marshal(map[string]any{"t": "privpic", "id": id, "i": i, "n": n, "d": base64.StdEncoding.EncodeToString(p[i*one : min(len(p), (i+1)*one)])})
+			s.OnCtrl(msg)
+		}
+	}
+	s.OnCtrl([]byte(`{"t":"privacy","on":true,"spec":{"bg":"#112233","fg":"#FFFFFF","title":"","sub":"","id":"own-1","pic":"` + id + `"}}`))
+	ov := shownOverlay()
+	r := said[len(said)-1]
+	if need, _ := r["need"].([]string); ov == nil || r["ok"] != true || len(need) != 1 || need[0] != id {
+		t.Fatalf("jawabannya: %v", r)
+	}
+	getDC, releaseDC, getPixel := winapi.OvUser32.NewProc("GetDC"), winapi.OvUser32.NewProc("ReleaseDC"), privacy.OvGdi32.NewProc("GetPixel")
+	colour := func() uintptr { // 0x00BBGGRR
+		dc, _, _ := getDC.Call(ov.Hwnd)
+		defer releaseDC.Call(ov.Hwnd, dc)
+		c, _, _ := getPixel.Call(dc, 200, 200)
+		return c
+	}
+	readable := colour() == 0x332211
+	if !readable {
+		t.Logf("isi jendela berlapis tidak bisa dibaca di mesin ini (#%06X)", colour())
+	}
+	send(id, pic)
+	if r := said[len(said)-1]; r["t"] != "privpic" || r["ok"] != true || r["id"] != id {
+		t.Fatalf("sesudah gambarnya sampai: %v", r)
+	}
+	if readable {
+		testkit.WaitUntil("gambarnya tampil", t, func() bool { return colour() == 0x5AA01E })
+	}
+	send("fedcba9876543210", []byte("bukan gambar"))
+	if r := said[len(said)-1]; r["ok"] != false || r["err"] == "" {
+		t.Errorf("yang bukan gambar: %v", r)
+	}
+	if shownOverlay() != ov {
+		t.Error("jendelanya diganti atau tertutup")
+	}
+	// diminta lagi: sudah dipegang
+	s.OnCtrl([]byte(`{"t":"privacy","on":true,"spec":{"bg":"#112233","fg":"#FFFFFF","title":"","sub":"","id":"own-1","pic":"` + id + `"}}`))
+	if r := said[len(said)-1]; r["ok"] != true || r["need"] != nil {
+		t.Errorf("diminta lagi: %v", r)
+	}
+	// yang hanya boleh melihat tidak bisa mengirim apa pun
+	n := len(said)
+	s.Input.ViewOnly.Store(true)
+	send("aaaaaaaaaaaaaaaa", pic)
+	if len(said) != n {
+		t.Errorf("penonton: %v", said[n:])
 	}
 }
 

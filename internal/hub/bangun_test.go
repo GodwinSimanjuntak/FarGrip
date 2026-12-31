@@ -95,7 +95,7 @@ func (h *bangunHub) code(tok, kind, name, id string) string {
 // phone memasangkan HP; hasilnya yang dibawa browsernya.
 func (h *bangunHub) phone(tok, name string) jar {
 	h.t.Helper()
-	code, out, resp := h.do("POST", "/api/bangun/pasang", jar{origin: h.url}, map[string]string{"code": h.code(tok, wakerPhone, name, ""), "kind": wakerPhone})
+	code, out, resp := h.do("POST", "/api/bangun/pasang", jar{origin: h.url}, map[string]string{"code": h.code(tok, WakerPhone, name, ""), "kind": WakerPhone})
 	if code != 200 || len(resp.Cookies()) != 1 || out["cred"] != nil {
 		h.t.Fatalf("memasangkan HP: %d %v", code, out)
 	}
@@ -185,7 +185,7 @@ func TestWakerCredOpensNothingElse(t *testing.T) {
 			{"GET", "me"}, {"GET", "devices"}, {"POST", "devices"}, {"GET", "wallpaper?id=" + testkit.WolTarget}, {"POST", "wallpaper?id=" + testkit.WolTarget},
 			{"GET", "wake?id=" + testkit.WolTarget}, {"POST", "wake"}, {"POST", "password"}, {"POST", "delete"}, {"POST", "pair"}, {"POST", "unpair"},
 		} {
-			body := map[string]string{"id": testkit.WolTarget, "kind": wakerPhone, "name": "x", "password": "x", "new": "password-kuat-baru"}
+			body := map[string]string{"id": testkit.WolTarget, "kind": WakerPhone, "name": "x", "password": "x", "new": "password-kuat-baru"}
 			if code, out, _ := h.do(r.method, "/api/account/"+r.path, j, body); code != 401 {
 				t.Errorf("%s: %s %s dijawab %d %v", name, r.method, r.path, code, out)
 			}
@@ -232,27 +232,27 @@ func TestPairCodeOnce(t *testing.T) {
 		got, _, _ := h.do("POST", "/api/bangun/pasang", jar{origin: h.url}, map[string]string{"code": code, "kind": kind})
 		return got
 	}
-	c := h.code(tok, wakerPhone, "HP", "")
-	if use(c, wakerPhone) != 200 || use(c, wakerPhone) != 410 {
+	c := h.code(tok, WakerPhone, "HP", "")
+	if use(c, WakerPhone) != 200 || use(c, WakerPhone) != 410 {
 		t.Fatal("kode harus berlaku tepat sekali")
 	}
 	c = h.code(tok, proto.WakerGuard, "Raspberry", "")
-	if use(c, wakerPhone) != 409 || use(c, proto.WakerGuard) != 200 {
+	if use(c, WakerPhone) != 409 || use(c, proto.WakerGuard) != 200 {
 		t.Fatal("kode penjaga di HP harus ditolak tanpa dihabiskan")
 	}
-	c = h.code(tok, wakerPhone, "HP", "")
+	c = h.code(tok, WakerPhone, "HP", "")
 	h.add(9 * time.Minute)
-	d := h.code(tok, wakerPhone, "HP", "")
+	d := h.code(tok, WakerPhone, "HP", "")
 	h.add(2 * time.Minute)
-	if use(c, wakerPhone) != 410 || use(d, wakerPhone) != 200 {
+	if use(c, WakerPhone) != 410 || use(d, WakerPhone) != 200 {
 		t.Fatal("kode harus berlaku 10 menit")
 	}
-	c = h.code(tok, wakerPhone, "HP", "")
+	c = h.code(tok, WakerPhone, "HP", "")
 	h.Accts.Logout(tok)
-	if use(c, wakerPhone) != 410 {
+	if use(c, WakerPhone) != 410 {
 		t.Fatal("kode dari token yang dicabut masih berlaku")
 	}
-	for _, x := range []map[string]string{{"kind": "pc", "name": "x"}, {"kind": wakerPhone, "name": " \n "}} {
+	for _, x := range []map[string]string{{"kind": "pc", "name": "x"}, {"kind": WakerPhone, "name": " \n "}} {
 		if code, _, _ := h.do("POST", "/api/account/pair", jar{bearer: h.token(wakerMail)}, x); code != 400 {
 			t.Errorf("%v: %d", x, code)
 		}
@@ -293,7 +293,7 @@ func TestWakerRenewExpireLimit(t *testing.T) {
 	for i := range wakerMax - 2 {
 		h.phone(tok, fmt.Sprint("HP ", i))
 	}
-	if code, out, _ := h.do("POST", "/api/account/pair", jar{bearer: tok}, map[string]string{"kind": wakerPhone, "name": "ke-21"}); code != 409 {
+	if code, out, _ := h.do("POST", "/api/account/pair", jar{bearer: tok}, map[string]string{"kind": WakerPhone, "name": "ke-21"}); code != 409 {
 		t.Fatalf("yang ke-21: %d %v", code, out)
 	}
 	h.code(tok, "", "", h.rows(tok)["dipakai"].ID) // memasangkan ulang tidak menambah
@@ -352,7 +352,7 @@ func TestPhoneCookie(t *testing.T) {
 	}
 	for scheme, secure := range map[string]bool{"https": true, "http": false} {
 		origin := scheme + "://" + host
-		body := map[string]string{"code": h.code(tok, wakerPhone, "HP", "")}
+		body := map[string]string{"code": h.code(tok, WakerPhone, "HP", "")}
 		for _, bad := range []string{"", "null", "https://lain.contoh.id", scheme + "://" + host + "0"} {
 			if code, _, resp := h.do("POST", "/api/bangun/pasang", jar{origin: bad}, body); code != 403 || len(resp.Cookies()) != 0 {
 				t.Fatalf("memasangkan dari %q: %d", bad, code)
@@ -394,7 +394,7 @@ func TestPhonePairedAgainKeepsOneRow(t *testing.T) {
 	first := h.phone(tok, "HP")
 	use := func(j jar, code string, want int) jar {
 		t.Helper()
-		got, out, resp := h.do("POST", "/api/bangun/pasang", j, map[string]string{"code": code, "kind": wakerPhone})
+		got, out, resp := h.do("POST", "/api/bangun/pasang", j, map[string]string{"code": code, "kind": WakerPhone})
 		if got != want {
 			t.Fatalf("memasangkan: %d %v, seharusnya %d", got, out, want)
 		}
@@ -407,7 +407,7 @@ func TestPhonePairedAgainKeepsOneRow(t *testing.T) {
 	if why := h.why(first); why != "200" {
 		t.Fatalf("sesudah tautan yang ditolak: %s", why)
 	}
-	second := use(first, h.code(tok, wakerPhone, "HP kedua", ""), 200)
+	second := use(first, h.code(tok, WakerPhone, "HP kedua", ""), 200)
 	rows := h.rows(tok)
 	if _, ok := rows["HP kedua"]; !ok || len(rows) != 1 {
 		t.Fatalf("baris sesudah dipasangkan lagi: %+v", rows)
@@ -416,13 +416,13 @@ func TestPhonePairedAgainKeepsOneRow(t *testing.T) {
 		t.Fatalf("kredensial lama %s, baru %s", a, b)
 	}
 	// baris yang sama dipasangkan ulang dari HP yang sama: tetap satu
-	third := use(second, h.code(tok, wakerPhone, "", rows["HP kedua"].ID), 200)
+	third := use(second, h.code(tok, WakerPhone, "", rows["HP kedua"].ID), 200)
 	if a, b := h.why(second), h.why(third); a != wakerRemoved || b != "200" || len(h.rows(tok)) != 1 {
 		t.Fatalf("dipasangkan ulang: lama %s, baru %s, %+v", a, b, h.rows(tok))
 	}
 	// tautan dari akun lain
 	other := h.token("b@contoh.id")
-	use(third, h.code(other, wakerPhone, "HP", ""), 200)
+	use(third, h.code(other, WakerPhone, "HP", ""), 200)
 	if why := h.why(third); why != "200" || len(h.rows(tok)) != 1 || len(h.rows(other)) != 1 {
 		t.Fatalf("akun lain: %s", why)
 	}
@@ -441,7 +441,7 @@ func TestWakersEndWithAccess(t *testing.T) {
 	hp, cred := h.phone(tok, "HP"), h.guardCred(tok, "Raspberry", "")
 	in := h.dial(wakepkg.GuardRegister(cred, conf))
 	in.expect(t, "registered")
-	if r := h.rows(tok); !r["Raspberry"].Online || r["HP"].Online || r["HP"].Last == 0 || r["HP"].Kind != wakerPhone || r["Raspberry"].Kind != proto.WakerGuard {
+	if r := h.rows(tok); !r["Raspberry"].Online || r["HP"].Online || r["HP"].Last == 0 || r["HP"].Kind != WakerPhone || r["Raspberry"].Kind != proto.WakerGuard {
 		t.Fatalf("daftar: %+v", r)
 	}
 	unpair := func(tok, id string) {
@@ -473,7 +473,7 @@ func TestWakersEndWithAccess(t *testing.T) {
 	for _, how := range []string{"password baru", "lupa password"} {
 		in = h.dial(wakepkg.GuardRegister(cred, conf))
 		in.expect(t, "registered")
-		pending := h.code(tok, wakerPhone, "HP kedua", "")
+		pending := h.code(tok, WakerPhone, "HP kedua", "")
 		path, body := "password", map[string]string{"password": pw, "new": pw}
 		if how == "lupa password" {
 			h.Accts.Mu.Lock()

@@ -250,11 +250,11 @@ func TestPrivThenOldControllerKeepsTouch(t *testing.T) {
 	sp.ID, sp.EN = "privacy", true
 	take(t, p, testkit.KeyA, "s1", sp)
 	old := OverlaySpec{BG: "#0A2540", FG: "#8EE0FF", Title: "x", ID: "privacy", Keep: true}
-	if got := p.Relight(old); got != old {
+	if got := p.Relight(old, false); got != old {
 		t.Errorf("berubah selagi sesinya masih terbuka: %+v", got)
 	}
 	p.Ended("s1", "client keluar")
-	if got := p.Relight(old); got != sp {
+	if got := p.Relight(old, false); got != sp {
 		t.Errorf("menjadi %+v, harusnya %+v", got, sp)
 	}
 	for name, change := range map[string]func(*OverlaySpec){
@@ -263,12 +263,12 @@ func TestPrivThenOldControllerKeepsTouch(t *testing.T) {
 		"pengontrolnya mengenalnya": func(s *OverlaySpec) { s.Touch = true },
 	} {
 		s := old
-		if change(&s); p.Relight(s) != s {
+		if change(&s); p.Relight(s, false) != s {
 			t.Errorf("%s: permintaannya diubah", name)
 		}
 	}
 	f.saw(t, "buka")
-	if !strings.Contains(testkit.GoSource(t, "privacy_windows.go"), "\tif again {\n\t\tshow = h.Priv.Relight(show)\n\t}\n") {
+	if !strings.Contains(testkit.GoSource(t, "privacy_windows.go"), "\tif again {\n\t\tshow = h.Priv.Relight(show, same)\n\t}\n") {
 		t.Error("privacy_windows.go: relight tidak dipakai untuk permintaan yang dipasang lagi")
 	}
 }

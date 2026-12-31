@@ -3,7 +3,7 @@ package hub
 // Distribusi update dari hub sendiri (opsi -dist): folder berisi FarGrip-<versi>.exe, installer, dan latest.txt
 // (spec rilis bertanda tangan, ditulis build.sh lewat BD_PUBLISH_DIR). /dl/<berkas> menyajikan berkasnya, dan
 // /api/version mengumumkan isi latest.txt, yang dibaca ulang setiap kali berkasnya berubah: rilis baru tidak perlu
-// me-restart hub.
+// me-restart hub. Aplikasi yang masih bernomor 2.0.x membaca latest-2.0.txt: rilis yang sama dengan nomor release.OldApps.
 
 import (
 	"log"
@@ -24,26 +24,41 @@ var distNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 type DistStore struct {
 	Dir string
 
-	mu   sync.Mutex
+	mu       sync.Mutex
+	now, old announced
+}
+
+// announced = isi satu berkas pengumuman yang terakhir dibaca.
+type announced struct {
 	mod  time.Time
 	size int64
 	rel  *release.ReleaseInfo
 }
 
 // latest = rilis di latest.txt; nil bila tidak ada atau tidak valid (yang tidak valid tidak diumumkan).
-func (d *DistStore) latest() *release.ReleaseInfo {
-	p := filepath.Join(d.Dir, "latest.txt")
+func (d *DistStore) latest() *release.ReleaseInfo { return d.read("latest.txt", &d.now) }
+
+// forOldApps = rilis yang diumumkan ke aplikasi bernomor 2.0.x. Hub yang tidak pernah menerbitkan nomor itu hanya punya latest.txt.
+func (d *DistStore) forOldApps() *release.ReleaseInfo {
+	if rel := d.read("latest-2.0.txt", &d.old); rel != nil {
+		return rel
+	}
+	return d.latest()
+}
+
+func (d *DistStore) read(name string, a *announced) *release.ReleaseInfo {
+	p := filepath.Join(d.Dir, name)
 	st, err := os.Stat(p)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if err != nil {
-		d.rel, d.mod, d.size = nil, time.Time{}, 0
+		*a = announced{}
 		return nil
 	}
-	if st.ModTime().Equal(d.mod) && st.Size() == d.size {
-		return d.rel
+	if st.ModTime().Equal(a.mod) && st.Size() == a.size {
+		return a.rel
 	}
-	d.mod, d.size, d.rel = st.ModTime(), st.Size(), nil
+	*a = announced{mod: st.ModTime(), size: st.Size()}
 	b, err := os.ReadFile(p)
 	if err != nil {
 		return nil
@@ -54,9 +69,9 @@ func (d *DistStore) latest() *release.ReleaseInfo {
 		return nil
 	}
 	if rel != nil {
-		log.Printf("[hub] rilis terbaru diumumkan: %s", rel.Version)
+		log.Printf("[hub] rilis terbaru diumumkan: %s (%s)", rel.Version, name)
 	}
-	d.rel = rel
+	a.rel = rel
 	return rel
 }
 

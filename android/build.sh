@@ -21,7 +21,7 @@ rm -rf build out; mkdir -p build/gen build/classes build/assets out
 
 # Tampilannya: web/ tanpa halaman umum situs, admin hub, dan halaman penjaga
 cp -r ../web build/assets/web
-( cd build/assets/web && rm -rf situs situs.* unduh.* bantuan.html keamanan.html lisensi.html privasi.html syarat.html admin.* bangun.* i18n-en-situs.js i18n-en-bangun.js )
+( cd build/assets/web && rm -rf situs situs.* unduh.* bantuan.html keamanan.html lisensi.html privasi.html syarat.html admin.* bangun.* google.* i18n-en-situs.js i18n-en-bangun.js i18n-en-google.js )
 for f in $(grep -oE '(src|href)="[a-z0-9.-]+\.(js|css|woff2)"' build/assets/web/index.html | cut -d'"' -f2); do
   [[ -f build/assets/web/$f ]] || { echo "$f dipakai index.html tetapi tidak ikut" >&2; exit 1; }
 done

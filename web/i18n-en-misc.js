@@ -108,5 +108,11 @@ bdLang.add('en', 'misc', {
 "Sesi diputus karena FarGrip tidak dibuka lagi selama 3 menit": "Session ended because FarGrip wasn't reopened for 3 minutes",
 "Tekan Kembali sekali lagi untuk memutus remote": "Press Back again to disconnect",
 "FarGrip belum boleh memakai mikrofon HP ini. Izinkan di Setelan HP › Aplikasi › FarGrip › Izin, lalu nyalakan lagi.": "FarGrip isn't allowed to use this phone's microphone yet. Allow it in your phone's Settings › Apps › FarGrip › Permissions, then turn it on again.",
-"FarGrip belum boleh memakai kamera HP ini. Izinkan di Setelan HP › Aplikasi › FarGrip › Izin, lalu nyalakan lagi.": "FarGrip isn't allowed to use this phone's camera yet. Allow it in your phone's Settings › Apps › FarGrip › Permissions, then turn it on again."
+"FarGrip belum boleh memakai kamera HP ini. Izinkan di Setelan HP › Aplikasi › FarGrip › Izin, lalu nyalakan lagi.": "FarGrip isn't allowed to use this phone's camera yet. Allow it in your phone's Settings › Apps › FarGrip › Permissions, then turn it on again.",
+
+// ---------- masuk dengan Google ----------
+"Permintaan masuk itu sudah dipakai atau kedaluwarsa. Mulai lagi dari tombol Google.": "That sign-in was already used or has expired. Start again from the Google button.",
+"Menyalakan PC dari jauh butuh password akun, dan akunmu belum punya. Buat di menu akun, lalu masukkan di semua PC.": "Waking a PC remotely needs an account password, and your account doesn't have one yet. Create it in the account menu, then enter it on every PC.",
+"Password akun salah. Kalau lupa, pakai \"Lupa password?\" di bawah.": "Wrong account password. If you forgot it, use \"Forgot password?\" below.",
+"Sesi berakhir, silakan masuk lagi": "Your session has ended, please sign in again"
 });

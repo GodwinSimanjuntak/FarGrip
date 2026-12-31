@@ -17,6 +17,10 @@ type AcctRep struct {
 	Token string `json:"token"`
 	Error string `json:"error"`
 	Why   string `json:"why"` // sebab tokennya tidak berlaku (AcctExpired, AcctEnded); hub versi lama tidak menyebutnya
+
+	Google bool `json:"google"` // me, forgot: tersambung ke Google
+	NoPw   bool `json:"noPw"`   // me: belum punya password akun
+	Cut    bool `json:"cut"`    // forgot: Google-nya terputus oleh password baru itu
 }
 
 func TokenKey(tok string) string {

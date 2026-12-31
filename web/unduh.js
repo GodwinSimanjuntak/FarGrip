@@ -30,7 +30,7 @@
       if (teks(r.version) && files.length) return { nama: teks(r.name), versi: r.version, tgl: r.date, files, notes: daftar(r.notes) };
     } catch { /* belum ada: cara di bawah */ }
     try {
-      const v = await ambil('/api/version'), versi = teks(v && v.latest && v.latest.version);
+      const v = await ambil('/api/version'), r = v && (v.app || v.latest), versi = teks(r && r.version);
       if (versi) return { nama: '', versi, tgl: '', files: [{ kind: 'windows-installer', url: CADANGAN }], notes: [] };
     } catch { /* hub tidak menjawab */ }
     return null;

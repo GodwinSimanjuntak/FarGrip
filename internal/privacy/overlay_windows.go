@@ -8,7 +8,9 @@ package privacy
 
 import (
 	"fmt"
+	"image"
 	"log"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -17,28 +19,12 @@ import (
 
 	"fargrip/internal/agent"
 	"fargrip/internal/common"
+	"fargrip/internal/config"
 	"fargrip/internal/transfer"
 	"fargrip/internal/winapi"
 
 	"golang.org/x/sys/windows"
 )
-
-// colorref: "#RRGGBB" -> 0x00BBGGRR
-func colorref(hex string) uintptr {
-	var v uint32
-	for _, c := range hex[1:] {
-		v <<= 4
-		switch {
-		case c >= '0' && c <= '9':
-			v |= uint32(c - '0')
-		case c >= 'a' && c <= 'f':
-			v |= uint32(c-'a') + 10
-		default:
-			v |= uint32(c-'A') + 10
-		}
-	}
-	return uintptr((v&0xFF)<<16 | (v & 0xFF00) | (v >> 16 & 0xFF))
-}
 
 var (
 	OvGdi32    = windows.NewLazySystemDLL("gdi32.dll")
@@ -58,6 +44,7 @@ var (
 	ovPlace    = winapi.OvUser32.NewProc("SetCursorPos")
 	OvHotkey   = winapi.OvUser32.NewProc("RegisterHotKey")
 	ovInvalid  = winapi.OvUser32.NewProc("InvalidateRect")
+	ovSession  = windows.NewLazySystemDLL("wtsapi32.dll").NewProc("WTSRegisterSessionNotification")
 
 	ovMsgAllow = winapi.OvUser32.NewProc("ChangeWindowMessageFilterEx")
 	ovStock    = OvGdi32.NewProc("GetStockObject")
@@ -90,8 +77,10 @@ type OverlayWin struct {
 	Gen     uint64
 	Hwnd    uintptr
 	Spec    OverlaySpec // dijaga OvMu
+	next    OverlaySpec // dijaga OvMu: yang terakhir diminta; tampil begitu gambarnya jadi (ovFresh)
 	Closing atomic.Bool // ditutup host ini, bukan pintasan darurat
-	Guarded atomic.Bool // input fisik sedang diblokir
+	Guarded atomic.Bool // input fisik diblokir, kecuali selama Windows terkunci
+	locked  atomic.Bool // Windows terkunci, lihat syncGuard
 	killed  atomic.Bool // pintasan darurat sudah dikabarkan, lihat kill
 	rest    atomic.Bool // tidak ada lagi sesi di baliknya, lihat WinScreen.left
 	done    chan struct{}
@@ -179,6 +168,12 @@ func ovWndProc(hwnd, msg, wp, lp uintptr) uintptr {
 			w.syncRest()
 		}
 		return 0
+	case 0x02B1: // WM_WTSSESSION_CHANGE
+		if w != nil && (wp == 7 || wp == 8) { // WTS_SESSION_LOCK, WTS_SESSION_UNLOCK
+			w.locked.Store(wp == 7)
+			w.syncGuard()
+		}
+		return 0
 	case 0x0021: // WM_MOUSEACTIVATE
 		return 3 // MA_NOACTIVATE
 	case 0x0020: // WM_SETCURSOR: hanya selama rest, karena selain itu jendelanya tembus klik
@@ -237,8 +232,12 @@ func (w *OverlayWin) raise() {
 // syncGuard memasang penjaga input, atau mengganti caranya menurut Pengaturan. Bila blokir input dimatikan, penjaga tetap
 // mengawasi pintasan darurat: hotkey Windows sendiri tidak cukup, karena Ctrl, Alt, dan Shift yang ditahan orang di depan
 // PC bisa "dilepas" dengan input suntikan dari pengontrol.
+//
+// Selama Windows terkunci tidak ada yang ditelan: tirai layar kuncinya ada di desktop yang sama, jadi orang di depan PC tidak akan pernah
+// sampai ke kolom password-nya. Yang dilihatnya di sana hanya layar kunci.
 func (w *OverlayWin) syncGuard() {
-	watch := PrivNoGuard.Load()
+	off := PrivNoGuard.Load()
+	watch := off || w.locked.Load()
 	if w.guard != nil {
 		w.guard.St.Watch.Store(watch)
 	} else {
@@ -252,7 +251,7 @@ func (w *OverlayWin) syncGuard() {
 		}
 		w.guard = g
 	}
-	w.Guarded.Store(w.guard != nil && !watch)
+	w.Guarded.Store(w.guard != nil && !off)
 }
 
 // Left: semua sesinya sudah selesai dan layarnya tetap menyala. Klik dan sentuhan berhenti di jendelanya, tidak lagi menembus ke desktop
@@ -336,7 +335,7 @@ type ovBitmap struct { // BITMAPINFOHEADER
 func ovScene(hdc, hwnd uintptr, sp OverlaySpec, since time.Duration, now time.Time, pix []uint32) []uint32 {
 	var at OvRect
 	OvRectOf.Call(hwnd, uintptr(unsafe.Pointer(&at)))
-	o := sceneText{Title: sp.Title, Sub: sp.Sub, Day: sceneDay(now, bool(sp.EN)), Now: [3]int{now.Hour(), now.Minute(), now.Second()}}
+	o := sceneText{Title: sp.Title, Sub: sp.Sub, Day: sceneDay(now, bool(sp.EN)), Now: [3]int{now.Hour(), now.Minute(), now.Second()}, Marks: marksOf(sp)}
 	for _, m := range winapi.ListMonitors() {
 		if m.W < 1 || m.H < 1 {
 			continue
@@ -346,36 +345,98 @@ func ovScene(hdc, hwnd uintptr, sp OverlaySpec, since time.Duration, now time.Ti
 			pix = make([]uint32, gw*gh)
 		}
 		drawScene(pix, sp.Scene, gw, gh, int(since.Milliseconds()), o)
-		bmp := ovBitmap{Size: uint32(unsafe.Sizeof(ovBitmap{})), W: int32(gw), H: -int32(gh), Planes: 1, Bits: 32} // tinggi minus: baris atas lebih dulu
 		x, y := m.X-at.L, m.Y-at.T
-		saved, _, _ := ovSaveDC.Call(hdc)
-		ovClip.Call(hdc, uintptr(x), uintptr(y), uintptr(x+m.W), uintptr(y+m.H)) // titik terakhirnya bisa melewati tepi monitor
-		ovScale.Call(hdc, 3)                                                     // COLORONCOLOR
-		r, _, err := ovStretch.Call(hdc, uintptr(x), uintptr(y), uintptr(gw*z), uintptr(gh*z), 0, 0, uintptr(gw), uintptr(gh),
-			uintptr(unsafe.Pointer(&pix[0])), uintptr(unsafe.Pointer(&bmp)), 0, 0x00CC0020) // DIB_RGB_COLORS, SRCCOPY
-		ovUndoDC.Call(hdc, saved)
-		if int32(r) <= 0 {
-			ovSceneLog.Do(func() { log.Printf("layar privasi: pemandangannya tidak bisa digambar (%v), diganti yang diam", err) })
+		if !ovBlit(hdc, OvRect{x, y, x + m.W, y + m.H}, pix, gw, gh, z) {
 			return nil
 		}
 	}
 	return pix
 }
 
+// ovBlit menaruh gambar p (w x h titik) di rc, tiap titik z x z piksel, mulai dari pojok kiri atasnya.
+func ovBlit(hdc uintptr, rc OvRect, p []uint32, w, h, z int) bool {
+	bmp := ovBitmap{Size: uint32(unsafe.Sizeof(ovBitmap{})), W: int32(w), H: -int32(h), Planes: 1, Bits: 32} // tinggi minus: baris atas lebih dulu
+	saved, _, _ := ovSaveDC.Call(hdc)
+	ovClip.Call(hdc, uintptr(rc.L), uintptr(rc.T), uintptr(rc.R), uintptr(rc.B)) // titik terakhirnya bisa melewati tepi monitor
+	ovScale.Call(hdc, 3)                                                         // COLORONCOLOR
+	r, _, err := ovStretch.Call(hdc, uintptr(rc.L), uintptr(rc.T), uintptr(w*z), uintptr(h*z), 0, 0, uintptr(w), uintptr(h),
+		uintptr(unsafe.Pointer(&p[0])), uintptr(unsafe.Pointer(&bmp)), 0, 0x00CC0020) // DIB_RGB_COLORS, SRCCOPY
+	ovUndoDC.Call(hdc, saved)
+	if int32(r) <= 0 {
+		ovSceneLog.Do(func() {
+			log.Printf("layar privasi: gambarnya ditolak Windows (%v), diganti warna dan tulisannya saja", err)
+		})
+		return false
+	}
+	return true
+}
+
+// ovSizes = ukuran tiap monitor.
+func ovSizes() (list []image.Point) {
+	for _, m := range winapi.ListMonitors() {
+		list = append(list, image.Pt(int(m.W), int(m.H)))
+	}
+	return list
+}
+
+// ovFresh menyusun gambar sp di belakang, lalu menampilkannya bila sp masih yang terakhir diminta. always = digambar ulang walau tidak ada yang disusun.
+func ovFresh(sp OverlaySpec, always bool) {
+	defer common.Guard("layar privasi")
+	wanted := func() bool {
+		OvMu.Lock()
+		defer OvMu.Unlock()
+		return OvCur != nil && OvCur.next == sp
+	}
+	made := frames.build(sp, ovSizes(), wanted)
+	OvMu.Lock()
+	w := OvCur
+	show := w != nil && w.next == sp && (made || always || w.Spec != sp)
+	if show {
+		w.Spec = sp
+	}
+	OvMu.Unlock()
+	if show {
+		winapi.ProcPostMessage.Call(w.Hwnd, OvMsgSpec, 0, 0)
+	}
+}
+
 // ovDraw menggambar isi overlay yang diam di tiap monitor, supaya teksnya tidak terpotong di perbatasan dua monitor.
 func ovDraw(hdc, hwnd uintptr, sp OverlaySpec) {
-	var rc, at OvRect
-	ovClient.Call(hwnd, uintptr(unsafe.Pointer(&rc)))
+	var win, at OvRect
+	ovClient.Call(hwnd, uintptr(unsafe.Pointer(&win)))
 	OvRectOf.Call(hwnd, uintptr(unsafe.Pointer(&at)))
-	br, _, _ := ovStock.Call(18) // DC_BRUSH: selalu ada, juga bila objek GDI proses ini habis; tidak dihapus
-	ovDcBrush.Call(hdc, colorref(sp.BG))
-	ovFill.Call(hdc, uintptr(unsafe.Pointer(&rc)), br)
-	if sp.plain() {
-		return
+	fill := func(rc OvRect) {
+		br, _, _ := ovStock.Call(18) // DC_BRUSH: selalu ada, juga bila objek GDI proses ini habis; tidak dihapus
+		ovDcBrush.Call(hdc, colorref(sp.BG))
+		ovFill.Call(hdc, uintptr(unsafe.Pointer(&rc)), br)
+	}
+	own, late := sp.framed(), false
+	if !own {
+		fill(win)
+		if sp.plain() {
+			return
+		}
 	}
 	for _, m := range winapi.ListMonitors() {
 		x, y := m.X-at.L, m.Y-at.T
-		ovDrawText(hdc, OvRect{x, y, x + m.W, y + m.H}, sp)
+		rc := OvRect{x, y, x + m.W, y + m.H}
+		if own {
+			p, said, wait := frames.get(sp, int(m.W), int(m.H))
+			late = late || wait
+			drawn := p != nil && ovBlit(hdc, rc, p, int(m.W), int(m.H), 1)
+			if drawn && said {
+				continue
+			}
+			if !drawn { // berkasnya masih di jalan, atau gambarnya belum disusun: warna dan tulisannya dulu
+				fill(rc)
+			}
+		}
+		ovDrawText(hdc, rc, sp)
+	}
+	if late {
+		go ovFresh(sp, false)
+	} else if own {
+		frames.shown(sp)
 	}
 }
 
@@ -512,21 +573,30 @@ func (s WinScreen) Show(sp OverlaySpec) (gen uint64, guard bool, err error) {
 	return gen, guard, err
 }
 
+// Redraw: gambar yang disebut isinya baru sampai.
+func (WinScreen) Redraw(sp OverlaySpec) { go ovFresh(sp, true) }
+
 // cover memasang jendelanya, atau mengganti isinya.
 func (WinScreen) cover(sp OverlaySpec) (gen uint64, guard bool, err error) {
 	if !sp.Valid() {
 		return 0, false, ErrPrivSpec
 	}
+	later := slices.ContainsFunc(ovSizes(), func(at image.Point) bool { _, _, late := frames.get(sp, at.X, at.Y); return late })
 	OvMu.Lock()
 	w := OvCur
 	if w != nil {
-		w.Spec = sp
+		if w.next = sp; !later { // selain itu yang lama tetap menutupi layarnya sampai gambar barunya jadi
+			w.Spec = sp
+		}
 	}
 	OvMu.Unlock()
 	if w != nil {
 		if !w.Closing.Load() {
 			// jendela yang sama digambar ulang: desktop tidak pernah terlihat di antara dua preset
 			if r, _, _ := winapi.ProcPostMessage.Call(w.Hwnd, OvMsgSpec, 0, 0); r != 0 {
+				if later {
+					go ovFresh(sp, false)
+				}
 				return w.Gen, w.Guarded.Load(), nil
 			}
 		}
@@ -536,7 +606,7 @@ func (WinScreen) cover(sp OverlaySpec) (gen uint64, guard bool, err error) {
 		}
 	}
 	ovGen++
-	w = &OverlayWin{Gen: ovGen, Spec: sp, done: make(chan struct{})}
+	w = &OverlayWin{Gen: ovGen, Spec: sp, next: sp, done: make(chan struct{})} // gambarnya menyusul (ovDraw): layarnya ditutup dulu
 	res := make(chan error, 1)
 	go w.run(res)
 	if err := <-res; err != nil {
@@ -610,6 +680,7 @@ func (w *OverlayWin) run(res chan error) {
 			w.guard.linger(w.kill)
 		}
 	}
+	frames.drop()
 	w.forget()
 }
 
@@ -670,6 +741,8 @@ func (w *OverlayWin) create() error {
 	}
 	hk, _, _ := OvHotkey.Call(hwnd, 1, 0x4000|0x0001|0x0002|0x0004, 0x7B) // Ctrl+Alt+Shift+F12, tanpa pengulangan
 	w.Hotkey = hk != 0
+	ovSession.Call(hwnd, 0) // NOTIFY_FOR_THIS_SESSION; dilepas Windows bersama jendelanya
+	w.locked.Store(config.SessionLocked(agent.OwnSession()))
 	w.syncGuard()
 	if err := privEscapeErr(w.Hotkey, w.guard != nil); err != nil {
 		return err
@@ -688,7 +761,7 @@ func InputHeld() bool {
 	OvMu.Lock()
 	w := OvCur
 	OvMu.Unlock()
-	if w == nil || !w.Guarded.Load() {
+	if w == nil || !w.Guarded.Load() || w.locked.Load() {
 		return false
 	}
 	_, free := agent.ForegroundBlocked()

@@ -1231,6 +1231,7 @@ function onCtrl(m) {
     case 'privacy': return onPrivacy(m);
     case 'privmon': return onPrivMon(m);
     case 'privsetup': return onPrivSetup(m);
+    case 'privpic': return onPrivPic(m);
     case 'secure':
       $('#secureText').textContent = {
         none: tr('Layanan FarGrip belum dipasang di PC itu, jadi layar ini tidak bisa ditampilkan. Selesaikan dulu langsung di PC itu, lalu pasang layanannya sekali di sana (tombol Pasang pada pemberitahuan layanan di dasbornya).'),
@@ -1916,30 +1917,43 @@ const PRIV = [
   { id: 'update', scene: 'update', name: tr('Pembaruan'), bg: '#0F6CC8', fg: '#FFFFFF', title: tr('Sedang mengerjakan pembaruan'), sub: tr('Selesai 30%. Jangan matikan komputer Anda.') },
   { id: 'white', name: tr('Putih'), bg: '#FFFFFF', fg: '#222222', title: '', sub: '' },
 ];
-const privOf = (id) => PRIV.find((p) => p.id === id);
+// privOf = preset id beserta ubahan orangnya (overlay.js): said = teksnya diganti, own = overlay buatan sendiri
+function privOf(id) {
+  const p = PRIV.find((x) => x.id === id), t = p && Overlay.text(id);
+  return t ? { ...p, ...t, said: true } : p || Overlay.get(id);
+}
+const privEdits = (p) => !!p && !!(p.own || p.scene || p.id === 'white'); // yang bisa disesuaikan: "Gelapkan layar" dan "Matikan layar" sengaja tanpa tulisan
 // preset yang dipakai tombol fungsinya: yang terakhir dipakai. Simpanan yang presetnya sudah tidak ada jatuh ke layar privasi biasa.
 const privPick = () => (privOf(ccGet().privLast) || privOf('privacy')).id;
+// untuk Pratinjau dan Sesuaikan: yang tampil di PC itu (atau baru diminta), dan bila tidak ada yang terakhir dipakai
+const privAim = () => { const id = S.privBusy || S.priv || 'none'; return privOf(id === 'none' ? privPick() : id); };
 
-// privFace = gambar preset p: kartu kecil, atau (big) sebesar layar ini, sama dengan yang tampil di PC itu (sceneGrid di pemandangan.go)
-function privFace(p, big) {
-  const c = document.createElement(p.scene ? 'canvas' : 'div'), d = big ? devicePixelRatio : 1, W = big ? innerWidth * d : 192, H = big ? innerHeight * d : 108;
-  c.className = 'pf';
-  if (!p.scene) {
+// privFace = gambar preset p: kartu kecil, atau seperti di monitor w x h piksel, sama dengan yang tampil di PC itu (sceneGrid di pemandangan.go).
+// fine = lebarnya mengikuti halaman: tiap titiknya dibesarkan utuh dulu, supaya goresan hurufnya tetap sama tebal sesudah dikecilkan lagi
+function privFace(p, w, h, fine) {
+  const big = !!w, own = p.own || !p.scene && !!(p.title + p.sub).trim(), c = document.createElement(p.scene || own ? 'canvas' : 'div');
+  c.className = 'pf'; c.classList.toggle('fine', own || !!fine);
+  if (big) c.textContent = [p.title, p.sub].join('\n'); else c.setAttribute('aria-hidden', 'true');
+  if (own) {
+    const k = big ? Math.min(1, 1920 / w) : 1;
+    c.width = big ? w * k : 384; c.height = big ? h * k : 216;
+    Overlay.show(c, p);
+  }
+  if (own || !p.scene) {
     c.style.background = p.bg;
     if (p.dark && !big) c.append(svgIcon('s-power'));
     return c;
   }
-  const z = big ? Math.max(1, Math.floor(Math.min(W / 480, H / 270))) : 1;
-  c.width = Math.ceil(W / z); c.height = Math.ceil(H / z); c.dataset.scene = p.scene;
-  if (big) {
-    c.style.width = c.width * z / d + 'px'; c.style.height = c.height * z / d + 'px';
-    c.textContent = [p.title, p.sub].join('\n');
-  } else c.setAttribute('aria-hidden', 'true');
+  const z = big ? Math.max(1, Math.floor(Math.min(w / 480, h / 270))) : 1, said = p.said ? Overlay.say(p) : p;
+  const dots = fine ? document.createElement('canvas') : c;
+  dots.width = big ? Math.ceil(w / z) : 192; dots.height = big ? Math.ceil(h / z) : 108; c.dot = z; c.dataset.scene = p.scene;
+  if (fine) { c.width = dots.width * 3; c.height = dots.height * 3; }
   c.privDraw = (now, still) => {
     const at = new Date(), day = at.toLocaleDateString(bdLang.lang === 'en' ? 'en-GB' : 'id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
     if (!c.t0) c.t0 = now - (big ? 0 : Pemandangan.STILL); // di kartu, yang berpersen langsung tampil sudah jalan setengahnya
     c.last = now;
-    Pemandangan.paint(c, p.scene, still ? Pemandangan.STILL : Math.round(now - c.t0), { title: p.title, sub: p.sub, day, now: [at.getHours(), at.getMinutes(), at.getSeconds()], mini: !big });
+    Pemandangan.paint(dots, p.scene, still ? Pemandangan.STILL : Math.round(now - c.t0), { title: said.title, sub: said.sub, marks: said.marks, day, now: [at.getHours(), at.getMinutes(), at.getSeconds()], mini: !big });
+    if (fine) { const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(dots, 0, 0, c.width, c.height); }
   };
   return c;
 }
@@ -1951,7 +1965,8 @@ let privRaf = 0, privClock = 0, privTurn = 0, privRest = 0;
 function privMove() {
   cancelAnimationFrame(privRaf);
   clearTimeout(privClock);
-  const big = $('#privPreview'), list = !big.hidden ? big.querySelectorAll('canvas') : $('#secModal').hidden ? [] : $('#privGrid').querySelectorAll('canvas[data-scene]');
+  const big = $('#privPreview'), from = !big.hidden ? big : $('#secModal').hidden ? null : OV ? $('#ovView') : $('#privGrid');
+  const list = from ? from.querySelectorAll('canvas[data-scene]') : [];
   if (!list.length) return;
   const still = privCalm.matches || !!ccGet().still, now = performance.now(), clocks = [...list].filter((c) => c.dataset.scene === 'jam');
   if ([...list].some((c) => c.still !== still)) list.forEach((c) => { c.still = still; c.privDraw(now, still); });
@@ -1959,7 +1974,7 @@ function privMove() {
   else if (now >= privRest) {
     for (let i = 0; i < list.length && performance.now() - now < 4; i++) {
       const c = list[privTurn++ % list.length];
-      if (now - c.last >= 66) c.privDraw(now);
+      if (now - c.last >= (list.length > 1 ? 66 : 33)) c.privDraw(now); // pratinjaunya secepat di PC itu (sceneEvery)
     }
     privRest = now + 6 * (performance.now() - now);
   }
@@ -1985,21 +2000,28 @@ function renderPriv() {
     : after ? tr('Siapa pun yang mengetik atau mengklik di PC remote membukanya. Kalau PC-nya juga dikunci, yang muncul layar kunci Windows.') : '';
   $('#privStill').checked = !!ccGet().still;
   const g = $('#privGrid');
-  if (!g.children.length) {
-    for (const p of [{ id: 'none', name: tr('Tidak ada') }, ...PRIV]) {
-      const b = document.createElement('button'), pic = document.createElement('span'), nm = document.createElement('span');
-      b.type = 'button'; b.className = 'priv-card'; b.dataset.id = p.id; b.title = p.tip || ''; b.setAttribute('role', 'option');
-      pic.className = 'pic'; pic.append(p.id === 'none' ? privSelf() : privFace(p)); nm.className = 'nm'; nm.textContent = p.name;
-      b.append(pic, nm);
-      b.onclick = () => { $('#privErr').textContent = ''; privSend(p.id !== 'none', p.id); };
-      g.append(b);
-    }
-  }
+  if (!g.children.length) privCards();
   const sel = S.privBusy || cur || 'none'; // yang baru diklik langsung bertanda; jawaban PC itu yang menentukan
   g.querySelectorAll('.priv-card').forEach((b) => {
     b.classList.toggle('sel', b.dataset.id === sel);
     b.setAttribute('aria-selected', String(b.dataset.id === sel));
   });
+  $('#privEdit').disabled = !privEdits(privAim());
+  $('#privEdit').title = $('#privEdit').disabled ? tr('Pilih overlay-nya dulu') : '';
+  if (OV) ovButtons();
+}
+// Kartunya: yang tanpa gambar, yang buatan sendiri, lalu yang bawaan. Disusun lagi sesudah orangnya mengubah overlay buatannya.
+function privCards() {
+  const g = $('#privGrid'), mine = Overlay.own().map((p) => ({ ...p, name: p.title.trim() || tr('Buatan sendiri') }));
+  g.textContent = '';
+  for (const p of [{ id: 'none', name: tr('Tidak ada') }, ...PRIV.slice(0, 2), ...(mine.length < Overlay.MAX ? [{ id: 'new', name: tr('Buat sendiri') }] : []), ...mine, ...PRIV.slice(2)]) {
+    const b = document.createElement('button'), pic = document.createElement('span'), nm = document.createElement('span');
+    b.type = 'button'; b.className = 'priv-card'; b.dataset.id = p.id; b.title = p.tip || (p.own ? p.name : ''); b.setAttribute('role', 'option');
+    pic.className = 'pic'; pic.append(p.id === 'none' ? privSelf() : p.id === 'new' ? svgIcon('i-plus') : privFace(p)); nm.className = 'nm'; nm.textContent = p.name;
+    b.append(pic, nm);
+    b.onclick = () => { $('#privErr').textContent = ''; if (p.id === 'new') ovNew(); else privSend(p.id !== 'none', p.id); };
+    g.append(b);
+  }
 }
 
 // "Tidak ada": desktop PC itu apa adanya, dari gambar sesinya (privSnap)
@@ -2015,10 +2037,10 @@ function privSnap() {
 }
 // sesi berakhir: jendela Keamanan tertutup, dan gambar desktop PC itu tidak tertinggal di sini
 function privForget() {
+  privPreview(false);
+  secClose(); // bisa memasang gambar itu lagi, jadi dihapus sesudahnya
   const c = $('#privGrid .self canvas');
   if (c) c.getContext('2d').clearRect(0, 0, c.width, c.height);
-  privPreview(false);
-  secClose();
 }
 
 // host lama dan host SYSTEM tidak punya semua fitur Keamanan: beri tahu sebabnya, jangan diam saja
@@ -2042,6 +2064,8 @@ function hostCan(cap) {
   return false;
 }
 // S.privWant = preset yang diminta orangnya; bertahan saat menyambung ulang. S.priv = yang benar-benar tampil di PC itu.
+// S.privTheirs = yang tampil di sana dipasang perangkat lain dan isinya lain dari yang di sini (teks overlay yang sama bisa diganti di tiap perangkat):
+// isinya dibiarkan sampai orangnya memilih kartu atau "Pakai" di sini. S.privStale = overlay yang ubahannya belum dikirim.
 // Kode acak ini mengenalkan jendela sesi ini ke PC itu setelah menyambung ulang; PC versi lama mengabaikannya.
 const privOwner = () => S.privOwner || (S.privOwner = [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, '0')).join(''));
 function privPost(o) {
@@ -2053,6 +2077,8 @@ function privPost(o) {
 //   last   menyala waktu PC itu terakhir ditinggal
 //   kept   masih menyala dari sesi sebelumnya, dan sesi ini yang memegangnya sekarang
 //   keep   hanya pilihan "Setelah sesi selesai" atau "Jangan putar animasi" yang berganti
+//   edit   overlay yang sedang tampil diubah di sini (Sesuaikan)
+//   fill   gambar overlay yang baru diminta sudah jadi: layarnya sudah ditutup lebih dulu dengan warna dan tulisannya
 // spec.lang ('id' / 'en') = bahasa teksnya, supaya PC itu menulis petunjuk pintasannya dalam bahasa yang sama; host lama
 // mengabaikannya
 function privSend(on, id, why) {
@@ -2062,33 +2088,92 @@ function privSend(on, id, why) {
     return toast(tr('Mode privasi tidak menyala lagi: tidak tersedia di sambungan yang baru. Layar PC itu bisa terlihat orang di sana.'), null, null, 9000);
   }
   if (on && !hostCan('privacy')) return;
-  const p = privOf(id);
+  const own = hostHas('privown'), p = privOf(id) || (why && own ? { id, bg: '#000000', fg: '#FFFFFF', title: '', sub: '', far: true } : null); // far = overlay buatan sendiri di perangkat lain
   if (on && !p) return;
+  if (!on || !why || why === 'last' || why === 'edit') S.privTheirs = false;
   S.privPending = S.privWant = on ? id : '';
   S.privBusy = on ? id : 'none';
-  S.privWhy = why || '';
+  if (why !== 'fill') S.privWhy = why || '';
   if (why !== 'keep') S.privMon = null;
   clearTimeout(S.privT);
-  S.privT = setTimeout(() => {
-    S.privBusy = '';
-    renderPriv();
-    toast(tr('PC remote tidak menjawab perintah privasi. Pastikan FarGrip di sana versi terbaru.'), null, null, 6000);
-  }, 5000);
-  privPost(on ? { on: true, spec: { bg: p.bg, fg: p.fg, title: p.title, sub: p.sub, mono: !!p.mono, scene: p.scene, still: (!!p.scene && !!ccGet().still) || undefined, dark: p.dark, lang: bdLang.lang, id: p.id, keep: !!S.privKeep, touch: privAfter() === 'touch' || undefined }, ...(why ? { again: true } : {}) } : { on: false });
+  const turn = ++privAsks, ch = S.ch.ctrl, same = on && (!!p.far || !!S.privTheirs), late = () => turn !== privAsks || ch !== S.ch.ctrl || S.privWant !== (on ? id : ''); // sudah diganti, dimatikan, atau sambungannya sudah lain
+  const go = (art) => { // art = yang digambar di sini untuk overlay ini (Overlay.art)
+    if (late()) return;
+    S.privT = setTimeout(() => {
+      S.privBusy = '';
+      renderPriv();
+      toast(tr('PC remote tidak menjawab perintah privasi. Pastikan FarGrip di sana versi terbaru.'), null, null, 6000);
+    }, 5000);
+    S.privArt = art;
+    privKeep(art);
+    if (!on) return privPost({ on: false });
+    if (art || !wait) S.privStale = '';
+    const ask = { on: true, spec: { bg: p.bg, fg: p.fg, title: p.title, sub: p.sub, mono: !!p.mono, scene: p.scene, still: (!!p.scene && !!ccGet().still) || undefined, dark: p.dark, lang: bdLang.lang, id: p.id, keep: !!S.privKeep, touch: privAfter() === 'touch' || undefined, whole: !!p.whole || undefined } };
+    if (art) Object.assign(ask.spec, art[own ? 'spec' : 'old']);
+    if (why && why !== 'edit') ask.again = true;
+    if (same) ask.same = true;
+    privPost(ask);
+  };
+  const art = on && !same ? Overlay.art(p) : null, wait = !!art && !!art.then;
+  if (why === 'edit' && own && S.priv === id) { // berkasnya lebih dulu, supaya layar di sana langsung berganti ke yang sudah jadi
+    Promise.resolve(art).then((a) => a && privShip(a).then(() => a)).then(go, () => go(null));
+  } else if (wait && (why === 'again' || why === 'kept' || S.priv === id)) art.then(go, () => go(null)); // layarnya masih tertutup overlay itu juga
+  else {
+    go(wait ? null : art); // ditutup sekarang juga; gambarnya menyusul
+    if (wait && own) art.then(() => { if (!late()) privSend(true, id, 'fill'); }, () => { /* tinggal warna dan tulisannya */ });
+  }
   renderPriv();
+}
+let privAsks = 0;
+
+// Berkas overlay yang diubah di sini dikirim terpisah dan berpotong-potong, satu per satu, selama masih dipakai overlay yang diminta (want). Yang sedang
+// dikirim tidak dimulai lagi dari awal walau teksnya berganti terus. got: nama → false selagi dikirim, true sesudah PC itu mengaku menerimanya.
+let privLine = { ch: null, want: new Map(), got: new Map(), end: Promise.resolve() };
+function privKeep(art) {
+  if (privLine.ch !== S.ch.ctrl) privLine = { ch: S.ch.ctrl, want: null, got: new Map(), end: Promise.resolve() };
+  privLine.want = art ? art.files : new Map();
+}
+// need = yang disebut PC itu belum ada di sana; tanpa itu semua yang belum pernah dikirim
+function privShip(art, need) {
+  privKeep(art);
+  const l = privLine, c = l.ch;
+  for (const id of need || art.files.keys()) {
+    const b = art.files.get(id), was = l.got.get(id);
+    if (!b || was === false || was && !need) continue; // sedang dikirim, atau sudah sampai
+    l.got.set(id, false);
+    l.end = l.end.then(async () => {
+      for (let i = 0, n = Math.ceil(b.length / CLIP_CHUNK); i < n; i++) {
+        while (c.readyState === 'open' && c.bufferedAmount > 256 * 1024 && l.want.has(id)) await new Promise((r) => setTimeout(r, 10));
+        if (c.readyState !== 'open' || !l.want.has(id)) return l.got.delete(id);
+        c.send(JSON.stringify({ t: 'privpic', id, i, n, d: bytesToB64(b.subarray(i * CLIP_CHUNK, (i + 1) * CLIP_CHUNK)) }));
+      }
+    }).catch(() => l.got.delete(id)); // kanalnya tertutup di tengah jalan
+  }
+  return l.end;
+}
+function onPrivPic(m) {
+  if (m.ok) privLine.got.set(m.id, true); else privLine.got.delete(m.id);
+  if (!m.ok) toast(tr('Gambar overlay tidak bisa dipasang di PC remote: {why}', { why: trHost(m.err) || tr('PC itu tidak menyebut sebabnya') }), null, null, 7000);
 }
 // privStart: layar privasi di awal sambungan. m = info dari PC itu, c = yang diingat tentang PC itu.
 function privStart(m, c) {
   if (S.privWant) return privSend(true, S.privWant, 'again'); // tersambung ulang: PC itu menahan layarnya tertutup 30 detik
   if (m.viewOnly) return;
   if (m.kept) { // dibiarkan menyala oleh sesi sebelumnya, bisa dari perangkat lain
+    const p = privOf(m.kept), t = m.keptText || ['', ''];
     S.privKeep = m.keptTouch ? 'touch' : true;
-    const mine = !S.viewOnly && !!privOf(m.kept); // selain itu hanya melihat, atau presetnya belum dikenal di sini: tetap dipegang PC itu sendiri
+    const mine = !S.viewOnly && (!!p || hostHas('privown')); // selain itu hanya melihat, atau presetnya belum dikenal di sini: tetap dipegang PC itu sendiri
+    const say = p && p.said ? Overlay.say(p) : p;
+    S.privTheirs = hostHas('privown') && !(p && p.own) && (!say || say.title !== t[0] || say.sub !== t[1]);
     if (!mine) S.priv = m.kept;
     renderPriv();
     return mine && privSend(true, m.kept, 'kept');
   }
-  if (!privOf(c.priv) || S.viewOnly) return;
+  if (!c.priv || S.viewOnly) return;
+  if (!privOf(c.priv)) { // overlay buatan sendiri yang sudah dihapus, atau hanya diingat tab yang lalu: layarnya tetap ditutup, dengan yang hitam
+    if (!c.priv.startsWith('own-')) return;
+    c = { ...c, priv: 'black' };
+  }
   if ((m.privOff || 0) > (c.at || 0)) return pcSet({ priv: '' }); // sejak itu dimatikan dari perangkat lain
   if ((m.privStop || 0) > (c.at || 0)) { // atau dengan pintasan darurat di sana: jangan menyala lagi tanpa diminta
     pcSet({ priv: '' });
@@ -2112,10 +2197,13 @@ function onPrivacy(m) {
     S.priv = old ? 'black' : S.privPending;
     ccSet({ privLast: S.privPending });
     pcSet({ priv: S.privPending, keep: S.privKeep || false, at: m.at || 0 });
+    const p = privOf(S.priv) || {}, art = S.privArt, mine = !old && !hostHas('privown') && (p.own ? p.pic || p.size || p.pos : art && (art.files.size || ['jam', 'logo'].includes(p.id))); // yang digambar di sini tidak sampai
+    if (m.need && art) privShip(art, m.need);
     const odd = [ // yang berjalan seperti biasa cukup terlihat di lencananya
       !m.clicks ? tr('Selama overlay tampil, klik dan scroll dari sini belum sampai; keyboard tetap jalan.') // host versi lama: jendela overlay-nya menelannya
         : !m.guard && tr('Keyboard dan mouse di sana tidak diblokir.'),
       old && tr('Monitornya belum bisa dimatikan: FarGrip di sana versi lama. Perbarui dulu.'),
+      mine && tr('Ubahanmu tidak tampil seutuhnya: FarGrip di sana versi lama. Perbarui dulu.'),
     ].filter(Boolean);
     if (odd.length && !S.privWhy) toast([S.priv === 'black' || S.priv === 'off' ? tr('Layar PC remote digelapkan.') : tr('Overlay privasi aktif di PC remote.'), ...odd].join(' '), null, null, 7000);
     if (S.priv === 'off' && S.privMon) privMonTell(); // hasilnya sampai lebih dulu
@@ -2171,7 +2259,8 @@ function setPrivAfter(v) {
   else if (v !== privAfter() && (!v || hostCan(v === 'touch' ? 'privtouch' : 'privkeep'))) {
     S.privKeep = v === 'touch' ? 'touch' : !!v;
     pcSet({ keep: S.privKeep });
-    if (privOf(S.priv)) privSend(true, S.priv, 'keep');
+    const id = S.privWant || S.priv; // juga yang belum dijawab PC itu
+    if (id && (privOf(id) || hostHas('privown'))) privSend(true, id, S.privStale === id ? 'edit' : 'keep');
   }
   renderPriv(); // juga bila ditolak: pilihannya kembali
 }
@@ -2180,7 +2269,7 @@ $('#privStill').onchange = (e) => { // "Jangan putar animasi", untuk semua PC
   ccSet({ still: e.target.checked });
   privMove();
   const p = privOf(S.priv);
-  if (p && p.scene && !S.viewOnly) privSend(true, S.priv, 'keep');
+  if (p && p.scene && !S.viewOnly) privSend(true, S.priv, S.privStale === S.priv ? 'edit' : 'keep');
 };
 $('#bSec').onclick = () => {
   ccClose();
@@ -2194,6 +2283,7 @@ $('#bSec').onclick = () => {
 };
 function secClose() {
   if ($('#secModal').hidden) return;
+  if (OV) ovClose();
   $('#secModal').hidden = true;
   if (S.connected) postCapture();
   stage.focus();
@@ -2207,16 +2297,136 @@ function privPreview(show) {
   clearTimeout(privPrevT);
   v.hidden = !show;
   if (!show) return privMove(); // kartu di dialognya jalan lagi
-  v.innerHTML = '';
-  v.append(privFace(privOf(S.priv) || privOf(privPick()), true));
+  const d = devicePixelRatio, c = privFace(OV || privAim() || privOf(privPick()), innerWidth * d, innerHeight * d);
+  if (c.dot) { c.style.width = c.width * c.dot / d + 'px'; c.style.height = c.height * c.dot / d + 'px'; }
+  v.replaceChildren(c);
   privMove();
   privPrevT = setTimeout(() => privPreview(false), 10000);
 }
-$('#privPrev').onclick = () => privPreview(true);
+$('#privPrev').onclick = $('#ovFull').onclick = () => privPreview(true);
 $('#privPreview').onclick = () => privPreview(false);
+
+// ---------------- Sesuaikan (Keamanan) ----------------
+// OV = overlay yang sedang diubah, null bila editornya tertutup. Tiap perubahan langsung tersimpan, dan langsung tampil di PC itu bila overlay ini
+// yang sedang tampil di sana.
+let OV = null, ovPush = 0;
+$('#privEdit').onclick = () => ovOpen(privAim());
+function ovNew() { // tersimpan begitu ada yang diubah atau dipakai
+  ovOpen({ id: 'own-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), own: true, title: '', sub: '', bg: '#14213D', fg: '#FFFFFF', size: '', pos: '' });
+}
+function ovOpen(p) {
+  if (!privEdits(p)) return;
+  OV = { ...p };
+  $('#secMain').hidden = $('#secTitle').hidden = true;
+  $('#ovEdit').hidden = $('#ovName').hidden = $('#ovBack').hidden = false;
+  $('#ovName').textContent = p.own ? tr('Overlay buatanmu') : p.name;
+  $('#ovTitleRow').hidden = p.scene === 'terminal'; // isinya hanya baris-baris yang diketik
+  $('#ovSubName').textContent = p.scene === 'terminal' ? tr('Teks') : tr('Teks kecil');
+  $('#ovSub').rows = p.scene === 'terminal' ? 6 : 2;
+  $('#ovOwn').hidden = !p.own;
+  $('#ovView').textContent = $('#ovErr').textContent = '';
+  for (const [el, k] of OV_FIELDS) $(el).value = OV[k] || '';
+  ovShow();
+  $('#ovEdit').scrollTop = 0;
+  if (!matchMedia('(pointer: coarse)').matches) (p.scene === 'terminal' ? $('#ovSub') : $('#ovTitle')).focus(); // di HP keyboard layarnya langsung menutupi pratinjaunya
+}
+const OV_FIELDS = [['#ovTitle', 'title'], ['#ovSub', 'sub'], ['#ovFit', 'whole'], ['#ovBg', 'bg'], ['#ovFg', 'fg'], ['#ovSize', 'size'], ['#ovPos', 'pos']];
+for (const [el, k] of OV_FIELDS) $(el).addEventListener('input', (e) => ovSet({ [k]: e.target.value }));
+function ovSet(patch) {
+  Object.assign(OV, patch);
+  if (OV.own) Overlay.put(OV);
+  else {
+    const p = PRIV.find((x) => x.id === OV.id);
+    OV.said = OV.title !== p.title || OV.sub !== p.sub;
+    Overlay.setText(OV.id, OV.said ? { title: OV.title, sub: OV.sub } : null);
+  }
+  ovShow();
+  clearTimeout(ovPush);
+  if (S.privWant !== OV.id || S.privTheirs) return;
+  S.privStale = OV.id;
+  ovPush = setTimeout(ovSend, 500, OV.id);
+}
+function ovSend(id) { // overlay id baru diubah; tidak menyalakannya lagi bila baru saja dimatikan (privWant), dan tidak mengganti yang dari perangkat lain
+  clearTimeout(ovPush); ovPush = 0;
+  if (S.connected && !S.viewOnly && S.privWant === id && !S.privTheirs) privSend(true, id, 'edit');
+}
+// pratinjaunya di monitor PC itu yang sedang dilihat, dengan gerak yang tidak mulai dari awal tiap kali satu huruf diketik
+function ovShow() {
+  const m = ((S.info && S.info.monitors) || [])[(S.settings && S.settings.monitor) || 0] || { W: 1920, H: 1080 };
+  const v = $('#ovView'), was = v.firstChild, c = privFace(OV, m.W, m.H, true);
+  c.t0 = was ? was.t0 : performance.now() - Pemandangan.STILL;
+  v.classList.toggle('tall', m.H > m.W);
+  v.replaceChildren(c);
+  privMove();
+  ovButtons();
+}
+const ovOn = () => (S.privBusy || S.priv) === OV.id && !S.privTheirs; // yang sedang diubah inilah yang tampil di PC itu
+function ovButtons() {
+  const on = ovOn();
+  $('#ovReset').hidden = !OV.said;
+  $('#ovPick').textContent = $('#ovPick').disabled ? tr('Menyiapkan…') : OV.pic ? tr('Ganti gambar') : tr('Pilih gambar');
+  $('#ovPicDel').hidden = $('#ovFitRow').hidden = !OV.pic;
+  $('#ovLive').textContent = on ? tr('Tampil di PC remote') : '';
+  $('#ovUse').textContent = on || S.viewOnly ? tr('Selesai') : tr('Pakai');
+  $('#ovDel').hidden = !OV.own || !Overlay.get(OV.id);
+}
+function ovClose() {
+  const id = OV.id;
+  if (ovPush) ovSend(id);
+  OV = null;
+  $('#ovEdit').hidden = $('#ovName').hidden = $('#ovBack').hidden = true;
+  $('#secMain').hidden = $('#secTitle').hidden = false;
+  privCards();
+  renderPriv();
+  privSnap(); privMove();
+  ($(`#privGrid [data-id="${id}"]`) || $('#privGrid .sel') || $('#privGrid .priv-card')).focus();
+}
+$('#ovBack').onclick = ovClose;
+$('#ovUse').onclick = () => {
+  const p = OV, use = !ovOn() && !S.viewOnly;
+  if (use && p.own) Overlay.put(p);
+  ovClose();
+  if (use) { $('#privErr').textContent = ''; privSend(true, p.id); }
+};
+$('#ovReset').onclick = () => {
+  const { title, sub } = PRIV.find((x) => x.id === OV.id);
+  $('#ovTitle').value = title; $('#ovSub').value = sub;
+  ovSet({ title, sub });
+};
+$('#ovDel').onclick = () => {
+  const { id } = OV, on = S.privWant === id;
+  if (!confirm(tr('Hapus overlay ini?'))) return;
+  clearTimeout(ovPush); ovPush = 0;
+  OV.gone = true;
+  Overlay.drop(id);
+  ovClose();
+  if (on && S.connected && !S.viewOnly) privSend(true, 'black'); // yang sedang tampil di sana diganti layar hitam, bukan dibuka
+};
+$('#ovPicDel').onclick = () => ovSet({ pic: undefined });
+$('#ovPick').onclick = () => $('#ovFile').click();
+$('#ovFile').onchange = async (e) => {
+  const f = e.target.files[0], p = OV, b = $('#ovPick');
+  e.target.value = '';
+  if (!f || !p) return;
+  $('#ovErr').textContent = '';
+  b.disabled = true; ovButtons(); // foto besar dari HP butuh beberapa detik
+  try {
+    const pic = await Overlay.keepPic(await Overlay.shrink(f));
+    if (OV && OV.id === p.id) ovSet({ pic });
+    else if (!p.gone) { // editornya sudah ditutup, mungkin sudah dipakai juga
+      Overlay.put({ ...(Overlay.get(p.id) || p), pic });
+      if (!OV) { privCards(); renderPriv(); privMove(); }
+      if (S.privWant === p.id) S.privStale = p.id;
+      ovSend(p.id);
+    }
+  } catch { if (OV && OV.id === p.id) $('#ovErr').textContent = tr('Gambar ini tidak bisa dibuka. Coba JPG atau PNG.'); }
+  b.disabled = false;
+  if (OV) ovButtons();
+};
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  if (!$('#privPreview').hidden) privPreview(false); // pratinjaunya dulu, lalu jendelanya
+  if (!$('#privPreview').hidden) privPreview(false); // pratinjaunya dulu, lalu editornya, lalu jendelanya
+  else if (OV) { S.hkUp = e.code; ovClose(); }
   else if (!$('#secModal').hidden) { S.hkUp = e.code; secClose(); } // lepasnya Esc tidak dikirim ke PC itu
 });
 

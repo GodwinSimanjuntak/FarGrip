@@ -58,6 +58,7 @@ public final class MainActivity extends Activity {
     private PermissionRequest asking;       // halamannya menunggu izin mikrofon / kamera
     private boolean session, dark;
     private volatile boolean fromHub, hubDown; // tampilan yang sedang dimuat dari hub, karena lebih baru daripada yang di dalam APK
+    private String back = "";               // dari browser sesudah masuk dengan Google; belum diambil halamannya
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -69,6 +70,7 @@ public final class MainActivity extends Activity {
         edges();
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         Notes.add("FarGrip " + BuildInfo.VERSION + " dibuka, tampilan " + (newerAtHub() ? "dari hub" : BuildInfo.WEB));
+        if (saved == null) came(getIntent()); // aplikasinya tertutup selagi browsernya di depan
         open();
     }
 
@@ -133,6 +135,33 @@ public final class MainActivity extends Activity {
 
     private boolean start(Intent i) {
         try { startActivity(i); return true; } catch (RuntimeException e) { Notes.add("tidak bisa dibuka: " + i.getAction() + " " + e.getClass().getSimpleName()); return false; }
+    }
+
+    // ---------- masuk dengan Google ----------
+    /** Halaman /google hub di browser, sebagai tab di atas aplikasi ini bila browsernya bisa: ia tertutup sendiri begitu orangnya kembali. */
+    void browse(String url) {
+        if (!url.matches("https://[A-Za-z0-9.-]+(:[0-9]+)?/google/[0-9a-f]{32}")) { Notes.add("alamat masuk ditolak"); return; }
+        Bundle tab = new Bundle();
+        tab.putBinder("android.support.customtabs.extra.SESSION", null);
+        start(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).putExtras(tab));
+    }
+
+    /**
+     * fargrip://google/permintaan/tiket. Aplikasi atau halaman mana pun bisa mengirimnya, tetapi hanya berguna bersama rahasia permintaan
+     * yang sedang ditunggu halaman aplikasi ini sendiri.
+     */
+    private void came(Intent i) {
+        Uri u = i == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0 ? null : i.getData();
+        if (u == null || !"fargrip".equals(u.getScheme()) || !"google".equals(u.getHost()) || !String.valueOf(u.getPath()).matches("/[0-9a-f]{32}/[0-9a-f]{64}")) return;
+        synchronized (this) { back = u.getPath().substring(1); }
+        i.setData(null);
+        js("window.bdGoogle && bdGoogle()", null);
+    }
+
+    synchronized String takeBack() {
+        String b = back;
+        back = "";
+        return b;
     }
 
     private void js(String code, ValueCallback<String> done) { if (web != null) web.evaluateJavascript(code, done); }
@@ -401,6 +430,7 @@ public final class MainActivity extends Activity {
     protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
         if (SessionService.END.equals(i.getAction())) js("endSession('')", null);
+        came(i);
     }
 
     @Override

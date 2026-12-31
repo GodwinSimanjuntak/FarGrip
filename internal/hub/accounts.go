@@ -54,6 +54,9 @@ type AcctUser struct {
 	// Auth: password-nya diketahui sampai ke hub dalam bentuk turunan (AcctSecrets), jadi kunci akun di PC berganti bersamanya.
 	// Kosong = belum diketahui: akun lama menyimpan password aslinya, dan pindah ke bentuk turunan tidak mengganti kuncinya.
 	Auth bool `json:"auth,omitempty"`
+	// Google = nomor akun Google yang tersambung (google.go); kosong = tidak ada
+	Google string `json:"google,omitempty"`
+	NoPw   bool   `json:"noPw,omitempty"` // dibuat lewat Google dan belum punya password akun; Hash-nya acak
 }
 
 // derivedPw: pw berbentuk turunan dari password (AcctSecrets), bukan password yang diketik.
@@ -68,6 +71,8 @@ type acctToken struct {
 	PC    string `json:"pc,omitempty"`    // ID PC pemiliknya; hanya PC itu yang memperpanjangnya (accttoken.go)
 	Claim int64  `json:"claim,omitempty"` // sampai kapan PC yang mendaftar bisa menjadi pemiliknya; 0 = tidak (lagi)
 	Out   string `json:"out,omitempty"`   // hash rahasia keluarnya (LogoutSecret di acctleft.go); kosong = belum dipakai sejak hub diperbarui
+
+	Google bool `json:"google,omitempty"` // didapat lewat Google saja (BareToken): ikut berakhir bila Google diputus dari akunnya
 }
 
 // AcctDev = satu mesin milik akun; Last = terakhir terlihat online (unix detik).
@@ -84,6 +89,8 @@ type AcctDev struct {
 	// yang sudah diganti, jadi tidak membuka PC lain lagi; kosong = tidak diketahui. Kuncinya diturunkan dari password, jadi
 	// password yang dipakai lagi menghidupkannya lagi: keyOld hanya dicatat bila itu pasti tidak terjadi (setPassword).
 	Key string `json:"key,omitempty"`
+	// NoKey = mesin ini masuk lewat Google tanpa password akun, jadi pasti tidak memegang kunci akun: hanya bisa dibuka dengan password-nya
+	NoKey bool `json:"noKey,omitempty"`
 	// Ended = mesin ini keluar dari akun karena password akun diganti, dan belum ada yang masuk lagi di sana
 	Ended bool `json:"ended,omitempty"`
 	// MAC kartu jaringan untuk Wake-on-LAN (hanya bila "Izinkan menyalakan PC ini dari jauh" aktif di mesin itu)
@@ -95,6 +102,14 @@ type AcctDev struct {
 }
 
 const keyNow, keyOld = "now", "old" // AcctDev.Key
+
+// signedIn: mesin ini masuk akun dengan token tok.
+func (d *AcctDev) signedIn(tok string) {
+	d.Key, d.NoKey, d.Ended = keyNow, proto.BareToken(tok), false
+	if d.NoKey {
+		d.Key = ""
+	}
+}
 
 // acctReset = kode lupa password yang sedang berlaku (hanya hash-nya yang disimpan).
 type acctReset struct {
@@ -118,7 +133,7 @@ type AccountStore struct {
 	Path string     `json:"-"`
 	acctData
 	dummy []byte              // hash palsu: login email tak dikenal memakan waktu sama
-	mail  *Mailer             // pengirim email (kode lupa password); nil = belum diatur
+	Mail  *Mailer             `json:"-"` // pengirim email (kode lupa password); nil = belum diatur
 	Now   func() time.Time    `json:"-"` // jam; diganti di tes
 	live  map[string]int      // hash token -> jumlah koneksi host yang sedang memakainya (accttoken.go)
 	pairs map[string]wakePair // hash kode sekali pakai -> pemasangan yang ditunggu (bangun.go)
@@ -172,6 +187,9 @@ func openAccounts(path string) (*AccountStore, error) {
 			if s.Users[w.Email] == nil {
 				delete(s.Wakers, id)
 			}
+		}
+		for _, u := range s.Users {
+			u.googleAgain()
 		}
 		if !s.Owned {
 			s.ownTokens()
@@ -275,10 +293,11 @@ func hashPw(pw string, salt []byte, iter int) []byte {
 }
 
 // Issue membuat token baru untuk email; dipanggil dengan s.mu terkunci.
-func (s *AccountStore) Issue(email string) string {
-	tok := common.RandHex(32)
+func (s *AccountStore) Issue(email string) string { return s.issueTok(email, common.RandHex(32)) }
+
+func (s *AccountStore) issueTok(email, tok string) string {
 	s.Tokens[proto.TokenKey(tok)] = acctToken{Email: email, Exp: s.Now().Add(proto.TokenTTL).Unix(), Claim: s.Now().Add(tokenClaim).Unix(),
-		Out: proto.TokenKey(proto.LogoutSecret(tok))}
+		Out: proto.TokenKey(proto.LogoutSecret(tok)), Google: proto.BareToken(tok)}
 	s.trimTokens(email, proto.TokenKey(tok))
 	return tok
 }
@@ -377,6 +396,11 @@ func (s *AccountStore) matchPw(email, pw string) (hash string, ok bool) {
 }
 
 func (s *AccountStore) Login(email, pw string) (string, string, *proto.AcctErr) {
+	return s.loginWith(email, pw, "")
+}
+
+// loginWith seperti login; sub = akun Google yang disambungkan ke akun itu begitu password-nya terbukti benar, kosong = tidak ada.
+func (s *AccountStore) loginWith(email, pw, sub string) (string, string, *proto.AcctErr) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	hash, ok := s.matchPw(email, pw)
 	wrong := &proto.AcctErr{Code: 401, Msg: "Email atau password salah"}
@@ -385,11 +409,20 @@ func (s *AccountStore) Login(email, pw string) (string, string, *proto.AcctErr) 
 	}
 	s.Mu.Lock()
 	defer s.Mu.Unlock()
-	if u := s.Users[email]; u == nil || u.Hash != hash { // password-nya diganti selagi diperiksa
+	u := s.Users[email]
+	if u == nil || u.Hash != hash { // password-nya diganti selagi diperiksa
 		return "", "", wrong
+	}
+	if by := s.googleOf(sub); by != "" && by != email { // sementara itu tersambung ke akun lain
+		return "", "", proto.GoogleSays[proto.GoogleOther]
 	}
 	old := s.acctData
 	s.acctData = old.clone()
+	if sub != "" {
+		n := *u
+		n.Google = sub
+		s.Users[email] = &n
+	}
 	tok := s.Issue(email) // bisa membuang token terlama (trimTokens)
 	if err := s.save(); err != nil {
 		s.acctData = old
@@ -454,6 +487,11 @@ func (s *AccountStore) logoutKey(key string) {
 // setPassword mengganti password email, mencabut SEMUA token lama, lalu memberi token baru. Bila berkasnya gagal ditulis,
 // tidak ada yang berubah: password, token semua PC, kredensial HP dan penjaga, dan kode lupa password tetap seperti semula.
 func (s *AccountStore) setPassword(email, pw string) (string, *proto.AcctErr) {
+	return s.changePw(email, pw, func(*AcctUser) {})
+}
+
+// changePw = setPassword; also mengubah sekalian isian lain akunnya, dalam simpanan yang sama.
+func (s *AccountStore) changePw(email, pw string, also func(*AcctUser)) (string, *proto.AcctErr) {
 	if e := checkNewPw(pw); e != nil {
 		return "", e
 	}
@@ -470,7 +508,8 @@ func (s *AccountStore) setPassword(email, pw string) (string, *proto.AcctErr) {
 	old := s.acctData
 	s.acctData = old.clone()
 	n := *u
-	n.Salt, n.Hash, n.Iter, n.Auth = hex.EncodeToString(salt), hex.EncodeToString(hash), pwIter, derivedPw(pw)
+	n.Salt, n.Hash, n.Iter, n.Auth, n.NoPw = hex.EncodeToString(salt), hex.EncodeToString(hash), pwIter, derivedPw(pw), false
+	also(&n)
 	s.Users[email] = &n
 	for k, t := range s.Tokens {
 		if t.Email == email {
@@ -542,7 +581,7 @@ func (s *AccountStore) startReset(email string) *proto.AcctErr {
 	s.Mu.Lock()
 	_, ok := s.Users[email]
 	first := !ok && s.kept(email)
-	if s.mail == nil && !first {
+	if s.Mail == nil && !first {
 		s.Mu.Unlock()
 		return &proto.AcctErr{Code: 501, Msg: "Server ini belum bisa mengirim email. Hubungi pengelola server."}
 	}
@@ -555,8 +594,8 @@ func (s *AccountStore) startReset(email string) *proto.AcctErr {
 	if first {
 		log.Printf("akun pengelola %s belum ada. Kode untuk membuatnya, berlaku 15 menit: %s", email, code)
 	}
-	if s.mail != nil && (ok || first) {
-		go s.mailCode(s.mail, email, code)
+	if s.Mail != nil && (ok || first) {
+		go s.mailCode(s.Mail, email, code)
 	}
 	return nil
 }
@@ -585,7 +624,14 @@ var badCode = &proto.AcctErr{Code: 400, Msg: "Kode salah atau sudah kedaluwarsa"
 
 // finishReset memeriksa kode lupa password; maksimal 5 percobaan per kode. Kodenya baru habis bila password barunya tersimpan
 // (setPassword).
+//
+// Kodenya membuktikan pemegang email itu sekarang. Akun Google yang dulu tersambung bisa milik pemegang yang lama, jadi ikut dilepas,
+// kecuali sub: akun Google dengan email itu, yang pemiliknya baru saja dipastikan dalam permintaan yang sama.
 func (s *AccountStore) finishReset(email, code, pw string) (string, *proto.AcctErr) {
+	return s.finishResetWith(email, code, pw, "")
+}
+
+func (s *AccountStore) finishResetWith(email, code, pw, sub string) (string, *proto.AcctErr) {
 	if e := checkNewPw(pw); e != nil {
 		return "", e
 	}
@@ -610,7 +656,13 @@ func (s *AccountStore) finishReset(email, code, pw string) (string, *proto.AcctE
 	if !ok { // akun pengelola yang pertama kali dibuat (startReset)
 		return s.Register(email, pw)
 	}
-	return s.setPassword(email, pw)
+	return s.changePw(email, pw, func(n *AcctUser) {
+		if by := s.googleOf(sub); by == "" || by == email { // selain itu sementara ini sudah tersambung ke akun lain
+			n.Google = sub
+		} else {
+			n.Google = ""
+		}
+	})
 }
 
 // resetOpen: ada kode lupa password yang masih berlaku untuk akun ini.
@@ -665,12 +717,14 @@ func (s *AccountStore) TouchDevice(email, id, name, tok string, macs []string) (
 	found := false
 	for i := range list {
 		if list[i].ID == id {
-			list[i].Name, list[i].Last, list[i].Macs, list[i].Key, list[i].Ended, found = name, s.Now().Unix(), macs, keyNow, false, true
+			list[i].Name, list[i].Last, list[i].Macs, found = name, s.Now().Unix(), macs, true
+			list[i].signedIn(tok)
 			s.hold(email, &list[i], proto.TokenKey(tok))
 		}
 	}
 	if !found {
-		d := AcctDev{ID: id, Name: name, Last: s.Now().Unix(), Macs: macs, Key: keyNow}
+		d := AcctDev{ID: id, Name: name, Last: s.Now().Unix(), Macs: macs}
+		d.signedIn(tok)
 		s.hold(email, &d, proto.TokenKey(tok))
 		list = append(list, d)
 	}
@@ -859,8 +913,19 @@ type acctIn struct {
 	Sig      string `json:"sig"`   // wake: tanda tangan pengirim (wol.go)
 	Delay    int    `json:"delay"` // wake: detik penjaga menunggu sebelum mengirim
 	Guess    bool   `json:"guess"` // wake: lewat penjaga yang dulu satu jaringan (WakeHub.Guess); sig-nya tanpa tanda jaringan
-	Kind     string `json:"kind"`  // pair, /api/bangun/pasang: wakerPhone / WakerGuard (bangun.go)
-	Name     string `json:"name"`  // pair: nama HP atau penjaga
+	Kind     string `json:"kind"`  // pair, /api/bangun/pasang: WakerPhone / WakerGuard (bangun.go)
+	Name     string `json:"name"`  // pair: nama HP atau penjaga; google/start: nama perangkat peminta
+
+	// masuk dengan Google (google.go); Flow, Secret, dan Ticket juga menggantikan password akun untuk akun yang belum memilikinya
+	Flow   string `json:"flow"`
+	Secret string `json:"secret"`
+	Ticket string `json:"ticket"`
+	App    string `json:"app"`    // AskWeb, AskApp, askDroid
+	Aim    string `json:"aim"`    // AimSure, atau kosong
+	Port   string `json:"port"`   // AskApp: port aplikasinya di 127.0.0.1
+	Hub    string `json:"hub"`    // AskApp: alamat hub ini seperti yang dipakai aplikasi itu
+	Lang   string `json:"lang"`   // bahasa halaman /google: id atau en
+	Create string `json:"create"` // bukan kosong = buat akunnya bila belum ada
 }
 
 // notifyAcct mengabari semua host akun-akun itu yang sedang online bahwa daftar mesin akunnya berubah (masuk, keluar,
@@ -911,6 +976,14 @@ func (h *Hub) dropAcctHosts(email, id string, toks ...string) {
 	}
 }
 
+// Pesan yang sama di jalur password (EnableAccounts) dan jalur Google (googleRoutes).
+var (
+	acctBusy    = &proto.AcctErr{Code: 503, Msg: "Server sedang sibuk. Coba lagi sebentar lagi."}
+	acctCrowded = &proto.AcctErr{Code: 409, Msg: "Akun ini sudah penuh. Masuk lewat browser atau PC lain, lalu hapus PC yang tidak dipakai lagi."}
+	acctJoinErr = &proto.AcctErr{Code: 429, Msg: "Terlalu banyak akun baru dari jaringan ini. Coba lagi satu jam lagi."}
+	acctKeptErr = &proto.AcctErr{Code: 403, Msg: "Alamat ini milik pengelola server. Pilih \"Lupa password?\": kodenya ditulis di log server."}
+)
+
 func Bearer(r *http.Request) string {
 	return strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 }
@@ -921,7 +994,7 @@ func (h *Hub) EnableAccounts(path string, mail *Mailer) error {
 	if err != nil {
 		return err
 	}
-	st.mail = mail
+	st.Mail = mail
 	h.Accts, h.acctLim = st, newAcctLimits()
 	go st.renewLoop(cmp.Or(h.RenewEvery, tokenRenewEvery))
 	lim := h.acctLim
@@ -935,13 +1008,13 @@ func (h *Hub) EnableAccounts(path string, mail *Mailer) error {
 		common.WriteJSON(w, map[string]string{"error": "Sesi berakhir, silakan masuk lagi", "why": st.whyGone(Bearer(r))})
 	}
 	// post membungkus: hanya POST, JSON kecil, batas per IP.
-	post := func(f func(w http.ResponseWriter, r *http.Request, in acctIn)) http.HandlerFunc {
+	postAt := func(per **addrLimiter, f func(w http.ResponseWriter, r *http.Request, in acctIn)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost {
 				fail(w, &proto.AcctErr{Code: 405, Msg: "Metode tidak didukung"})
 				return
 			}
-			if !lim.ip.allow(h.clientIP(r)) {
+			if !(*per).allow(h.clientIP(r)) {
 				fail(w, &proto.AcctErr{Code: 429, Msg: "Terlalu banyak percobaan. Tunggu 1 menit."})
 				return
 			}
@@ -953,16 +1026,19 @@ func (h *Hub) EnableAccounts(path string, mail *Mailer) error {
 			f(w, r, in)
 		}
 	}
-	busy := &proto.AcctErr{Code: 503, Msg: "Server sedang sibuk. Coba lagi sebentar lagi."}
+	post := func(f func(w http.ResponseWriter, r *http.Request, in acctIn)) http.HandlerFunc {
+		return postAt(&lim.ip, f)
+	}
+	busy := acctBusy
 	h.mux.HandleFunc("/api/account/register", post(func(w http.ResponseWriter, r *http.Request, in acctIn) {
 		email, _ := cleanEmail(in.Email)
 		ip := h.clientIP(r)
 		if st.kept(email) && !st.Has(email) { // yang mendaftarkannya menjadi admin hub ini (startReset)
-			fail(w, &proto.AcctErr{Code: 403, Msg: "Alamat ini milik pengelola server. Pilih \"Lupa password?\": kodenya ditulis di log server."})
+			fail(w, acctKeptErr)
 			return
 		}
 		if !lim.join.allow(ip) {
-			fail(w, &proto.AcctErr{Code: 429, Msg: "Terlalu banyak akun baru dari jaringan ini. Coba lagi satu jam lagi."})
+			fail(w, acctJoinErr)
 			return
 		}
 		leave, ok := lim.hash.enter(r.Context(), access.LimitKey(ip), false)
@@ -982,49 +1058,60 @@ func (h *Hub) EnableAccounts(path string, mail *Mailer) error {
 		log.Printf("akun baru") // tanpa alamatnya: log hub disimpan lebih lama daripada akunnya
 		common.WriteJSON(w, map[string]string{"email": email, "token": tok})
 	}))
-	h.mux.HandleFunc("/api/account/login", post(func(w http.ResponseWriter, r *http.Request, in acctIn) {
-		email, ok := cleanEmail(in.Email)
-		if !ok {
-			fail(w, &proto.AcctErr{Code: 401, Msg: "Email atau password salah"})
-			return
-		}
+	signIn := func(w http.ResponseWriter, r *http.Request, in acctIn, email, sub string) bool {
 		src := access.LimitKey(h.clientIP(r))
 		known := lim.known.has(email, src)
 		undo, ok := lim.login.take(email, src, known) // dihitung salah dulu, juga yang masih diperiksa
 		if !ok {
 			fail(w, &proto.AcctErr{Code: 429, Msg: "Terlalu banyak percobaan untuk akun ini. Coba lagi beberapa menit lagi."})
-			return
+			return false
 		}
 		leave, ok := lim.hash.enter(r.Context(), src, known)
 		if !ok {
 			undo()
 			fail(w, busy)
-			return
+			return false
 		}
 		defer leave()
-		tok, email, e := st.Login(email, in.Password)
+		tok, email, e := st.loginWith(email, in.Password, sub)
 		if e != nil {
 			fail(w, e)
-			return
+			return false
 		}
 		undo()
 		lim.login.forget(email, src)
 		lim.known.add(email, src)
 		if st.crowded(email, in.ID) {
 			st.Logout(tok)
-			fail(w, &proto.AcctErr{Code: 409, Msg: "Akun ini sudah penuh. Masuk lewat browser atau PC lain, lalu hapus PC yang tidak dipakai lagi."})
-			return
+			fail(w, acctCrowded)
+			return false
 		}
 		st.forPC(tok, in.ID)
 		common.WriteJSON(w, map[string]string{"email": email, "token": tok})
+		return true
+	}
+	h.mux.HandleFunc("/api/account/login", post(func(w http.ResponseWriter, r *http.Request, in acctIn) {
+		email, ok := cleanEmail(in.Email)
+		if !ok {
+			fail(w, &proto.AcctErr{Code: 401, Msg: "Email atau password salah"})
+			return
+		}
+		signIn(w, r, in, email, "")
 	}))
+	h.googleRoutes(func(f func(w http.ResponseWriter, r *http.Request, in acctIn)) http.HandlerFunc {
+		return postAt(&lim.google, f)
+	}, signIn)
 	h.mux.HandleFunc("/api/account/me", func(w http.ResponseWriter, r *http.Request) {
 		email := st.Who(Bearer(r))
 		if email == "" {
 			gone(w, r)
 			return
 		}
-		common.WriteJSON(w, map[string]string{"email": email})
+		out := map[string]any{"email": email}
+		if google, noPw := st.ways(email); google { // akun tanpa Google dijawab seperti dulu
+			out["google"], out["noPw"] = true, noPw
+		}
+		common.WriteJSON(w, out)
 	})
 	// daftar mesin milik akun + status online / jumlah sesi dari hub
 	h.mux.HandleFunc("/api/account/devices", func(w http.ResponseWriter, r *http.Request) {
@@ -1058,6 +1145,8 @@ func (h *Hub) EnableAccounts(path string, mail *Mailer) error {
 			// KeyOld = password akun diganti sejak PC itu terakhir masuk akun: ia tidak bisa lagi mengendalikan PC lain di akun
 			// ini, juga bila sedang mati. Tidak dikirim = belum diketahui (AcctDev.Key).
 			KeyOld *bool `json:"keyOld,omitempty"`
+			// NoKey = masuk lewat Google tanpa password akun: tidak bisa mengendalikan PC lain tanpa password PC itu, dan sebaliknya
+			NoKey bool `json:"noKey,omitempty"`
 
 			Kids []string `json:"kids,omitempty"` // kunci bangun yang dipegangnya (wolkey.go); hanya PC yang online
 		}
@@ -1065,7 +1154,7 @@ func (h *Hub) EnableAccounts(path string, mail *Mailer) error {
 		lim.known.add(email, access.LimitKey(ip))
 		h.Mu.Lock()
 		for _, d := range devs {
-			x := dev{ID: d.ID, Name: d.Name, Last: d.Last, Wake: len(d.Macs) > 0, Pub: d.Pub}
+			x := dev{ID: d.ID, Name: d.Name, Last: d.Last, Wake: len(d.Macs) > 0, Pub: d.Pub, NoKey: d.NoKey}
 			if d.Key != "" {
 				old := d.Key == keyOld
 				x.KeyOld = &old
@@ -1129,7 +1218,8 @@ func (h *Hub) EnableAccounts(path string, mail *Mailer) error {
 	h.mux.HandleFunc("/api/account/wake", h.serveWake(post))
 	h.wakerRoutes(post)
 	h.siteRoutes()
-	// ganti password: {password (lama), new}; semua sesi lain ikut keluar
+	// ganti password: {password (lama), new}; semua sesi lain ikut keluar. Akun tanpa password akun membuat yang pertama dengan bukti
+	// dari Google: {flow, secret, ticket, new}; perangkat lain tetap masuk
 	h.mux.HandleFunc("/api/account/password", post(func(w http.ResponseWriter, r *http.Request, in acctIn) {
 		email := st.Who(Bearer(r))
 		if email == "" {
@@ -1147,6 +1237,22 @@ func (h *Hub) EnableAccounts(path string, mail *Mailer) error {
 			return
 		}
 		defer leave()
+		if in.Flow != "" {
+			put, e := h.proven(in, email)
+			if e != nil {
+				fail(w, e)
+				return
+			}
+			tok, e := st.firstPassword(email, in.New, Bearer(r))
+			if e != nil {
+				put()
+				fail(w, e)
+				return
+			}
+			st.forPC(tok, in.ID)
+			common.WriteJSON(w, map[string]string{"email": email, "token": tok})
+			return
+		}
 		if !st.CheckPw(email, in.Password) {
 			fail(w, &proto.AcctErr{Code: 403, Msg: "Password lama salah"})
 			return
@@ -1162,7 +1268,7 @@ func (h *Hub) EnableAccounts(path string, mail *Mailer) error {
 		h.dropAcctHosts(email, "")
 		common.WriteJSON(w, map[string]string{"email": email, "token": tok})
 	}))
-	// hapus akun: {password}
+	// hapus akun: {password}, atau bukti dari Google {flow, secret, ticket}
 	h.mux.HandleFunc("/api/account/delete", post(func(w http.ResponseWriter, r *http.Request, in acctIn) {
 		email := st.Who(Bearer(r))
 		if email == "" {
@@ -1184,7 +1290,12 @@ func (h *Hub) EnableAccounts(path string, mail *Mailer) error {
 			return
 		}
 		defer leave()
-		if !st.CheckPw(email, in.Password) {
+		if in.Flow != "" {
+			if _, e := h.proven(in, email); e != nil {
+				fail(w, e)
+				return
+			}
+		} else if !st.CheckPw(email, in.Password) {
 			fail(w, &proto.AcctErr{Code: 403, Msg: "Password salah"})
 			return
 		}
@@ -1235,8 +1346,11 @@ func (h *Hub) EnableAccounts(path string, mail *Mailer) error {
 			return
 		}
 		defer leave()
-		tok, e := st.finishReset(email, in.Code, in.New)
+		sub, put := h.provenMail(in, email)
+		was, _ := st.ways(email)
+		tok, e := st.finishResetWith(email, in.Code, in.New, sub)
 		if e != nil {
+			put()
 			fail(w, e)
 			return
 		}
@@ -1246,7 +1360,13 @@ func (h *Hub) EnableAccounts(path string, mail *Mailer) error {
 		lim.known.add(email, src)
 		st.forPC(tok, in.ID)
 		h.dropAcctHosts(email, "")
-		common.WriteJSON(w, map[string]string{"email": email, "token": tok})
+		out := map[string]any{"email": email, "token": tok}
+		if now, _ := st.ways(email); now {
+			out["google"] = true
+		} else if was {
+			out["cut"] = true // Google-nya terputus: disambungkan lagi dengan password baru ini
+		}
+		common.WriteJSON(w, out)
 	}))
 	h.mux.HandleFunc("/api/account/logout", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

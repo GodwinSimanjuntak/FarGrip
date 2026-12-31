@@ -1079,6 +1079,8 @@ func (f *fakeScreen) Hide() { f.open = false; f.log = append(f.log, "tutup") }
 
 func (f *fakeScreen) Left(on bool) { f.rest = on }
 
+func (f *fakeScreen) Redraw(privacy.OverlaySpec) { f.log = append(f.log, "gambar ulang") }
+
 func (f *fakeScreen) saw(t *testing.T, want string) {
 	t.Helper()
 	if got := strings.Join(f.log, " "); got != want {

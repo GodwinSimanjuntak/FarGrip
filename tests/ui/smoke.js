@@ -476,12 +476,69 @@ async function openTouch(ctx, { droid = false, viewport = { width: 390, height: 
   return L;
 }
 
+// Situs hub dengan Google tiruan: /google/<permintaan> langsung kembali membawa tiketnya, seperti sesudah orangnya memilih akun Google
+// (google.go). H.step = langkah yang diminta hub sesudah itu: '' = langsung masuk, 'new', 'link', 'sure', atau 'denied'.
+const G_FLOW = 'a'.repeat(32), G_TICKET = 'b'.repeat(64);
+const gList = (page) => must(page, async () => { try { return (await page.$$('#devList .dev-item')).length === 1; } catch (e) { if (/destroyed|navigation/i.test(e.message)) return false; throw e; } }, 8000, 'daftar PC');
+async function openGoogle(ctx, { step = '', noPw = true, storage = {}, devices, acct, before, query = '?web=1', tabs = false } = {}) {
+  const st = baseState();
+  const H = { step, noPw, mail: 'gilang@contoh.id', starts: [], finishes: [], logins: [], cuts: [], passwords: [], deletes: [], forgots: [], logouts: [], toks: new Set(['gtok-web', 'tok-kunci']), auth: '' };
+  Object.assign(st, { browser: true, tabs, storage: { ...storage, ...(acct ? { 'bd.webacct': JSON.stringify(acct) } : {}) } });
+  const mine = (req) => H.toks.has((req.headers.authorization || '').replace('Bearer ', ''));
+  const guard = (f) => (req, res, b, json) => (mine(req) ? f(req, res, b, json) : json({ error: 'Sesi berakhir, silakan masuk lagi' }, 401));
+  const proof = (b) => b.flow === G_FLOW && b.secret === 'rahasia-peminta' && b.ticket === G_TICKET;
+  const late = { error: 'Permintaan masuk itu sudah dipakai atau kedaluwarsa. Mulai lagi dari tombol Google.', why: 'expired' };
+  st.routes = {
+    '/api/version': (req, res, b, json) => json({ hub: '0.3.0', web: 'x', google: H.at || 'http://' + req.headers.host }),
+    '/api/account/google/start': async (req, res, b, json) => { H.starts.push({ ...b, tok: req.headers.authorization || '' }); await H.slow; json({ flow: G_FLOW, secret: 'rahasia-peminta', code: 'K7F-3QX', url: (H.at || 'http://' + req.headers.host) + '/google/' + G_FLOW, minutes: 10 }); },
+    ['/google/' + G_FLOW]: (req, res) => { res.writeHead(303, { Location: '/' + query + '#google=' + G_TICKET }); res.end(); },
+    '/api/account/google/finish': (req, res, b, json) => {
+      H.finishes.push(b);
+      if (H.mute) return; // hub yang tidak menjawab
+      if (H.wait) { const w = H.wait; H.wait = null; return w.then(() => json({ email: H.mail, token: 'gtok-web', google: true })); }
+      if (!proof(b)) return json(late, 410);
+      if (H.step === 'denied') return json({ error: 'Masuk dengan Google dibatalkan.', why: 'denied' }, 400);
+      if (H.step === 'sure') return json({ step: 'sure' });
+      if (H.step === 'new' && !b.create) return json({ step: 'new', email: H.mail });
+      if (H.step === 'link') {
+        if (!b.password) return json({ step: 'link', email: H.mail, noPw: !!H.other });
+        return b.password === H.auth ? json({ email: H.mail, token: 'tok-kunci' }) : json({ error: 'Email atau password salah' }, 401);
+      }
+      return json({ email: H.mail, token: 'gtok-web', google: true, noPw: H.noPw, ...(H.step === 'new' ? { fresh: true } : {}) });
+    },
+    '/api/account/google/cut': guard((req, res, b, json) => { H.cuts.push(b); json({ ok: true }); }),
+    '/api/account/me': guard((req, res, b, json) => json({ email: H.mail, google: !H.cuts.length, noPw: H.noPw })),
+    '/api/account/login': (req, res, b, json) => { H.logins.push(b); return b.password === H.auth ? json({ email: b.email, token: 'tok-kunci' }) : json({ error: 'Email atau password salah' }, 401); },
+    '/api/account/password': guard((req, res, b, json) => { H.passwords.push(b); H.noPw = false; json({ email: H.mail, token: 'tok-kunci' }); }),
+    '/api/account/delete': guard((req, res, b, json) => { H.deletes.push(b); json({ ok: true }); }),
+    '/api/account/forgot': (req, res, b, json) => { H.forgots.push(b); json(b.code ? { email: b.email, token: 'tok-kunci', ...(b.flow ? { google: true } : { cut: true }) } : { sent: true }); },
+    '/api/account/logout': (req, res, b, json) => { H.logouts.push(req.headers.authorization); json({ ok: true }); },
+    '/api/account/wallpaper': (req, res) => { res.writeHead(404); res.end(); },
+    '/api/account/devices': guard((req, res, b, json) => json({ devices: devices || [{ id: '444555666', name: 'PC-KANTOR', online: true, count: 0, last: 1 }] })),
+  };
+  const { page } = await ctx.open(st, async (pg) => {
+    await pg.addInitScript(() => { // hub tiruan: permintaan sambungnya dicatat, dan tidak dijawab
+      window.__ws = [];
+      window.WebSocket = class { constructor() { this.readyState = 1; setTimeout(() => this.onopen && this.onopen(), 10); } send(m) { m = JSON.parse(m); if (m.t === 'connect') window.__ws.push(m); } close() { this.readyState = 3; } };
+    });
+    if (before) await before(pg);
+  }, query);
+  page.setDefaultTimeout(8000);
+  H.auth = await page.evaluate(() => BDAcctAuth.auth('gilang@contoh.id', 'password-akun-uji'));
+  H.key = await page.evaluate(() => BDAcctAuth.device('gilang@contoh.id', 'password-akun-uji'));
+  return { page, st, H, acct: () => page.evaluate(() => JSON.parse(sessionStorage.getItem('bd.webacct') || localStorage.getItem('bd.webacct') || 'null')),
+    modes: () => page.evaluate(() => window.__ws.map((m) => m.mode)),
+    // sesi yang baru diminta tersambung, lalu berakhir
+    met: () => page.evaluate(() => { S.id = '444555666'; onConnected(); hook('connected', S.id, 'PC-KANTOR'); endSession(''); }) };
+}
+
 // ---------- alat bantu ----------
 async function openApp(browser, state, query = '?app=1', before = null) {
   // dipakai lewat ctx.open: runner yang menutup halaman & server, juga saat skenario gagal
   const srv = await startServer(state);
   const port = srv.address().port;
-  const page = await browser.newPage({ viewport: { width: 1200, height: 780 }, locale: 'id-ID', ...state.pageOpts }); // pageOpts: mis. { locale: 'en-US' }
+  const opts = { viewport: { width: 1200, height: 780 }, locale: 'id-ID', ...state.pageOpts }; // pageOpts: mis. { locale: 'en-US' }
+  const page = state.tabs ? await (await browser.newContext(opts)).newPage() : await browser.newPage(opts); // tabs: page.context() boleh membuka tab lain
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   // Permintaan halaman ini yang belum terjawab (lihat settled dan advance). Yang masih terbuka saat halaman dimuat ulang
@@ -1534,8 +1591,13 @@ const SCENARIOS = {
     await page.fill('#authPw', 'password-akun-uji'); await page.check('#authKeep'); await page.click('#authGo');
     await waitFor(page, async () => (await page.$$('#devList .dev-item')).length === 2);
     expect(await page.evaluate(() => !!localStorage.getItem('bd.webacct')), '"Tetap masuk" tidak menyimpan sesi');
+    // overlay privasi yang diubahnya, dengan fotonya, tidak tinggal di browser itu untuk pemakai berikutnya
+    const overlays = () => page.evaluate(async () => [localStorage.getItem('bd.overlay') !== null || Overlay.own().length > 0, (await indexedDB.databases()).some((d) => d.name === 'fargrip-overlay')].join());
+    await page.evaluate(async () => Overlay.put({ id: 'own-uji', title: 'Foto', sub: '', bg: '#000000', fg: '#FFFFFF', pic: await Overlay.keepPic(new Blob([new Uint8Array([1, 2, 3])])) }));
+    expect((await overlays()) === 'true,true', 'overlay-nya tidak tersimpan selama tetap masuk: ' + (await overlays()));
     await page.click('#sideAcct'); await page.click('#acctLogout');
     await waitFor(page, () => visible(page, '#authModal'));
+    await waitFor(page, async () => (await overlays()) === 'false,false');
     expect(logout === 1 && await page.evaluate(() => !sessionStorage.getItem('bd.webacct') && !localStorage.getItem('bd.webacct')), 'keluar tidak membersihkan sesi');
     expect(!(st.tokless || []).length, 'situs hub memanggil API lokal: ' + (st.tokless || []).join(', '));
   },
@@ -1700,7 +1762,7 @@ const SCENARIOS = {
       await page.click('#ccBtn');
       await page.click('#bSec');
       await waitFor(page, () => visible(page, '#secModal'));
-      expect(await visible(page, '#secModal') && (await page.$$('#privGrid .priv-card')).length === 18, 'jendela Keamanan tidak terbuka');
+      expect(await visible(page, '#secModal') && (await page.$$('#privGrid .priv-card')).length === 19, 'jendela Keamanan tidak terbuka');
     };
     const bad = [];
     // tema terang: sesi tetap gelap, dialognya terang
@@ -1727,6 +1789,473 @@ const SCENARIOS = {
 
   // Dialog Masuk: tautan "Lupa password?" ada di baris tombol (kiri), sejajar dengan tombolnya, bukan menggantung di
   // bawah baris itu. Di semua mode (Masuk, Daftar, Lupa password) baris tombol adalah bagian paling bawah dialog.
+  // Masuk dengan Google di situs hub: satu klik sampai daftar PC, lalu password tiap PC sekali saja di browser ini
+  async 'google: situs hub, dari tombol sampai PC pertama'(ctx) {
+    const { page, H, acct, modes, met } = await openGoogle(ctx);
+    await must(page, () => visible(page, '#authGoogle'));
+    const order = await page.$$eval('#authForm :is(button, input)', (l) => l.filter((e) => e.checkVisibility()).map((e) => e.id || e.textContent.trim()));
+    expect(order.join() === 'Masuk,Daftar,authGoogle,authEmail,authPw,authShow,authKeep,authGo,authForgot', 'urutan formnya: ' + order.join());
+    await page.click('[data-auth="register"]'); expect(await visible(page, '#authGoogle'), 'tombolnya tidak ada di Daftar');
+    await page.click('[data-auth="login"]'); await page.click('#authForgot'); expect(!(await visible(page, '#authGoogle')), 'tombolnya tampil di Lupa password');
+    await page.click('[data-auth="login"]').catch(() => page.evaluate(() => document.querySelector('[data-auth="login"]').click()));
+    await page.check('#authKeep'); await page.click('#authGoogle');
+    await gList(page);
+    expect(H.starts.length === 1 && H.starts[0].app === 'web' && !H.starts[0].aim && !H.starts[0].tok, 'permintaannya: ' + JSON.stringify(H.starts));
+    expect(H.finishes.length === 1 && H.finishes[0].ticket === G_TICKET && !H.finishes[0].password, 'penyelesaiannya: ' + JSON.stringify(H.finishes));
+    expect(!(await visible(page, '#authModal')) && !page.url().includes('#') && !page.url().includes(G_TICKET), 'halaman masuk masih ada, atau tiketnya tinggal di alamat: ' + page.url());
+    const a = await acct();
+    expect(a.token === 'gtok-web' && !a.key && a.email === 'gilang@contoh.id' && await page.evaluate(() => !!localStorage.getItem('bd.webacct') && !sessionStorage.getItem('bd.google')), 'yang tersimpan: ' + JSON.stringify(a));
+    // PC pertama: langsung ditanya password-nya, tanpa mencoba kunci akun yang memang tidak ada
+    await page.click('#devActions [data-act="go"]');
+    await must(page, () => visible(page, '#pwModal'));
+    expect((await modes()).length === 0 && (await page.textContent('#pwErr')) === '' && await page.isChecked('#pwRemember') && /Ingat password di perangkat ini/.test(await page.textContent('#pwForm')), 'dialog password PC-nya');
+    await page.fill('#pwInput', 'rahasia-pc'); await page.click('#pwForm .primary');
+    await must(page, async () => (await modes()).join() === 'pw');
+    await met();
+    const kept = async () => (await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage })));
+    const VK = /\bvk\\":/; // kunci password PC di dalam simpanan akunnya (JSON di dalam JSON)
+    await must(page, async () => /pwEnc/.test(await kept()) && VK.test(await kept()));
+    expect(!(await kept()).includes('rahasia-pc'), 'password PC-nya tersimpan polos');
+    // sekali saja: juga sesudah halamannya dibuka lagi
+    await page.click('#devActions [data-act="go"]');
+    await must(page, async () => (await modes()).join() === 'pw,pw');
+    await page.reload(); await gList(page);
+    await page.click('#devActions [data-act="go"]');
+    await must(page, async () => (await modes()).join() === 'pw');
+    expect(!(await visible(page, '#pwModal')), 'password PC-nya ditanya lagi');
+    // tokennya dicabut atau habis: kuncinya ikut hilang, jadi password yang diingat tidak terbaca lagi, dan ditanya sekali lagi
+    await page.reload(); await gList(page);
+    H.toks.delete('gtok-web'); await page.evaluate(() => window.shell.acctChanged());
+    await must(page, () => visible(page, '#authGoogle'));
+    expect(!VK.test(await kept()), 'kunci password PC masih tersimpan sesudah masuknya berakhir');
+    H.toks.add('gtok-web'); await page.check('#authKeep'); await page.click('#authGoogle');
+    await gList(page);
+    await page.waitForTimeout(150); await page.click('#devActions [data-act="go"]');
+    await must(page, () => visible(page, '#pwModal'));
+    await page.fill('#pwInput', 'rahasia-pc'); await page.click('#pwForm .primary'); await must(page, async () => (await modes()).join() === 'pw'); await met();
+    await must(page, async () => VK.test(await kept()));
+    // keluar dengan sengaja: tidak ada yang tertinggal yang bisa dibuka
+    await page.reload(); await gList(page);
+    await page.click('#sideAcct'); await page.click('#acctLogout');
+    await must(page, () => visible(page, '#authGoogle'));
+    expect(!VK.test(await kept()) && !/pwEnc/.test(await kept()), 'password PC, atau kuncinya, masih tersimpan sesudah keluar');
+    // tanpa "Tetap masuk" hanya diingat selama tab ini terbuka, dan itu yang dijanjikan kotaknya
+    await page.click('#authGoogle'); await gList(page);
+    await page.waitForTimeout(150); await page.click('#devActions [data-act="go"]');
+    await must(page, () => visible(page, '#pwModal'));
+    expect(/Ingat password selama tab ini terbuka/.test(await page.textContent('#pwForm')), 'janji kotaknya: ' + await page.textContent('#pwForm'));
+  },
+
+  async 'google: situs hub, akun baru dan akun yang sudah ada'(ctx) {
+    // belum ada akunnya: ditanyakan dulu; dari Daftar, yang aturannya sudah tampil, langsung dibuat
+    let { page, H, acct } = await openGoogle(ctx, { step: 'new' });
+    const toast = () => page.textContent('#toast');
+    await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle');
+    await must(page, async () => (await page.textContent('#authTitle')) === 'Buat akun FarGrip?');
+    expect((await page.textContent('#authSub')).includes('gilang@contoh.id') && !(await visible(page, '#authEmail')) && !(await visible(page, '#authPw')) && !(await visible(page, '#authGoogle')), 'layar akun baru');
+    expect(!(await acct()), 'sudah masuk sebelum disetujui');
+    await page.click('#authBack'); expect((await page.textContent('#authTitle')) === 'Masuk ke FarGrip' && await visible(page, '#authEmail'), 'Kembali');
+    await page.click('#authGoogle'); await must(page, async () => (await page.textContent('#authGo')) === 'Buat akun');
+    await page.reload(); await must(page, async () => (await page.textContent('#authGo')) === 'Buat akun'); // dimuat ulang di tengah jalan
+    await page.click('#authGo');
+    await must(page, async () => (await toast()).startsWith('Akun dibuat. Kamu sudah masuk sebagai gilang@contoh.id'));
+    expect(H.finishes.pop().create === '1' && (await acct()).token === 'gtok-web', 'akunnya tidak dibuat');
+    ({ page, H, acct } = await openGoogle(ctx, { step: 'new' }));
+    await must(page, () => visible(page, '#authGoogle')); await page.click('[data-auth="register"]'); await page.click('#authGoogle');
+    await must(page, async () => (await toast()).startsWith('Akun dibuat'));
+    expect(H.finishes.length === 1, 'ditanya lagi walau dari Daftar');
+    // emailnya sudah punya akun: password akunnya sekali, dan browser ini langsung memegang kuncinya
+    ({ page, H, acct } = await openGoogle(ctx, { step: 'link' }));
+    await must(page, () => visible(page, '#authGoogle')); await page.check('#authKeep'); await page.click('#authGoogle');
+    await must(page, async () => (await page.textContent('#authTitle')) === 'Sambungkan Google');
+    await page.click('#authGo'); expect((await page.textContent('#authErr')) === 'Isi password akunnya', 'tanpa password');
+    await page.fill('#authPw', 'salah-sekali'); await page.click('#authGo');
+    await must(page, async () => (await page.textContent('#authErr')) === 'Email atau password salah');
+    await page.fill('#authPw', 'password-akun-uji'); await page.click('#authGo');
+    await must(page, async () => (await toast()).startsWith('Masuk sebagai'));
+    expect((await acct()).key === H.key && !JSON.stringify(H).includes('password-akun-uji'), 'kunci akunnya, atau password asli terkirim: ' + JSON.stringify(H.finishes));
+    // lupa password di sana: kode email sekaligus menyambungkan Google
+    ({ page, H, acct } = await openGoogle(ctx, { step: 'link' }));
+    await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle');
+    await must(page, async () => (await page.textContent('#authTitle')) === 'Sambungkan Google');
+    await page.click('#authForgot'); expect((await page.inputValue('#authEmail')) === 'gilang@contoh.id', 'emailnya harus diketik lagi');
+    await page.click('#authGo'); await must(page, () => visible(page, '#authCode'));
+    await page.fill('#authCode', '123456'); await page.fill('#authPw', 'password-baru-uji'); await page.fill('#authPw2', 'password-baru-uji'); await page.click('#authGo');
+    await must(page, async () => (await toast()).startsWith('Password diganti'));
+    expect(H.forgots[1].flow === G_FLOW && H.forgots[1].ticket === G_TICKET && !/Google ikut terputus/.test(await toast()), 'Google tidak ikut tersambung: ' + JSON.stringify(H.forgots));
+    // akun itu memakai akun Google lain dan tidak punya password: langsung ke kode email
+    ({ page, H, acct } = await openGoogle(ctx, { step: 'link' })); H.other = true;
+    await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle');
+    await must(page, async () => /akun Google lain/.test(await page.textContent('#authSub')));
+    expect((await page.inputValue('#authEmail')) === 'gilang@contoh.id' && (await page.textContent('#authGo')) === 'Kirim kode', 'jalan lewat kode email');
+  },
+
+  async 'google: situs hub, dibatalkan, tautan orang lain, dan hub tanpa Google'(ctx) {
+    let { page, st, H, acct } = await openGoogle(ctx, { step: 'denied' });
+    await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle');
+    await must(page, async () => (await page.textContent('#authErr')) === 'Masuk dengan Google dibatalkan.');
+    expect(await visible(page, '#authEmail') && await visible(page, '#authGoogle') && !(await acct()), 'formnya tidak kembali');
+    // tautan hasil masuk orang lain: browser ini tidak punya rahasianya, jadi hub pun tidak ditanya
+    ({ page, st, H, acct } = await openGoogle(ctx));
+    await must(page, () => visible(page, '#authGoogle'));
+    await page.goto(page.url().replace(/#.*/, '') + '#google=' + G_TICKET); await page.reload();
+    await must(page, async () => /sudah dipakai atau kedaluwarsa/.test(await page.textContent('#authErr')));
+    expect(!H.finishes.length && !(await acct()) && !page.url().includes(G_TICKET), 'tiket orang lain dipakai: ' + JSON.stringify(H.finishes));
+    // alamat lama hub: tombolnya membawa ke alamat umumnya, karena Google hanya kembali ke sana
+    H.at = 'https://fargrip.contoh.id';
+    await page.route('https://fargrip.contoh.id/**', (r) => r.fulfill({ body: 'alamat umum' }));
+    await page.reload(); await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle');
+    await must(page, async () => page.url() === 'https://fargrip.contoh.id/login');
+    // hub tanpa Google, di situsnya dan di aplikasi
+    for (const app of [false, true]) {
+      const s = baseState(); s.acct = { loggedIn: false, email: '' }; s.browser = !app;
+      s.routes = { '/api/version': (req, res, b, json) => json({ hub: '0.3.0', web: 'x' }), '/api/account/me': (req, res, b, json) => json({ error: 'x' }, 401) };
+      const p = (await ctx.open(s, null, app ? '?app=1' : '?web=1')).page;
+      if (app) await p.click('#sideAcct');
+      await must(p, () => visible(p, '#authEmail')); await p.waitForTimeout(200);
+      expect(!(await visible(p, '#authG')), (app ? 'aplikasi' : 'situs') + ': tombolnya tampil');
+    }
+  },
+
+  // Aplikasi Windows: browsernya terpisah, jadi di sini kodenya tampil dan keadaannya ditanyakan ke layanan lokal (googleapp.go)
+  async 'google: aplikasi menunggu browser'(ctx) {
+    const st = baseState(); st.acct = { loggedIn: false, email: '' };
+    st.local.site = 'https://contoh.id'; st.local.hub = 'https://contoh.id';
+    let now = { step: '' }; const done = [];
+    st.routes = { '/api/local/account': (req, res, b, json) => {
+      if (req.method === 'GET') return json({ ...st.acct, googleOn: true });
+      if (!/^google/.test(b.action)) return json(st.acct);
+      done.push(b);
+      if (b.action === 'google') now = { step: 'wait', code: 'K7F-3QX' };
+      if (b.action === 'google-stop') now = { step: '' };
+      if (b.action === 'google-go') { if (b.password === 'salah') return json({ error: 'Password akun sekarang salah.' }, 401); st.acct = { loggedIn: true, email: 'gilang@contoh.id', hasKey: !!b.password, google: true, ...(b.password ? {} : { bare: true, noPw: true }) }; now = { step: 'done', ...st.acct }; }
+      return json(now);
+    } };
+    const { page } = await ctx.open(st);
+    const click = async () => { await page.click('#sideAcct'); await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle'); await must(page, async () => (await visible(page, '#authGCode')) && now.step === 'wait'); };
+    const acts = () => done.map((b) => b.action).filter((a) => a !== 'google-state').join();
+    await page.click('#sideAcct'); await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle');
+    await must(page, async () => (await page.textContent('#authGCode')) === 'K7F-3QX');
+    expect(done[0].lang === 'id' && !done[0].create && (await page.textContent('#authTitle')) === 'Masuk dengan Google' && !(await visible(page, '#authEmail')) && !(await visible(page, '.auth-tabs')), 'layar tunggunya: ' + JSON.stringify(done[0]));
+    await page.click('#authGo'); await must(page, async () => (await acts()) === 'google,google-open');
+    await page.click('#authModal [data-close]'); await must(page, async () => (await acts()) === 'google,google-open,google-stop');
+    const n = done.length; await page.waitForTimeout(1300);
+    expect(done.length === n && !(await visible(page, '#authModal')), 'masih bertanya sesudah dibatalkan');
+    // belum ada akunnya
+    await click(); now = { step: 'new', email: 'gilang@contoh.id' };
+    await must(page, async () => (await page.textContent('#authGo')) === 'Buat akun'); expect(await visible(page, '#authRules a'), 'aturannya tidak tampil');
+    await page.click('#authGo'); await must(page, async () => !(await visible(page, '#authModal')) && (await page.textContent('#acctName')) === 'gilang');
+    expect(done.filter((b) => b.action === 'google-go').pop().create === '1', 'dibuat tanpa disetujui');
+    // akun lama: password akunnya, salah lalu benar
+    st.acct = { loggedIn: false, email: '' }; now = { step: '' }; await page.reload(); await page.waitForTimeout(300);
+    await click(); now = { step: 'link', email: 'gilang@contoh.id', noPw: false };
+    await must(page, () => visible(page, '#authPw')); expect(await page.evaluate(() => document.activeElement.id) === 'authPw', 'kursornya tidak di kolom password');
+    await page.fill('#authPw', 'salah'); await page.click('#authGo'); await must(page, async () => /salah/.test(await page.textContent('#authErr')));
+    await page.fill('#authPw', 'password-akun-uji'); await page.click('#authGo'); await must(page, async () => (await page.textContent('#acctName')) === 'gilang');
+    // gagal di browser
+    st.acct = { loggedIn: false, email: '' }; now = { step: '' }; await page.reload(); await page.waitForTimeout(300);
+    await click(); now = { step: 'fail', error: 'Itu akun Google lain, bukan yang tersambung ke akun FarGrip ini.' };
+    await must(page, async () => /akun Google lain/.test(await page.textContent('#authErr'))); expect(await visible(page, '#authEmail'), 'formnya tidak kembali');
+  },
+
+  // Akun yang masuk lewat Google: password akun dibuat atau dimasukkan belakangan, Google diputus, akun dihapus
+  async 'google: password akun, putus, dan hapus akun'(ctx) {
+    for (const app of [true, false]) {
+      const what = app ? 'aplikasi: ' : 'situs: ', bare = { loggedIn: true, email: 'gilang@contoh.id', hasKey: false, bare: true, google: true };
+      let page, posted = [], now = { step: '' }, H = null, st = null;
+      const open = async (more) => {
+        if (app) {
+          st = baseState(); st.acct = { ...bare, ...more }; posted = [];
+          st.routes = { '/api/local/account': (req, res, b, json) => {
+            if (req.method === 'GET') return json({ ...st.acct, googleOn: true });
+            if (b.action !== 'google-state') posted.push(b);
+            if (b.action === 'google') now = { step: 'sure' }; if (b.action === 'google-stop') now = { step: '' };
+            if (/^google(-stop|-state)?$/.test(b.action)) return json(now);
+            if (b.password === 'salah') return json({ error: 'Password akun sekarang salah.' }, 403);
+            now = { step: '' };
+            st.acct = b.action === 'delete' ? { loggedIn: false, email: '' } : b.action === 'google-cut' ? { loggedIn: true, email: bare.email, hasKey: true } : { loggedIn: true, email: bare.email, hasKey: true, google: true };
+            return json(st.acct);
+          } };
+          ({ page } = await ctx.open(st)); page.setDefaultTimeout(8000);
+        } else {
+          ({ page, H, st } = await openGoogle(ctx, { step: 'sure', noPw: !!more.noPw, storage: {}, acct: { email: bare.email, token: 'gtok-web', key: '' } }));
+          await gList(page);
+        }
+        await must(page, async () => (await page.textContent('#acctPwText')) !== 'Ganti password');
+      };
+      const toast = () => page.textContent('#toast');
+      // belum punya password akun: dipastikan lewat Google, lalu dibuat
+      await open({ noPw: true });
+      expect((await page.textContent('#acctPwText')) === 'Buat password akun' && !(await page.$eval('#sideAcct', (e) => e.classList.contains('warn'))), what + 'menunya, atau ditandai seperti akun versi lama');
+      await page.click('#sideAcct'); expect((await visible(page, '#acctDel')) === !app && !(await visible(page, '#acctCut')), what + 'isi menu akun'); await page.click('#acctPwBtn');
+      expect(await visible(page, '#acpwGoogle') && !(await visible(page, '#acpwOld')) && !(await visible(page, '#acpwNew')) && !(await visible(page, '#acpwGo')), what + 'langkah pertamanya');
+      await page.click('#acpwGoogle'); await must(page, () => visible(page, '#acpwNew'));
+      expect(!(await visible(page, '#acpwOld')) && !(await visible(page, '#acpwGoogle')) && !(await visible(page, '#acpwForgot')), what + 'langkah keduanya');
+      await page.fill('#acpwNew', 'pendek'); await page.click('#acpwGo'); expect(/minimal 12/.test(await page.textContent('#acpwErr')), what + 'password pendek diterima');
+      await page.fill('#acpwNew', 'password-akun-uji'); await page.fill('#acpwNew2', 'password-akun-uji'); await page.click('#acpwGo');
+      await must(page, async () => (await toast()).startsWith('Password akun dibuat.'));
+      expect((await page.textContent('#acctPwText')) === 'Ganti password', what + 'menunya sesudah punya password');
+      if (app) expect(posted.find((b) => b.action === 'google').aim === 'sure' && posted.find((b) => b.action === 'password').new === 'password-akun-uji', JSON.stringify(posted));
+      else expect(H.starts[0].aim === 'sure' && H.starts[0].tok === 'Bearer gtok-web' && H.passwords[0].flow === G_FLOW && H.passwords[0].new === H.auth && !H.passwords[0].password, JSON.stringify(H.passwords));
+      // sudah punya di tempat lain: cukup dimasukkan
+      await open({});
+      expect((await page.textContent('#acctPwText')) === 'Masukkan password akun', what + 'menunya bila password akunnya sudah ada');
+      await page.click('#sideAcct'); await page.click('#acctPwBtn');
+      expect((await page.textContent('#acpwOldLab')) === 'Password akun' && !(await visible(page, '#acpwNew')) && await visible(page, '#acpwForgot'), what + 'dialognya');
+      await page.fill('#acpwOld', 'salah'); await page.click('#acpwGo'); await must(page, async () => /salah/.test(await page.textContent('#acpwErr')));
+      await page.fill('#acpwOld', 'password-akun-uji'); await page.click('#acpwGo'); await must(page, async () => (await toast()).startsWith('Password akun dimasukkan.'));
+      if (!app) { const a = await page.evaluate(() => JSON.parse(sessionStorage.getItem('bd.webacct') || localStorage.getItem('bd.webacct'))); expect(a.key === H.key && a.token === 'tok-kunci' && H.logouts.join() === 'Bearer gtok-web', JSON.stringify([a, H.logouts])); }
+      // putuskan Google
+      if (app) { await page.click('#mainMenuBtn'); await page.click('#mainMenu [data-go="set"]'); await must(page, () => visible(page, '#setGoogleCut')); await page.click('#setGoogleCut'); } else { await page.click('#sideAcct'); await page.click('#acctCut'); }
+      await page.fill('#acpwOld', 'password-akun-uji'); await page.click('#acpwGo'); await must(page, async () => (await toast()).startsWith('Google sudah diputus'));
+      if (app) await must(page, async () => !(await visible(page, '#setGoogleCard'))); else expect(H.cuts[0].password === H.auth, JSON.stringify(H.cuts));
+      // hapus akun tanpa password akun; yang dibatalkan membuang buktinya
+      await open({ noPw: true });
+      const del = async () => { if (app) { if (!(await visible(page, '#setDelAcct'))) { await page.click('#mainMenuBtn'); await page.click('#mainMenu [data-go="set"]'); } await page.click('#setDelAcct'); } else { await page.click('#sideAcct'); await page.click('#acctDel'); } };
+      await del(); expect(await visible(page, '#acpwGoogle') && !(await visible(page, '#acpwOld')), what + 'hapus akun meminta password yang tidak ada');
+      await page.click('#acpwGoogle'); await must(page, async () => (await visible(page, '#acpwGo')) && (await page.textContent('#acpwGo')) === 'Hapus akun');
+      await page.click('#acpwModal [data-close]'); await page.waitForTimeout(150);
+      if (app) expect(posted[posted.length - 1].action === 'google-stop' && !posted.some((b) => b.action === 'delete'), JSON.stringify(posted));
+      await del(); await page.click('#acpwGoogle'); await must(page, async () => (await visible(page, '#acpwGo')) && (await page.textContent('#acpwGo')) === 'Hapus akun');
+      await page.click('#acpwGo'); await must(page, async () => (await toast()) === 'Akun dihapus');
+      if (app) expect(!posted[posted.length - 1].password, JSON.stringify(posted)); else { expect(H.deletes[0].flow === G_FLOW && !H.deletes[0].password, JSON.stringify(H.deletes)); await must(page, () => visible(page, '#authModal')); }
+    }
+  },
+
+  // PC yang masuk lewat Google tanpa password akun tidak memegang kunci akun: PC lain langsung memakai password-nya
+  async 'google: PC tanpa kunci akun di mata PC lain'(ctx) {
+    const st = baseState();
+    st.acct = { loggedIn: true, email: 'gilang@contoh.id', hasKey: true };
+    st.devices = [{ id: '444555666', name: 'PC-GOOGLE', online: true, count: 0, last: 1, noKey: true, pub: 'p' }];
+    const { page } = await ctx.open(st);
+    await page.click('#preview');
+    expect(await visible(page, '#pwModal') && (await page.textContent('#pwErr')) === '' && !(await posts(page)).some((m) => m && m.cmd === 'openSession'), 'kunci akun dicoba dulu ke PC yang tidak memegangnya');
+    await page.keyboard.press('Escape');
+    page.on('dialog', (d) => d.accept());
+    await page.click('#devMenuBtn'); await page.click('#devMenu button:has(use[href="#i-info"])');
+    await page.click('#ifRemove');
+    await must(page, async () => /Password PC lain yang tersimpan di sana tidak ikut terhapus/.test(await page.textContent('#toast')));
+    expect(!(await visible(page, '#rmModal')), 'ditawari mengganti password akun, padahal PC itu tidak memegang kuncinya');
+    // di PC itu sendiri: pilihan yang butuh kunci akun mengatakan sebabnya
+    const s2 = baseState();
+    s2.acct = { loggedIn: true, email: 'gilang@contoh.id', hasKey: false, bare: true, google: true, noPw: true };
+    s2.local.verify = 'acct'; s2.settings.verify = 'acct';
+    const p2 = (await ctx.open(s2)).page;
+    await p2.click('#mainMenuBtn'); await p2.click('#mainMenu [data-go="set"]');
+    await must(p2, () => visible(p2, '#setRelayBare')); expect(!(await visible(p2, '#setRelayOld')), 'disebut akun versi lama');
+    await p2.click('.nav-item[data-view="me"]');
+    expect(/butuh password akun/.test(await p2.textContent('body')), 'sebab PC ini tidak bisa diremote');
+  },
+
+  // Bantuan dan Keamanan menjelaskan masuk dengan Google hanya di hub yang menerimanya
+  async 'google: penjelasannya di halaman umum'(ctx) {
+    for (const on of [false, true]) for (const [p, n] of [['help', 1], ['security', 1], ['privacy', 0]]) {
+      const st = baseState(); fakeSite(st); st.storage = { 'bd.lang': 'id' };
+      st.routes['/api/version'] = (req, res, b, json) => json({ hub: '0.3.0', web: 'x', ...(on ? { google: 'https://contoh.id' } : {}) });
+      const { page } = await ctx.open(st, cspWatch, p);
+      await page.waitForTimeout(150);
+      const got = await page.$$eval('[data-google]', (l) => l.map((e) => e.checkVisibility()));
+      expect(got.length === n && got.every((x) => x === on), p + (on ? ' dengan' : ' tanpa') + ' Google: ' + got.join());
+      expect(!(await page.evaluate(() => window.__csp)).length, p + ': CSP');
+    }
+  },
+
+  // Halaman /google: siapa, untuk perangkat mana, dan kodenya; tiketnya baru diserahkan sesudah disetujui
+  async 'google: halaman persetujuan'(ctx) {
+    const csp = /const adminCSP = ((?:"[^"]*"\s*\+?\s*)+)/.exec(goFile('reports.go'))[1].match(/"[^"]*"/g).map((x) => JSON.parse(x)).join('');
+    const open = async (look, { hash = '#' + G_FLOW + '.' + G_TICKET, query = '', storage = {} } = {}) => {
+      const st = baseState(); st.browser = true; st.storage = storage; const asked = [], went = [];
+      const html = (req, res) => { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': csp }); res.end(fs.readFileSync(path.join(WEB, 'google.html'), 'utf8').replace('<html lang="id"', '<html lang="id" data-utama="en"')); };
+      st.routes = { '/google': html, '/api/account/google/look': (req, res, b, json) => { asked.push(b); json(...look); },
+        ['/google/' + G_FLOW]: (req, res) => { went.push('lagi'); res.end('google'); }, ['/google/' + G_FLOW + '/' + G_TICKET]: (req, res) => { went.push('kembali'); res.end('aplikasi'); } };
+      const { page } = await ctx.open(st, cspWatch, 'google' + query + hash);
+      return { page, asked, went };
+    };
+    const ok = { app: 'app', name: '<b>PC</b>-KANTOR', code: 'K7F-3QX', email: 'gilang@contoh.id', sure: false, back: '/google/' + G_FLOW + '/' + G_TICKET };
+    let { page, asked, went } = await open([ok], { query: '?l=id' });
+    await must(page, async () => (await page.textContent('#ggTitle')) === 'Masuk ke FarGrip?');
+    expect(asked.length === 1 && asked[0].flow === G_FLOW && asked[0].ticket === G_TICKET && !asked[0].secret, JSON.stringify(asked));
+    expect((await page.textContent('#ggName')) === '<b>PC</b>-KANTOR' && (await page.textContent('#ggMail')) === 'gilang@contoh.id' && (await page.textContent('#ggCode')) === 'K7F-3QX', 'yang ditampilkan');
+    expect(!page.url().includes(G_TICKET) && !went.length, 'tiketnya tinggal di alamat, atau diserahkan tanpa disetujui: ' + page.url());
+    expect(!(await page.evaluate(() => window.__csp)).length, 'CSP: ' + JSON.stringify(await page.evaluate(() => window.__csp)));
+    const seen = await page.$eval('#ggGo', (e) => { const c = getComputedStyle(e); return [c.color, c.backgroundColor, e.getBoundingClientRect().height]; });
+    expect(seen[0] === 'rgb(255, 255, 255)' && seen[1] === 'rgb(29, 91, 216)' && seen[2] >= 44, 'tombolnya: ' + seen.join());
+    if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'google-setuju.png') });
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; }); await page.waitForTimeout(300);
+    const dark = await contrastIssues(page, 'body', 4.5); expect(!dark.length, 'tema gelap: ' + dark.join('; '));
+    await page.click('[data-lang="en"]'); await must(page, async () => (await page.textContent('#ggTitle')) === 'Sign in to FarGrip?'); // dimuat ulang tanpa kehilangan permintaannya
+    await page.click('#ggGo'); await must(page, async () => went.join() === 'kembali');
+    ({ page, went } = await open([{ ...ok, why: 'denied', error: 'Masuk dengan Google dibatalkan.', email: '' }]));
+    await must(page, async () => (await page.textContent('#ggSub')) === 'Sign-in with Google was cancelled.');
+    expect(!(await visible(page, '#ggFacts')), 'akun kosong ditampilkan'); await page.click('#ggGo'); await must(page, async () => went.join() === 'lagi');
+    ({ page } = await open([{ error: 'x', why: 'expired' }, 410])); await must(page, async () => (await page.textContent('#ggTitle')) === 'This request has ended');
+    for (const [hash, title] of [['#selesai', 'Selesai'], ['#lanjut', 'Satu langkah lagi'], ['#gagal', 'Belum berhasil'], ['#habis', 'Permintaan ini sudah berakhir'], ['', 'Permintaan ini sudah berakhir'], ['#constructor', 'Permintaan ini sudah berakhir'], ['#' + G_FLOW, 'Permintaan ini sudah berakhir']]) {
+      const x = await open([ok], { hash, query: '?l=id' });
+      expect((await x.page.textContent('#ggTitle')) === title && !x.asked.length && !(await visible(x.page, '#ggSlip')), hash + ': ' + (await x.page.textContent('#ggTitle')));
+    }
+  },
+
+  // "Tetap masuk" menurut kotaknya saat itu, juga sesudah tombol Google sempat ditekan lalu dibatalkan
+  async 'google: Tetap masuk mengikuti kotaknya'(ctx) {
+    for (const keep of [true, false]) {
+      const { page } = await openGoogle(ctx, { step: 'denied', noPw: false });
+      await must(page, () => visible(page, '#authGoogle'));
+      await page.setChecked('#authKeep', !keep); await page.click('#authGoogle');
+      await must(page, async () => /dibatalkan/.test(await page.textContent('#authErr')));
+      expect(await page.isChecked('#authKeep') === !keep, 'kotaknya berubah sesudah kembali dari Google');
+      await page.setChecked('#authKeep', keep);
+      await page.fill('#authEmail', 'gilang@contoh.id'); await page.fill('#authPw', 'password-akun-uji'); await page.click('#authGo'); await gList(page);
+      const at = await page.evaluate(() => (localStorage.getItem('bd.webacct') ? 'tetap' : sessionStorage.getItem('bd.webacct') ? 'tab ini' : 'belum masuk'));
+      expect(at === (keep ? 'tetap' : 'tab ini'), 'kotaknya ' + (keep ? '' : 'tidak ') + 'dicentang, masuknya: ' + at);
+    }
+  },
+
+  // Beberapa tab di satu browser: yang satu tidak mengeluarkan yang lain, dan tidak menimpa simpanannya
+  async 'google: beberapa tab'(ctx) {
+    const { page: a, st, H } = await openGoogle(ctx, { noPw: false, tabs: true });
+    const at = (p) => p.evaluate(() => (JSON.parse(localStorage.getItem('bd.webacct') || 'null') || {}).token || '');
+    const tab = async () => { const p = await a.context().newPage(); p.setDefaultTimeout(8000); await p.goto(a.url().replace(/#.*/, '')); return p; };
+    st.routes['/api/account/logout'] = (req, res, b, json) => { H.toks.delete((req.headers.authorization || '').replace('Bearer ', '')); json({ ok: true }); };
+    await must(a, () => visible(a, '#authGoogle')); await a.check('#authKeep'); await a.click('#authGoogle'); await gList(a);
+    const b = await tab(); await gList(b);
+    // password akunnya dimasukkan di satu tab: token lamanya dicabut, dan tab yang lain memakai yang baru
+    await a.click('#sideAcct'); await a.click('#acctPwBtn'); await a.fill('#acpwOld', 'password-akun-uji'); await a.click('#acpwGo');
+    await must(a, async () => /^Password akun dimasukkan/.test(await a.textContent('#toast')));
+    await b.evaluate(() => window.shell.acctChanged());
+    await must(b, async () => (await b.textContent('#acctPwText')) === 'Ganti password');
+    expect((await at(b)) === 'tok-kunci' && !(await visible(b, '#authModal')), 'tab lain menghapus masuknya: ' + await at(b));
+    // keluar di satu tab tidak menghapus nama yang baru diberikan di tab lain
+    await b.evaluate(() => { const l = JSON.parse(localStorage.getItem('bd.devices') || '[]'); localStorage.setItem('bd.devices', JSON.stringify([...l.filter((x) => x.id !== '444555666'), { id: '444555666', name: 'NAMA-BARU', own: 'gilang@contoh.id' }])); });
+    await a.click('#sideAcct'); await a.click('#acctLogout'); await must(a, () => visible(a, '#authGoogle'));
+    expect(/NAMA-BARU/.test(await a.evaluate(() => localStorage.getItem('bd.devices'))), 'nama PC dari tab lain hilang');
+    // password PC yang diingat di tab yang tidak "tetap masuk" tidak menimpa akun lain yang tetap masuk di browser ini
+    H.toks.add('gtok-web'); await a.uncheck('#authKeep'); await a.click('#authGoogle'); await gList(a);
+    await a.evaluate(() => localStorage.setItem('bd.webacct', JSON.stringify({ email: 'lain@contoh.id', token: 'tok-lain', key: 'k' })));
+    await a.click('#devActions [data-act="go"]'); await must(a, () => visible(a, '#pwModal')); await a.fill('#pwInput', 'rahasia-pc'); await a.click('#pwForm .primary');
+    await must(a, async () => (await a.evaluate(() => window.__ws.length)) === 1); await a.evaluate(() => { S.id = '444555666'; onConnected(); hook('connected', S.id, 'PC-KANTOR'); endSession(''); });
+    await must(a, async () => /"vk"/.test(await a.evaluate(() => sessionStorage.getItem('bd.webacct'))));
+    expect((await at(a)) === 'tok-lain', 'akun lain di browser ini tertimpa: ' + await at(a));
+  },
+
+  // PC yang hilang masih memegang kunci akun: dari perangkat yang masuk lewat Google pun password akunnya harus sungguh diganti
+  async 'google: PC hilang dikeluarkan'(ctx) {
+    const { page, H, acct } = await openGoogle(ctx, { noPw: false, acct: { email: 'gilang@contoh.id', token: 'gtok-web', key: '' }, devices: [{ id: '444555666', name: 'LAPTOP', online: true, count: 0, last: 1, pub: 'p', keyOld: false }] });
+    await gList(page); page.on('dialog', (d) => d.accept());
+    await page.click('#devMenuBtn'); await page.click('#devMenu button:has(use[href="#i-info"])'); await page.click('#ifRemove');
+    await must(page, () => visible(page, '#rmModal')); await page.click('#rmGo');
+    await must(page, () => visible(page, '#acpwNew'));
+    expect((await page.textContent('#acpwTitle')) === 'Ganti password akun' && await visible(page, '#acpwOld'), 'dialognya: ' + await page.textContent('#acpwTitle'));
+    await page.fill('#acpwOld', 'password-akun-uji'); await page.fill('#acpwNew', 'password-baru-uji'); await page.fill('#acpwNew2', 'password-baru-uji'); await page.click('#acpwGo');
+    await must(page, async () => /^Password akun diganti/.test(await page.textContent('#toast')));
+    expect(H.passwords.length === 1 && H.passwords[0].password === H.auth && H.passwords[0].new && H.passwords[0].new !== H.auth && (await acct()).key && (await page.textContent('#acctPwText')) === 'Ganti password', JSON.stringify(H.passwords));
+  },
+
+  // Password akunnya dibuat di perangkat lain selagi halaman ini terbuka: menunya ikut, dan yang terlanjur membuatnya diarahkan
+  async 'google: keadaan akun yang berubah di perangkat lain'(ctx) {
+    const bare = { email: 'gilang@contoh.id', token: 'gtok-web', key: '' };
+    let { page, st, H } = await openGoogle(ctx, { step: 'sure', noPw: true, acct: bare });
+    const label = () => page.textContent('#acctPwText');
+    await must(page, async () => (await label()) === 'Buat password akun');
+    H.noPw = false; await page.click('#sideAcct'); await must(page, async () => (await label()) === 'Masukkan password akun');
+    await page.click('#acctPwBtn'); expect((await page.textContent('#acpwTitle')) === 'Masukkan password akun', 'dialognya: ' + await page.textContent('#acpwTitle'));
+    // sudah sampai di langkah kedua
+    ({ page, st, H } = await openGoogle(ctx, { step: 'sure', noPw: true, acct: bare }));
+    st.routes['/api/account/password'] = (req, res, b, json) => { H.passwords.push(b); json(H.late ? { error: 'Permintaan masuk itu sudah dipakai atau kedaluwarsa. Mulai lagi dari tombol Google.', why: 'expired' } : { error: 'Akun ini sudah punya password akun, dibuat di perangkat lain. Masukkan password itu.' }, H.late ? 410 : 409); };
+    const second = async () => { await page.click('#acpwGoogle'); await must(page, () => visible(page, '#acpwNew')); await page.fill('#acpwNew', 'password-baru-uji'); await page.fill('#acpwNew2', 'password-baru-uji'); await page.click('#acpwGo'); };
+    await must(page, async () => (await label()) === 'Buat password akun'); await page.click('#sideAcct'); await page.click('#acctPwBtn');
+    // bukti dari Google yang kedaluwarsa: tombolnya ada di sana juga, dan mengulanginya jalan
+    H.late = true; await second(); await must(page, async () => /kedaluwarsa/.test(await page.textContent('#acpwErr')));
+    expect(await visible(page, '#acpwGoogle') && await visible(page, '#acpwNew'), 'disuruh mulai dari tombol Google yang tidak ada');
+    H.late = false; H.noPw = false; await second();
+    await must(page, async () => (await page.textContent('#acpwTitle')) === 'Masukkan password akun');
+    expect(/baru saja dibuat di perangkat lain/.test(await page.textContent('#acpwErr')) && await visible(page, '#acpwOld') && !(await visible(page, '#acpwNew')) && !(await visible(page, '#acpwGoogle')), 'arahannya: ' + await page.textContent('#acpwErr'));
+    await page.fill('#acpwOld', 'password-akun-uji'); await page.click('#acpwGo'); await must(page, async () => /^Password akun dimasukkan/.test(await page.textContent('#toast')));
+    // PC yang hanya menerima kunci akun: sebabnya bukan "belum masuk akun yang sama"
+    ({ page } = await openGoogle(ctx, { noPw: false, acct: bare })); await gList(page);
+    await page.evaluate(() => window.shell.relay('status', '444555666', [REASONS['acct-only'], true, 'acct-only']));
+    await must(page, async () => /^PC-KANTOR hanya menerima perangkat yang memegang password akun/.test(await page.textContent('#toast')));
+    // "Putuskan semua sesi" di PC yang meminta password: password-nya bisa diisi
+    await page.evaluate(() => {
+      window.WebSocket = class { constructor() { this.readyState = 1; setTimeout(() => this.onopen(), 5); } send(m) { if (JSON.parse(m).t === 'connect') setTimeout(() => this.onmessage({ data: JSON.stringify({ t: 'reject', reason: 'need-password' }) }), 5); } close() {} };
+      document.querySelector('#devKick').click();
+    });
+    await must(page, () => visible(page, '#pwModal')); expect((await page.textContent('#pwTitle')) === 'Putuskan semua sesi di PC-KANTOR' && await visible(page, '#pwInput'), await page.textContent('#pwTitle'));
+  },
+
+  // Jawaban yang terlambat, dan hub yang sebentar tidak menjawab
+  async 'google: jawaban hub yang terlambat'(ctx) {
+    // situs: dibatalkan lalu masuk dengan password selagi hub ditanya: halamannya tidak dibawa ke Google
+    let { page, st, H, acct } = await openGoogle(ctx, { noPw: false }), go; const hold = () => { H.slow = new Promise((r) => { go = r; }); };
+    await must(page, () => visible(page, '#authGoogle')); hold();
+    await page.click('#authGoogle'); await must(page, async () => H.starts.length === 1);
+    await page.fill('#authEmail', 'gilang@contoh.id'); await page.fill('#authPw', 'password-akun-uji'); await page.click('#authGo'); await gList(page);
+    const url = page.url(); go(); await page.waitForTimeout(400);
+    expect(page.url() === url && (await acct()).key === H.key && !(await visible(page, '#authModal')) && !(await page.evaluate(() => sessionStorage.getItem('bd.google'))), 'dibawa pergi sesudah masuk: ' + page.url());
+    // dialog "Buat password akun" yang ditutup selagi hub ditanya tidak terbuka lagi sendiri
+    ({ page, st, H, acct } = await openGoogle(ctx, { step: 'sure', acct: { email: 'gilang@contoh.id', token: 'gtok-web', key: '' } })); await must(page, async () => (await page.textContent('#acctPwText')) === 'Buat password akun'); hold();
+    await page.click('#sideAcct'); await page.click('#acctPwBtn'); await page.click('#acpwGoogle'); await must(page, async () => H.starts.length === 1);
+    await page.click('#acpwModal [data-close]'); go(); await page.waitForTimeout(400);
+    expect(!(await visible(page, '#acpwModal')) && !(await visible(page, '#authModal')) && !H.finishes.length, 'dialognya kembali sendiri');
+    // dibatalkan persis sebelum hub menjawab: tokennya dicabut lagi, dan tidak ada yang masuk
+    ({ page, st, H, acct } = await openGoogle(ctx, { step: 'new' })); await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle');
+    await must(page, async () => (await page.textContent('#authGo')) === 'Buat akun'); H.wait = new Promise((r) => { go = r; });
+    await page.click('#authGo'); await must(page, async () => H.finishes.length === 2); await page.click('#authBack'); go();
+    await must(page, async () => H.logouts.join() === 'Bearer gtok-web'); expect(!(await acct()) && await visible(page, '#authEmail'), 'tetap masuk sesudah dibatalkan');
+    // hub sebentar tidak menjawab: tombolnya tetap seperti terakhir diketahui, dan muncul begitu diketahui
+    for (const known of ['1', '0']) {
+      ({ page, st, H } = await openGoogle(ctx, { before: (pg) => pg.addInitScript((k) => { if (!localStorage.getItem('bd.googleOn')) localStorage.setItem('bd.googleOn', k); }, known) }));
+      const v = st.routes['/api/version']; st.routes['/api/version'] = (req, res) => { res.writeHead(502); res.end('x'); };
+      await page.evaluate((k) => localStorage.setItem('bd.googleOn', k), known); await page.reload(); await must(page, () => visible(page, '#authEmail')); await page.waitForTimeout(250);
+      expect(await visible(page, '#authGoogle') === (known === '1') && await page.evaluate(() => localStorage.getItem('bd.googleOn')) === known, 'tombolnya berubah tanpa jawaban hub, dari ' + known);
+      st.routes['/api/version'] = v; if (known === '0') await must(page, () => visible(page, '#authGoogle'), 8000);
+    }
+  },
+
+  // Tab situsnya sendiri tidak berakhir di halaman tanpa jalan keluar, dan aplikasinya tidak dibawa ke situs
+  async 'google: permintaan yang berakhir di hub'(ctx) {
+    let { page, st, H } = await openGoogle(ctx);
+    const html = (req, res) => { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(fs.readFileSync(path.join(WEB, 'google.html'), 'utf8')); };
+    const app = (req, res) => { res.writeHead(303, { Location: '/?web=1' }); res.end(); }; // alamat /login dijawab halaman yang sama; bagian '#'-nya ikut terbawa
+    Object.assign(st.routes, { '/google': html, '/login': app, ['/google/' + G_FLOW]: (req, res) => { res.writeHead(303, { Location: '/google#habis' }); res.end(); } });
+    await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle');
+    await must(page, async () => /sudah dipakai atau kedaluwarsa/.test(await page.textContent('#authErr')));
+    expect(await visible(page, '#authGoogle') && !page.url().includes('#'), 'formnya tidak siap dicoba lagi: ' + page.url());
+    // sudah masuk, lalu mundur ke halaman Google: kembali ke daftar PC-nya, tanpa galat
+    st.routes['/google/' + G_FLOW] = (req, res) => { res.writeHead(303, { Location: '/?web=1#google=' + G_TICKET }); res.end(); };
+    await page.click('#authGoogle'); await gList(page);
+    await page.goto(new URL('/google#habis', page.url()).href); await gList(page); await page.waitForTimeout(300);
+    expect(!(await visible(page, '#authModal')) && !/kedaluwarsa/.test(await page.textContent('#toast')), 'yang sudah masuk disuruh mengulang');
+  },
+
+  // Papan ketik, layar kecil, dan tema gelap
+  async 'google: papan ketik, layar kecil, dan tema gelap'(ctx) {
+    const mail = 'gilang.ramadhan.kusumawardhana.putra@perusahaan-nusantara.contoh.id';
+    for (const lang of ['id', 'en']) {
+      const small = { ...ctx, open: (st, b, q) => { st.pageOpts = { viewport: { width: 360, height: 700 } }; return ctx.open(st, b, q); } };
+      const { page, H } = await openGoogle(small, { step: 'new', storage: { 'bd.lang': lang, 'bd.theme': 'dark' } }); H.mail = mail;
+      await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle'); await must(page, async () => (await page.textContent('#authSub')).includes(mail));
+      const wide = await page.evaluate(() => [...document.querySelectorAll('#authModal *')].filter((e) => e.checkVisibility() && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline').map((e) => e.id || e.className));
+      expect(!wide.length && await page.evaluate(() => document.documentElement.scrollWidth <= 360), lang + ': melebihi lebar layar: ' + wide.join());
+      expect(!(await contrastIssues(page, '#authModal', 4.5)).length, lang + ': ' + (await contrastIssues(page, '#authModal', 4.5)).join('; '));
+    }
+    // tombol utamanya langsung terpilih; Enter yang ditekan berkali-kali hanya mengirim sekali
+    const st = baseState(); st.acct = { loggedIn: false, email: '' }; let now = { step: '' }, sent = 0;
+    st.routes = { '/api/local/account': (req, res, b, json) => {
+      if (req.method === 'GET') return json({ ...st.acct, googleOn: true });
+      if (b.action === 'google') now = { step: 'wait', code: 'K7F-3QX' };
+      if (b.action === 'password') { sent++; return setTimeout(() => json({ error: 'Password akun sekarang salah.' }, 403), 400); }
+      return json(now);
+    } };
+    const { page } = await ctx.open(st);
+    await page.click('#sideAcct'); await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle'); await must(page, () => visible(page, '#authGCode'));
+    now = { step: 'new', email: mail }; await must(page, async () => (await page.textContent('#authGo')) === 'Buat akun');
+    expect(await page.evaluate(() => document.activeElement.id) === 'authGo', 'yang terpilih: ' + await page.evaluate(() => document.activeElement.id));
+    st.acct = { loggedIn: true, email: 'gilang@contoh.id', hasKey: true }; now = { step: '' }; await page.reload(); await must(page, async () => (await page.textContent('#acctPwText')) === 'Ganti password' && (await page.textContent('#acctName')) === 'gilang');
+    await page.click('#sideAcct'); await page.click('#acctPwBtn'); await page.fill('#acpwOld', 'password-lama-uji'); await page.fill('#acpwNew', 'password-baru-uji'); await page.fill('#acpwNew2', 'password-baru-uji');
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Enter');
+    await must(page, async () => /salah/.test(await page.textContent('#acpwErr'))); expect(sent === 1, 'terkirim ' + sent + ' kali');
+  },
+
   async 'akun: dialog Masuk, Lupa password di baris tombol'(ctx) {
     const st = baseState();
     st.acct = { loggedIn: false, email: '' };
@@ -5166,6 +5695,27 @@ const SCENARIOS = {
       });
       expect(!cut.length, what + 'terpotong di jendela Keamanan: ' + cut.join(', '));
       if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'privasi-' + lang + (hp && '-' + hp) + '.png') });
+      // Sesuaikan: semua isiannya terjangkau, dan pratinjaunya tetap terlihat sebagian besar selagi yang terakhir dipakai
+      for (const card of ['new', 'terminal']) {
+        await page.evaluate((id) => (id === 'new' ? document.querySelector('#privGrid [data-id="new"]').click() : ovOpen(privOf(id))), card);
+        if (card === 'new') await page.setInputFiles('#ovFile', { name: 'a.png', mimeType: 'image/png', buffer: await pngOf(ctx.browser, 64, 36, '#c81e1e') });
+        if (card === 'new') await waitFor(page, () => visible(page, '#ovFitRow'));
+        const bad = await page.evaluate(() => {
+          const body = document.querySelector('#ovEdit'), out = [];
+          if (body.scrollWidth > body.clientWidth) out.push('melebar ' + (body.scrollWidth - body.clientWidth));
+          for (const e of body.querySelectorAll('button, input, textarea, select, label')) {
+            if (!e.checkVisibility()) continue;
+            e.scrollIntoView({ block: 'nearest' });
+            const r = e.getBoundingClientRect(), v = body.getBoundingClientRect(), look = document.querySelector('#ovView').getBoundingClientRect();
+            if ((e.tagName === 'BUTTON' && e.scrollWidth > e.clientWidth + 1) || r.left < v.left || r.right > v.right || r.bottom > v.bottom + 1) out.push(e.textContent.trim().slice(0, 30) || e.id);
+            if (Math.min(look.bottom, v.bottom) - Math.max(look.top, v.top) < look.height * 0.9) out.push('pratinjaunya tergulir di ' + (e.id || e.textContent.trim().slice(0, 30)));
+          }
+          return out;
+        });
+        expect(!bad.length, what + 'editor ' + card + ': ' + bad.join(', '));
+        if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'sesuaikan-' + card + '-' + lang + (hp && '-' + hp) + '.png') });
+        await page.evaluate(() => document.querySelector('#ovBack').click());
+      }
     }
   },
 
@@ -6372,8 +6922,8 @@ const SCENARIOS = {
     await page.click('#ccBtn');
     await page.click('#bSec');
     expect(await visible(page, '#secModal') && !(await visible(page, '#ccMenu')) && !(await page.$('#ccMenu .cm-item #bSec')), 'jendela Keamanan tidak terbuka, atau menunya masih menutupi');
-    const all18 = await page.$$eval('#privGrid .priv-card', (l) => l.map((b) => b.textContent.trim()));
-    expect(all18.slice(0, 4).join() === 'Tidak ada,Gelapkan layar,Matikan layar,Akuarium' && all18.pop() === 'Putih', 'kartunya: ' + all18.join());
+    const cards = await page.$$eval('#privGrid .priv-card', (l) => l.map((b) => b.textContent.trim()));
+    expect(cards.slice(0, 5).join() === 'Tidak ada,Gelapkan layar,Matikan layar,Buat sendiri,Akuarium' && cards.pop() === 'Putih', 'kartunya: ' + cards.join());
     const rows = await page.$$eval('#secModal section:last-child > *', (l) => l.map((e) => (e.querySelector('select') ? e.firstChild.textContent : e.textContent).trim()).filter(Boolean));
     expect(rows.join(' | ') === 'Selama sesi | Bisukan PC remote | Putus otomatis saat idle | Setelah sesi selesai | Layar privasi | Kunci PC remote | Kembalikan suara PC remote', 'pilihannya: ' + rows.join(' | '));
     expect(/Ctrl\+Alt\+Shift\+F12/.test(await page.textContent('#secModal')) && (await picked()) === 'none', 'pintasan darurat tidak disebut, atau yang terpilih ' + (await picked()));
@@ -6839,7 +7389,7 @@ const SCENARIOS = {
     // sesi berikutnya dari perangkat lain, yang tidak mengingat apa-apa
     p = await open({}, { kept: 'kucing', keptTouch: true });
     let [asked] = await privSent(p, 0);
-    expect(asked && asked.again === true && asked.spec.scene === 'kucing' && asked.spec.keep === true && asked.spec.touch === true && (await p.after()) === 'touch', 'dari perangkat lain, sampai disentuh: ' + JSON.stringify(asked));
+    expect(asked && asked.again === true && !asked.same && asked.spec.scene === 'kucing' && asked.spec.keep === true && asked.spec.touch === true && (await p.after()) === 'touch', 'dari perangkat lain, sampai disentuh: ' + JSON.stringify(asked));
     await p.reply();
     expect((await p.badge()) === 'Overlay privasi aktif' && (await p.quit()) === 'bye 0,touch', 'sampai disentuh: ' + (await p.badge()));
     p = await open({}, { kept: 'black' });
@@ -6889,7 +7439,7 @@ const SCENARIOS = {
     await page.evaluate(() => document.querySelector('#bSec').click());
     const first = await look(), names = await page.$$eval('#privGrid .priv-card', (l) => l.map((b) => b.textContent.trim()));
     expect(first.length === 14 && new Set(first).size === 14, 'gambar kartunya: ' + first.length + ', berbeda ' + new Set(first).size);
-    expect(names.slice(3, 6).join() === 'Akuarium,Hujan malam,Perapian' && names.every(Boolean), 'nama kartunya: ' + names.join());
+    expect(names.slice(4, 7).join() === 'Akuarium,Hujan malam,Perapian' && names.every(Boolean), 'nama kartunya: ' + names.join());
     await waitFor(page, async () => (await look()).every((s, i) => s !== first[i] || i === 12 || i === 13)); // layar biru dan pembaruan: persennya naik pelan
     // pratinjau: kanvas selebar layar, tiap titik kotak bulat; kartunya berhenti digambar di belakangnya
     const yes = () => page.evaluate(() => window.__pcs[0].dcs.ctrl.push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true }));
@@ -6946,6 +7496,411 @@ const SCENARIOS = {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.waitForTimeout(100);
     await calm('sistemnya meminta sedikit gerak');
+  },
+
+  // Teks tiap overlay bawaan bisa diganti: pratinjaunya mengikuti ketikan, dan layar PC itu mengikuti sesudah orangnya berhenti mengetik. Emoji
+  // digambar di sini, dan sampai di sana sebelum permintaannya.
+  async 'privasi: teks overlay bisa diganti sendiri'(ctx) {
+    const st = baseState();
+    const { page } = await openSession(ctx, st);
+    await waitFor(page, () => sessionUp(page));
+    const info = { ...hostInfo('ok'), caps: [...hostInfo('ok').caps, 'privown'] };
+    const push = (m) => page.evaluate((x) => window.__pcs[0].dcs.ctrl.push(x), m);
+    const yes = (m) => push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true, ...m });
+    const wire = () => page.evaluate(() => window.__pcs[0].dcs.ctrl.sent.filter((m) => /^priv/.test(m.t)));
+    const saved = () => page.evaluate(() => (JSON.parse(localStorage.getItem('bd.overlay')) || {}).text);
+    const look = () => page.$eval('#ovView canvas', (c) => c.toDataURL());
+    await push(info);
+    await page.click('#ccBtn');
+    await page.click('#bSec');
+    // tanpa overlay yang menyala: yang terakhir dipakai, dan tidak ada yang dikirim
+    await page.click('#privEdit');
+    expect((await page.textContent('#ovName')) === 'Aurora' && (await page.textContent('#ovUse')) === 'Pakai' && !(await page.textContent('#ovLive')), 'tanpa overlay: ' + (await page.textContent('#ovName')));
+    await page.click('#ovBack');
+    expect(!(await wire()).length, 'membuka editornya menyalakan layarnya');
+    await page.click('#privGrid [data-id="black"]');
+    await yes();
+    expect(await page.isDisabled('#privEdit') && (await page.getAttribute('#privEdit', 'title')) === 'Pilih overlay-nya dulu', '"Gelapkan layar" bisa diberi tulisan'); // sengaja: layar hitam ya layar hitam
+    await page.click('#privGrid [data-id="kucing"]');
+    await yes();
+    const before = (await wire()).length;
+    await page.click('#privEdit');
+    expect((await page.textContent('#ovName')) === 'Kucing tidur' && !(await visible(page, '#secTitle')) && !(await visible(page, '#privGrid')) && (await page.inputValue('#ovTitle')) === 'Sst, lagi tidur.' && (await page.inputValue('#ovSub')) === 'Jangan dibangunkan, jangan diklik.', 'editornya: ' + (await page.textContent('#ovName')) + ' / ' + (await page.inputValue('#ovTitle')));
+    expect(!(await visible(page, '#ovReset')) && !(await visible(page, '#ovOwn')) && !(await visible(page, '#ovDel')) && (await page.textContent('#ovLive')) === 'Tampil di PC remote' && (await page.textContent('#ovUse')) === 'Selesai', 'tombol yang tidak berlaku tampil, atau tidak disebut sedang tampil');
+    const was = await look();
+    await page.fill('#ovTitle', 'Balik jam 3 “ya” 😴');
+    await page.focus('#ovSub');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Résumé');
+    expect((await look()) !== was, 'pratinjaunya tidak berubah');
+    expect((await page.evaluate(() => window.__pcs[0].dcs.input.sent.filter((m) => m[0] === 'k').length)) === 0, 'ketikannya sampai ke PC remote');
+    await waitFor(page, async () => (await wire()).slice(before).some((m) => m.t === 'privacy'), 3000);
+    const got = (await wire()).slice(before), last = got[got.length - 1], file = got.filter((m) => m.t === 'privpic');
+    expect(last.spec.title === 'Balik jam 3 "ya" 😴' && last.spec.sub === 'Jangan dibangunkan, jangan diklik. Resume' && last.spec.marks === '😴' && last.spec.scene === 'kucing' && last.spec.id === 'kucing' && !last.again, 'permintaannya: ' + JSON.stringify(last));
+    expect(file.length === 1 && got[0] === file[0] && file[0].id === last.spec.sheet && /^[0-9a-f]{16}$/.test(file[0].id) && Buffer.from(file[0].d, 'base64').length === 4536, 'gambar emojinya: ' + JSON.stringify(got.map((m) => m.t)));
+    expect(new Set(Buffer.from(file[0].d, 'base64')).size > 8, 'emojinya tidak tergambar');
+    expect((await saved()).kucing.title === 'Balik jam 3 “ya” 😴' && await visible(page, '#ovReset'), 'tidak tersimpan: ' + JSON.stringify(await saved()));
+    await yes();
+    // berhenti mengetik sesaat saja: satu permintaan, dan gambar emoji yang sudah sampai tidak dikirim lagi
+    const n = (await wire()).length;
+    await page.keyboard.type('!');
+    await page.keyboard.type('!!');
+    await page.keyboard.press('Escape'); // menutup editornya: yang belum terkirim dikirim sekarang
+    await waitFor(page, async () => (await wire()).length > n, 2000);
+    await page.waitForTimeout(700);
+    const more = (await wire()).slice(n);
+    expect(more.length === 1 && more[0].t === 'privacy' && more[0].spec.sub.endsWith('Resume!!!'), 'sesudah Esc: ' + JSON.stringify(more));
+    expect(await visible(page, '#privGrid') && await visible(page, '#secTitle') && (await page.evaluate(() => document.activeElement.dataset.id)) === 'kucing', 'Esc tidak kembali ke kartunya');
+    await yes();
+    // pilihan lain berganti: tulisannya tetap ikut
+    await page.click('label:has(> .switch > #privStill)');
+    const kept = (await wire()).pop();
+    expect(kept.again === true && !kept.same && kept.spec.still === true && kept.spec.sub.endsWith('Resume!!!') && kept.spec.sheet === last.spec.sheet, '"Jangan putar animasi": ' + JSON.stringify(kept));
+    await yes();
+    // teks bawaannya kembali
+    await page.click('#privEdit');
+    await page.click('#ovReset');
+    expect((await page.inputValue('#ovTitle')) === 'Sst, lagi tidur.' && !(await visible(page, '#ovReset')) && !(await saved()).kucing, 'tidak kembali: ' + (await page.inputValue('#ovTitle')));
+    await page.click('#ovUse');
+    await waitFor(page, async () => (await wire()).pop().spec.title === 'Sst, lagi tidur.' && !(await wire()).pop().spec.marks, 2000);
+    await yes();
+    // tulisan yang dihapus sungguh hilang, juga di Terminal, yang hanya punya satu isian
+    await page.click('#privGrid [data-id="terminal"]');
+    await yes();
+    await page.click('#privEdit');
+    expect(!(await visible(page, '#ovTitle')) && (await page.textContent('#ovSubName')) === 'Teks' && /SYSTEM LOG/.test(await page.inputValue('#ovSub')), 'Terminal: ' + (await page.textContent('#ovSubName')));
+    await page.fill('#ovSub', '');
+    await page.click('#ovUse');
+    await waitFor(page, async () => (await wire()).pop().spec.sub === '', 2000);
+    await yes();
+    // PC versi lama: emoji-nya dihapus dari tulisannya, tidak ada gambar yang dikirim, dan sebabnya disebut
+    await push(hostInfo('ok'));
+    await page.evaluate(() => { Overlay.setText('afk', { title: 'Ngopi ☕ dulu', sub: 'x' }); document.querySelector('#toast').hidden = true; });
+    const k = (await wire()).length;
+    await page.click('#privGrid [data-id="afk"]');
+    await yes();
+    const old = (await wire()).slice(k);
+    expect(old.length === 1 && old[0].spec.title === 'Ngopi dulu' && !('marks' in old[0].spec) && /Ubahanmu tidak tampil seutuhnya/.test(await page.textContent('#toast')), 'PC versi lama: ' + JSON.stringify(old) + ' ' + (await page.textContent('#toast')));
+  },
+
+  // Overlay buatan sendiri: gambar atau warna, dengan teks. PC itu menerima gambar jadi, berpotong-potong, dan hanya yang belum dipegangnya.
+  async 'privasi: overlay buatan sendiri'(ctx) {
+    const st = baseState();
+    const { page } = await openSession(ctx, st);
+    await waitFor(page, () => sessionUp(page));
+    const push = (m) => page.evaluate((x) => window.__pcs[0].dcs.ctrl.push(x), m);
+    const yes = (m) => push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true, ...m });
+    const wire = () => page.evaluate(() => window.__pcs[0].dcs.ctrl.sent.filter((m) => /^priv/.test(m.t)));
+    const ids = () => page.$$eval('#privGrid .priv-card', (l) => l.map((b) => b.dataset.id));
+    const dot = (sel, x, y) => page.$eval(sel, (c, at) => [...c.getContext('2d').getImageData(c.width * at[0], c.height * at[1], 1, 1).data].slice(0, 3).join(), [x, y]);
+    const files = (l) => { const out = {}; for (const m of l) if (m.t === 'privpic') (out[m.id] = out[m.id] || []).push(Buffer.from(m.d, 'base64')); return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, Buffer.concat(v)])); };
+    const pick = (el, v) => page.$eval(el, (e, x) => { e.value = x; e.dispatchEvent(new Event('input', { bubbles: true })); }, v);
+    const stored = () => page.evaluate(async () => { const d = await new Promise((ok) => { const r = indexedDB.open('fargrip-overlay', 1); r.onupgradeneeded = () => r.result.createObjectStore('pic'); r.onsuccess = () => ok(r.result); }); const n = await new Promise((ok) => { const q = d.transaction('pic').objectStore('pic').getAllKeys(); q.onsuccess = () => ok(q.result.length); }); d.close(); return n; });
+    page.on('dialog', (d) => d.accept());
+    await push({ ...hostInfo('ok'), caps: [...hostInfo('ok').caps, 'privown'] });
+    await page.click('#ccBtn');
+    await page.click('#bSec');
+    // dibuka lalu ditinggal: tidak ada kartu kosong, dan tidak ada yang dikirim
+    await page.click('#privGrid [data-id="new"]');
+    expect((await page.textContent('#ovName')) === 'Overlay buatanmu' && (await page.textContent('#ovUse')) === 'Pakai' && !(await visible(page, '#ovPicDel')) && !(await visible(page, '#ovFitRow')) && !(await visible(page, '#ovDel')), 'editor yang baru: ' + (await page.textContent('#ovName')));
+    await page.click('#ovBack');
+    expect((await ids()).length === 19 && !(await wire()).length, 'kartu kosong tertinggal: ' + (await ids()).join());
+    // gambar, warna, dan teks
+    await page.click('#privGrid [data-id="new"]');
+    await page.setInputFiles('#ovFile', { name: 'catatan.txt', mimeType: 'text/plain', buffer: Buffer.from('bukan gambar') });
+    await waitFor(page, async () => (await page.textContent('#ovErr')) === 'Gambar ini tidak bisa dibuka. Coba JPG atau PNG.');
+    await page.setInputFiles('#ovFile', { name: 'latar.png', mimeType: 'image/png', buffer: await pngOf(ctx.browser, 2400, 1500, '#1ea05a') });
+    await waitFor(page, () => visible(page, '#ovPicDel'), 8000);
+    expect(!(await page.textContent('#ovErr')) && (await page.textContent('#ovPick')) === 'Ganti gambar', 'galatnya masih tampil');
+    await waitFor(page, async () => { const [r, g, b] = (await dot('#ovView canvas', 0.02, 0.5)).split(',').map(Number); return Math.abs(r - 30) < 6 && Math.abs(g - 160) < 6 && Math.abs(b - 90) < 6; });
+    await page.fill('#ovTitle', 'Lagi rapat');
+    await page.fill('#ovSub', 'Sampai jam 3');
+    await pick('#ovBg', '#112233');
+    await pick('#ovFg', '#ffee00');
+    await pick('#ovSize', 'l');
+    await pick('#ovPos', 'top');
+    await pick('#ovFit', '1'); // utuh: 2400 x 1500 di layar 16:9, sisanya warna latar
+    expect((await dot('#ovView canvas', 0.01, 0.5)) === '17,34,51', 'warna latarnya tidak terlihat di sisi gambar yang utuh: ' + (await dot('#ovView canvas', 0.01, 0.5)));
+    if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'sesi-overlay-sendiri.png') });
+    expect(!(await wire()).length, 'dikirim sebelum dipakai');
+    // layarnya ditutup sekarang juga, dengan warna dan tulisannya; gambarnya menyusul begitu jadi
+    const quick = await page.evaluate(() => { document.querySelector('#ovUse').click(); return window.__pcs[0].dcs.ctrl.sent.filter((m) => /^priv/.test(m.t)); });
+    expect(quick.length === 1 && quick[0].on === true && !quick[0].again && quick[0].spec.bg === '#112233' && quick[0].spec.title === 'Lagi rapat' && !quick[0].spec.pic && !quick[0].spec.layer, 'tidak langsung ditutup: ' + JSON.stringify(quick));
+    await waitFor(page, async () => (await wire()).length === 2, 4000);
+    const ask = (await wire())[1], sp = ask.spec, own = sp.id;
+    expect(/^own-/.test(own) && own === quick[0].spec.id && sp.bg === '#112233' && sp.fg === '#ffee00' && sp.title === 'Lagi rapat' && sp.sub === 'Sampai jam 3' && sp.whole === true && !sp.scene && /^[0-9a-f]{16}$/.test(sp.pic) && /^[0-9a-f]{16}$/.test(sp.layer), 'permintaannya: ' + JSON.stringify(ask));
+    await yes();
+    expect((await ids()).indexOf(own) === 4 && (await page.textContent(`#privGrid [data-id="${own}"]`)).trim() === 'Lagi rapat' && await page.$eval(`#privGrid [data-id="${own}"]`, (b) => b.classList.contains('sel')), 'kartunya: ' + (await ids()).join());
+    // PC itu menyebut yang belum dipegangnya
+    await yes({ need: [sp.pic, sp.layer] });
+    await waitFor(page, async () => Object.keys(files(await wire())).length === 2, 4000);
+    await page.waitForTimeout(200);
+    const f = files(await wire());
+    expect(f[sp.pic][0] === 0xff && f[sp.pic][1] === 0xd8 && f[sp.layer].subarray(1, 4).toString() === 'PNG' && f[sp.layer].readUInt32BE(16) === 1920 && f[sp.layer].readUInt32BE(20) === 1080, 'berkasnya: ' + Object.values(f).map((b) => b.length + ' ' + b.subarray(0, 4).toString('hex')).join(', '));
+    expect((await wire()).filter((m) => m.t === 'privpic').every((m) => m.i < m.n && m.d.length <= 44000), 'potongannya terlalu besar');
+    await push({ t: 'privpic', id: sp.pic, ok: true });
+    await push({ t: 'privpic', id: sp.layer, ok: false, err: 'gambarnya tidak bisa dibaca di PC itu' });
+    expect((await page.textContent('#toast')) === 'Gambar overlay tidak bisa dipasang di PC remote: gambarnya tidak bisa dibaca di PC itu', 'penolakannya: ' + (await page.textContent('#toast')));
+    // diubah selagi tampil: hanya tulisannya yang dikirim, dan lebih dulu dari permintaannya
+    const n = (await wire()).length;
+    await page.click('#privEdit');
+    expect((await page.textContent('#ovUse')) === 'Selesai' && (await page.textContent('#ovLive')) === 'Tampil di PC remote', 'tidak disebut sedang tampil');
+    await page.fill('#ovTitle', 'Lagi rapat lagi');
+    await waitFor(page, async () => (await wire()).slice(n).some((m) => m.t === 'privacy'), 4000);
+    const next = (await wire()).slice(n), sent = Object.keys(files(next)), end = next[next.length - 1];
+    expect(end.t === 'privacy' && end.spec.pic === sp.pic && end.spec.layer !== sp.layer && sent.join() === end.spec.layer, 'yang dikirim: ' + JSON.stringify(next.map((m) => m.t + ' ' + (m.id || m.spec.layer))));
+    await yes();
+    await page.click('#ovUse');
+    // dua kartu diklik beruntun: hanya yang terakhir yang diminta
+    const k = (await wire()).length;
+    await page.evaluate((id) => { Overlay.put({ ...Overlay.get(id), title: 'baru' }); document.querySelector(`#privGrid [data-id="${id}"]`).click(); document.querySelector('#privGrid [data-id="black"]').click(); }, own);
+    await page.waitForTimeout(500);
+    expect((await wire()).slice(k).map((m) => m.spec && m.spec.id).join() === 'black', 'diminta: ' + (await wire()).slice(k).map((m) => m.spec && m.spec.id).join());
+    await yes();
+    // foto besar di HP yang lambat: editornya ditutup, atau overlay-nya sudah dipakai, sebelum gambarnya siap. Gambarnya menyusul
+    await page.evaluate(() => { const real = Overlay.shrink; Overlay.shrink = async (f) => { await new Promise((r) => { window.__go = r; }); return real(f); }; });
+    const photo = { name: 'foto.png', mimeType: 'image/png', buffer: await pngOf(ctx.browser, 640, 360, '#c81e1e') };
+    await page.click('#privGrid [data-id="new"]');
+    await page.setInputFiles('#ovFile', photo);
+    await page.fill('#ovTitle', 'Foto');
+    expect(await page.isDisabled('#ovPick') && (await page.textContent('#ovPick')) === 'Menyiapkan…', 'selagi disiapkan: ' + (await page.textContent('#ovPick')));
+    const m = (await wire()).length;
+    await page.click('#ovUse');
+    await waitFor(page, async () => (await wire()).length === m + 2); // warnanya, lalu tulisannya
+    await yes();
+    await yes();
+    await page.evaluate(() => window.__go());
+    await waitFor(page, async () => /^[0-9a-f]{16}$/.test((await wire()).pop().spec?.pic || ''), 4000);
+    const after = (await wire()).slice(m), late = after[0].spec.id, shot = after[after.length - 1];
+    expect(after.filter((x) => x.t === 'privacy').length === 3 && !after[0].spec.pic && !after[1].spec.pic && shot.spec.id === late && after[after.length - 2].t === 'privpic' && after[after.length - 2].id === shot.spec.pic, 'fotonya menyusul: ' + JSON.stringify(after.map((x) => x.t + ' ' + (x.id || x.spec.pic || ''))));
+    await yes();
+    await waitFor(page, async () => { const [r, g] = (await dot(`#privGrid [data-id="${late}"] canvas`, 0.5, 0.9)).split(',').map(Number); return Math.abs(r - 200) < 8 && Math.abs(g - 30) < 8; });
+    await page.click('#privGrid [data-id="black"]');
+    await yes();
+    await page.click('#privGrid [data-id="new"]');
+    await page.setInputFiles('#ovFile', photo);
+    await page.click('#ovBack'); // tanpa teks, dan belum tersimpan
+    const l0 = (await wire()).length;
+    await page.evaluate(() => window.__go());
+    await waitFor(page, async () => (await ids()).filter((x) => x.startsWith('own-')).length === 3);
+    expect((await wire()).length === l0, 'dikirim padahal tidak dipakai');
+    await page.evaluate((id) => { for (const o of Overlay.own()) if (o.id !== id) Overlay.drop(o.id); privCards(); renderPriv(); }, own);
+    // editornya dibuka lagi selagi fotonya disiapkan: fotonya tetap masuk, dan ketikan berikutnya tidak membuangnya
+    await page.evaluate((id) => ovOpen(privOf(id)), own);
+    const oldPic = await page.evaluate((id) => Overlay.get(id).pic, own);
+    await page.setInputFiles('#ovFile', photo);
+    await page.click('#ovBack');
+    await page.evaluate((id) => ovOpen(privOf(id)), own);
+    await page.evaluate(() => window.__go());
+    await waitFor(page, () => page.evaluate(([id, was]) => Overlay.get(id).pic !== was, [own, oldPic]));
+    await page.fill('#ovTitle', 'Lagi rapat');
+    expect(await page.evaluate(([id, was]) => { const p = Overlay.get(id).pic; return !!p && p !== was; }, [own, oldPic]), 'fotonya hilang sesudah editornya dibuka lagi');
+    await page.click('#ovBack');
+    // tertinggal di perangkat ini, dengan gambarnya, dan dihapus bersama gambarnya
+    await waitFor(page, async () => (await stored()) === 1); // gambar kedua overlay yang dihapus ikut terhapus
+    await page.evaluate(() => { document.querySelector('#privGrid').textContent = ''; renderPriv(); });
+    await waitFor(page, async () => { const [r, g] = (await dot(`#privGrid [data-id="${own}"] canvas`, 0.5, 0.9)).split(',').map(Number); return Math.abs(r - 200) < 8 && Math.abs(g - 30) < 8; });
+    // dihapus selagi tampil di sana: layarnya diganti hitam, tidak pernah dibuka
+    await page.click(`#privGrid [data-id="${own}"]`);
+    await yes();
+    await page.click('#privEdit');
+    const d = (await wire()).length;
+    await page.click('#ovDel');
+    expect(!(await ids()).includes(own) && await visible(page, '#privGrid'), 'kartunya tidak hilang: ' + (await ids()).join());
+    await page.waitForTimeout(600);
+    expect((await wire()).slice(d).map((x) => (x.spec ? x.spec.id : x.t + x.on)).join() === 'black', 'sesudah dihapus: ' + JSON.stringify((await wire()).slice(d)));
+    await yes();
+    await waitFor(page, async () => (await stored()) === 0);
+    // yang tidak sedang tampil: Tidak ada, lalu Sesuaikan
+    await page.click('#privGrid [data-id="new"]');
+    await page.fill('#ovTitle', 'Sebentar');
+    await page.click('#ovUse');
+    await yes();
+    await page.click('#privGrid [data-id="none"]');
+    await push({ t: 'privacy', ok: true, on: false });
+    await page.click('#privEdit');
+    expect((await page.inputValue('#ovTitle')) === 'Sebentar' && (await page.textContent('#ovUse')) === 'Pakai', 'yang terakhir dipakai tidak terbuka: ' + (await page.textContent('#ovName')));
+    const z = (await wire()).length;
+    await page.click('#ovDel');
+    await page.waitForTimeout(100);
+    expect((await wire()).length === z && !(await ids()).some((x) => x.startsWith('own-')), 'menghapusnya mengirim sesuatu ke PC itu');
+  },
+
+  // Ubahan yang terlambat: layar yang baru saja dimatikan tidak menyala lagi karena ketikan terakhir, dan gambar overlay yang sudah ditinggalkan tidak
+  // menahan yang berikutnya di jaringan yang lambat.
+  async 'privasi: ubahan overlay yang terlambat'(ctx) {
+    const st = baseState();
+    st.storage = { 'bd.hotkeys': JSON.stringify({ priv: 'Ctrl+Alt+KeyP' }) };
+    const { page } = await openSession(ctx, st);
+    await waitFor(page, () => sessionUp(page));
+    const push = (m) => page.evaluate((x) => window.__pcs[0].dcs.ctrl.push(x), m);
+    const yes = (m) => push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true, ...m });
+    const wire = () => page.evaluate(() => window.__pcs[0].dcs.ctrl.sent.filter((m) => /^priv/.test(m.t)));
+    const slow = (n) => page.evaluate((x) => Object.defineProperty(window.__pcs[0].dcs.ctrl, 'bufferedAmount', { configurable: true, writable: true, value: x }), n);
+    await push({ ...hostInfo('ok'), caps: [...hostInfo('ok').caps, 'privown'] });
+    await page.evaluate(() => { document.querySelector('#bSec').click(); document.querySelector('#privGrid [data-id="kucing"]').click(); });
+    await yes();
+    await page.click('#privEdit');
+    await page.fill('#ovTitle', 'Terlambat');
+    await page.evaluate(() => privSend(false)); // tombol fungsinya
+    await page.waitForTimeout(700); // PC itu belum menjawab
+    expect(JSON.stringify((await wire()).pop()) === '{"t":"privacy","owner":' + JSON.stringify(await page.evaluate(() => S.privOwner)) + ',"on":false}', 'menyala lagi: ' + JSON.stringify((await wire()).pop()));
+    await push({ t: 'privacy', ok: true, on: false });
+    expect((await page.textContent('#ovUse')) === 'Pakai' && !(await page.textContent('#ovLive')), 'masih disebut sedang tampil');
+    // PC itu mengakhirinya selagi editornya terbuka: ubahannya tetap tersimpan, dan tidak ada yang dikirim
+    await page.click('#ovUse');
+    await yes();
+    await page.click('#privEdit');
+    await push({ t: 'privacy', ok: false, on: false, killed: true, err: 'Layar privasi dimatikan oleh orang di depan PC itu' });
+    const n = (await wire()).length;
+    await page.fill('#ovTitle', 'Sesudahnya');
+    await page.waitForTimeout(700);
+    expect((await wire()).length === n && (await page.evaluate(() => Overlay.text('kucing').title)) === 'Sesudahnya', 'dikirim sesudah diakhiri di sana: ' + JSON.stringify((await wire()).slice(n)));
+    await page.click('#ovBack');
+    // gambar yang masih menunggu giliran ditinggalkan begitu overlay lain dipilih
+    await page.evaluate(() => { Overlay.setText('tv', { title: 'Satu 😴', sub: '' }); Overlay.setText('jam', { title: 'Dua 🔥', sub: '' }); });
+    await page.click('#privGrid [data-id="tv"]');
+    const one = (await wire()).pop().spec.sheet;
+    await slow(1e6);
+    await yes({ need: [one] });
+    await page.click('#privGrid [data-id="jam"]');
+    const two = (await wire()).pop().spec.sheet;
+    await yes({ need: [two] });
+    await slow(0);
+    await waitFor(page, async () => (await wire()).some((m) => m.t === 'privpic'));
+    await page.waitForTimeout(100);
+    const sent = (await wire()).filter((m) => m.t === 'privpic').map((m) => m.id);
+    expect(one !== two && sent.join() === two, 'gambar yang dikirim: ' + sent.join() + ', harusnya hanya ' + two);
+    // foto di jaringan yang lambat: diminta berkali-kali dan teksnya terus diganti, tetapi dikirim sekali saja
+    const starts = async (id) => (await wire()).filter((m) => m.t === 'privpic' && m.id === id && m.i === 0).length;
+    const last = async () => (await wire()).filter((m) => m.t === 'privacy').pop();
+    await page.click('#privGrid [data-id="new"]');
+    await page.setInputFiles('#ovFile', { name: 'foto.png', mimeType: 'image/png', buffer: await pngOf(ctx.browser, 1200, 800, '#1ea05a') });
+    await waitFor(page, () => visible(page, '#ovPicDel'), 8000);
+    await page.fill('#ovTitle', 'Satu');
+    await page.click('#ovUse');
+    await waitFor(page, async () => !!(await last()).spec.pic, 4000);
+    const { pic, layer } = (await last()).spec;
+    await slow(1e6);
+    await yes({ need: [pic, layer] });
+    await yes({ need: [pic, layer] });
+    await page.click('#privEdit');
+    await page.fill('#ovTitle', 'Dua');
+    await page.waitForTimeout(700);
+    await page.evaluate(() => { const a = document.querySelector('#privAfter'); a.value = 'keep'; }); // pilihan lain selagi ubahannya belum terkirim: keduanya sampai
+    await page.evaluate(() => { S.info.caps.push('privkeep'); setPrivAfter('keep'); });
+    await page.fill('#ovTitle', 'Tiga');
+    await page.waitForTimeout(700);
+    await slow(0);
+    await waitFor(page, async () => { const a = await last(); return a.spec.title === 'Tiga' && !!a.spec.layer; }, 5000);
+    const end = (await last()).spec;
+    expect(end.pic === pic && end.layer !== layer && end.keep === true && !(await last()).same, 'yang terakhir: ' + JSON.stringify(await last()));
+    expect((await starts(pic)) === 1 && (await starts(end.layer)) === 1 && (await starts(layer)) === 0, 'foto dikirim ' + (await starts(pic)) + ' kali, tulisan terakhir ' + (await starts(end.layer)) + ', tulisan yang sudah diganti ' + (await starts(layer)));
+    await push({ t: 'privpic', id: pic, ok: true });
+    await push({ t: 'privpic', id: end.layer, ok: true });
+    await yes({ need: [pic] }); // dibuang PC itu sesudah sampai: dikirim lagi
+    await waitFor(page, async () => (await starts(pic)) === 2);
+    // diakhiri di PC itu selagi ubahannya dikirim: tidak menyala lagi sendiri
+    await slow(1e6);
+    await page.fill('#ovTitle', 'Empat');
+    await page.waitForTimeout(700);
+    const q = (await wire()).filter((m) => m.t === 'privacy').length;
+    await push({ t: 'privacy', ok: false, on: false, killed: true, err: 'Layar privasi dimatikan karena Ctrl+Alt+Shift+F12 diketik dari jauh' });
+    await slow(0);
+    await page.waitForTimeout(500);
+    expect((await wire()).filter((m) => m.t === 'privacy').length === q && !(await visible(page, '#privBadge')), 'menyala lagi sesudah diakhiri: ' + JSON.stringify(await last()));
+    // sesinya berakhir selagi editornya terbuka: gambar desktop PC itu tidak tertinggal
+    await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 64; c.height = 36; c.getContext('2d').fillRect(0, 0, 64, 36); const real = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function (src, ...a) { return real.call(this, src === video ? c : src, ...a); }; Object.defineProperty(video, 'videoWidth', { configurable: true, get: () => 64 }); });
+    await page.evaluate(() => document.querySelector('#bQuit').click());
+    expect(!(await visible(page, '#secModal')) && (await page.$eval('#privGrid .self canvas', (c) => [...c.getContext('2d').getImageData(90, 50, 1, 1).data].join())) === '0,0,0,0', 'gambar desktop PC itu tertinggal');
+  },
+
+  // Layar yang ditinggal menyala perangkat lain: isinya tidak diganti dari sini sampai orangnya memintanya, juga overlay buatan perangkat itu yang tidak
+  // dikenal di sini. Pilihan "Setelah sesi selesai" dan sambung ulang tetap sampai ke PC itu.
+  async 'privasi: overlay dari perangkat lain'(ctx) {
+    const caps = [...hostInfo('ok').caps, 'privkeep', 'privtouch', 'privown'];
+    const open = async (info, storage) => {
+      const st = baseState();
+      st.storage = storage || {};
+      const { page } = await openSession(ctx, st);
+      await waitFor(page, () => sessionUp(page));
+      await page.evaluate((m) => window.__pcs[0].dcs.ctrl.push(m), { ...hostInfo('ok'), caps, ...info });
+      return Object.assign(page, {
+        sent: (n = 0) => page.evaluate((i) => window.__pcs[i].dcs.ctrl.sent.filter((m) => /^priv/.test(m.t)), n),
+        say: (m) => page.evaluate((x) => { const l = window.__pcs; l[l.length - 1].dcs.ctrl.push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true, ...x }); }, m || {}),
+        after: (v) => page.evaluate((x) => { const a = document.querySelector('#privAfter'); a.value = x; a.dispatchEvent(new Event('change', { bubbles: true })); }, v),
+      });
+    };
+    // overlay buatan perangkat lain
+    let p = await open({ kept: 'own-lain', keptTouch: true, keptText: ['Punya B', ''] });
+    let [ask] = await p.sent();
+    expect(ask.spec.id === 'own-lain' && ask.again === true && ask.same === true && ask.spec.keep === true && ask.spec.touch === true && ask.spec.bg === '#000000', 'diambil alih: ' + JSON.stringify(ask));
+    await p.after('keep'); // sebelum PC itu menjawab
+    ask = (await p.sent()).pop();
+    expect(ask.spec.id === 'own-lain' && ask.same === true && ask.spec.touch === undefined, 'pilihan sebelum dijawab hilang: ' + JSON.stringify(ask));
+    await p.after('touch');
+    await p.say();
+    await p.evaluate(() => document.querySelector('#bSec').click());
+    expect((await p.textContent('#privBadge')).trim() === 'Overlay privasi aktif' && !(await p.$('#privGrid .sel')) && await p.isDisabled('#privEdit'), 'overlay yang tidak dikenal: ' + (await p.textContent('#privBadge')));
+    await p.after('keep');
+    ask = (await p.sent()).pop();
+    expect(ask.spec.id === 'own-lain' && ask.same === true && ask.spec.keep === true && ask.spec.touch === undefined, '"Tetap menyala" tidak sampai: ' + JSON.stringify(ask));
+    await p.say();
+    await p.after('');
+    ask = (await p.sent()).pop();
+    expect(ask.spec.id === 'own-lain' && ask.same === true && ask.spec.keep === false, '"Layarnya terbuka lagi" tidak sampai: ' + JSON.stringify(ask));
+    await p.say();
+    await failPc(p);
+    await waitFor(p, () => p.evaluate(() => window.__pcs.length > 1 && S.connected), 8000);
+    await p.evaluate((m) => window.__pcs[1].dcs.ctrl.push(m), { ...hostInfo('ok'), caps });
+    ask = (await p.sent(1))[0];
+    expect(ask && ask.spec.id === 'own-lain' && ask.again === true && ask.same === true, 'sesudah tersambung ulang: ' + JSON.stringify(ask));
+    // overlay bawaan yang teksnya diganti di perangkat lain
+    p = await open({ kept: 'kucing', keptText: ['Punya B', 'x'] });
+    [ask] = await p.sent();
+    expect(ask.same === true && ask.spec.id === 'kucing', 'teksnya diganti waktu diambil alih: ' + JSON.stringify(ask));
+    await p.say();
+    await p.evaluate(() => document.querySelector('#bSec').click());
+    await p.click('#privEdit');
+    expect((await p.textContent('#ovUse')) === 'Pakai' && !(await p.textContent('#ovLive')), 'teks di sini disebut sedang tampil di sana');
+    const n = (await p.sent()).length;
+    await p.fill('#ovTitle', 'Punya A');
+    await p.waitForTimeout(700);
+    expect((await p.sent()).length === n, 'dikirim sebelum diminta: ' + JSON.stringify((await p.sent()).slice(n)));
+    await p.click('#ovUse');
+    ask = (await p.sent()).pop();
+    expect(!ask.same && !ask.again && ask.spec.title === 'Punya A', '"Pakai": ' + JSON.stringify(ask));
+    await p.say();
+    await p.after('keep');
+    ask = (await p.sent()).pop();
+    expect(!ask.same && ask.spec.title === 'Punya A', 'sesudah dipakai: ' + JSON.stringify(ask));
+    // teksnya sama dengan di sini: langsung bisa diubah
+    p = await open({ kept: 'kucing', keptText: ['Sst, lagi tidur.', 'Jangan dibangunkan, jangan diklik.'] });
+    [ask] = await p.sent();
+    await p.say();
+    await p.evaluate(() => document.querySelector('#bSec').click());
+    await p.click('#privEdit');
+    expect(!ask.same && (await p.textContent('#ovUse')) === 'Selesai', 'teks yang sama dianggap milik perangkat lain: ' + JSON.stringify(ask));
+    // yang diingat untuk PC ini sudah tidak ada: layarnya tetap ditutup, dengan yang hitam
+    p = await open({}, { 'bd.pc.444555666': JSON.stringify({ priv: 'own-hilang', keep: true, at: 5 }) });
+    [ask] = await p.sent();
+    expect(ask && ask.spec.id === 'black' && ask.again === true && ask.spec.keep === true, 'overlay yang sudah tidak ada: ' + JSON.stringify(ask));
+    p = await open({}, { 'bd.pc.444555666': JSON.stringify({ priv: 'preset-lama', at: 5 }) });
+    expect(!(await p.sent()).length, 'preset yang tidak dikenal menyalakan sesuatu: ' + JSON.stringify(await p.sent()));
+  },
+
+  // Situs di perangkat yang mungkin dipinjam: overlay yang diubah hanya diingat tab ini, kecuali orangnya memilih tetap masuk di sana.
+  async 'privasi: overlay yang diubah tidak tertinggal di perangkat pinjaman'(ctx) {
+    const { page } = await openSession(ctx, baseState());
+    await waitFor(page, () => sessionUp(page));
+    const left = () => page.evaluate(() => [localStorage.getItem('bd.overlay') !== null, sessionStorage.getItem('bd.overlay') !== null].join());
+    await page.evaluate(async () => { WEB = true; Overlay.setText('afk', { title: 'a', sub: 'b' }); window.__pic = await Overlay.keepPic(new Blob([new Uint8Array([1, 2, 3])])); });
+    expect((await left()) === 'false,true', 'tamu: ' + (await left()));
+    const inDb = () => page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('fargrip-overlay', 1); r.onupgradeneeded = () => r.result.createObjectStore('pic'); r.onsuccess = () => { const q = r.result.transaction('pic').objectStore('pic').getAllKeys(); q.onsuccess = () => { r.result.close(); ok(q.result.length); }; }; }));
+    expect((await inDb()) === 0, 'gambar tamu tersimpan di perangkatnya');
+    await page.evaluate(async () => { localStorage.setItem('bd.webacct', '{}'); Overlay.setText('tv', { title: 'c', sub: 'd' }); await Overlay.keepPic(new Blob([new Uint8Array([1, 2, 3])])); });
+    expect((await left()) === 'true,true' && (await page.evaluate(() => Overlay.text('afk') === undefined && Overlay.text('tv').title === 'c')) && (await inDb()) === 1, 'tetap masuk: ' + (await left()));
   },
 
   async 'privasi: blokir keyboard dan mouse bisa diatur di Pengaturan'(ctx) {
@@ -7657,8 +8612,61 @@ const SCENARIOS = {
     expect((await calls('askSave')).length === 2 && !(await page.evaluate(() => Object.values(window.__droid.files).some((x) => x.name === 'ditolak.txt'))), 'izin penyimpanan');
   },
 
+  // Google di aplikasi Android: halamannya di browser HP, dan browsernya kembali lewat fargrip:// (MainActivity.came)
+  async 'android: masuk dengan Google lewat browser'(ctx) {
+    const bridge = (pg) => pg.addInitScript(() => {
+      const D = window.__droid = { opened: [], back: localStorage.getItem('uji-kembali') || '' }, no = () => {};
+      window.FarGripAndroid = { version: () => '0.3.0', web: () => '2.0.5', lang: () => 'id', session: no, bars: no, landscape: no, useHub: no, clipAt: () => '', sys: () => JSON.stringify({ hp: 'Pixel 8' }), log: () => '',
+        browse: (u) => D.opened.push(u), google: () => { const b = D.back; D.back = ''; localStorage.removeItem('uji-kembali'); return b; } };
+      const now = Date.now.bind(Date); window.__skew = 0; Date.now = () => now() + window.__skew;
+    });
+    let { page, H, acct } = await openGoogle(ctx, { before: bridge });
+    const opened = () => page.evaluate(() => window.__droid.opened);
+    const arrive = (s, twice) => page.evaluate(([x, n]) => { while (n--) { window.__droid.back = x; bdGoogle(); } }, [s, twice ? 2 : 1]);
+    await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle');
+    await must(page, async () => (await page.textContent('#authGCode')) === 'K7F-3QX');
+    expect((await opened()).length === 1 && (await opened())[0].endsWith('/google/' + G_FLOW) && H.starts[0].app === 'droid' && H.starts[0].name === 'Pixel 8', JSON.stringify([await opened(), H.starts]));
+    await page.click('#authGo'); await must(page, async () => (await opened()).length === 2);
+    await arrive('c'.repeat(32) + '/' + G_TICKET); await page.waitForTimeout(150);
+    expect(!H.finishes.length && await visible(page, '#authGCode'), 'permintaan lain diterima');
+    await arrive(G_FLOW + '/' + G_TICKET);
+    await gList(page);
+    expect((await acct()).token === 'gtok-web' && await page.evaluate(() => !!localStorage.getItem('bd.webacct')), 'tidak masuk, atau harus masuk lagi tiap dibuka');
+    // aplikasinya ditutup HP selagi browsernya di depan
+    ({ page, H, acct } = await openGoogle(ctx, { before: bridge }));
+    await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle'); await must(page, () => visible(page, '#authGCode'));
+    await page.evaluate((x) => localStorage.setItem('uji-kembali', x), G_FLOW + '/' + G_TICKET); await page.reload();
+    await gList(page);
+    // ditutup selagi hub ditanya: dilanjutkan begitu dibuka lagi. Tautannya yang datang dua kali tidak membuang masuknya
+    ({ page, H, acct } = await openGoogle(ctx, { before: bridge }));
+    await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle'); await must(page, () => visible(page, '#authGCode'));
+    H.mute = true; await arrive(G_FLOW + '/' + G_TICKET); await must(page, async () => H.finishes.length === 1);
+    H.mute = false; await page.reload(); await gList(page);
+    ({ page, H, acct } = await openGoogle(ctx, { before: bridge }));
+    await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle'); await must(page, () => visible(page, '#authGCode'));
+    await arrive(G_FLOW + '/' + G_TICKET, true); await gList(page); await arrive(G_FLOW + '/' + G_TICKET); await page.waitForTimeout(200);
+    expect(H.finishes.length === 1 && (await acct()).token === 'gtok-web' && !(await visible(page, '#authModal')), 'tautan yang sama dipakai dua kali: ' + H.finishes.length);
+    // ditinggalkan: membuka browsernya lagi sesudah 10 menit, atau menunggu setengah jam, mengatakan bahwa permintaannya berakhir
+    for (const late of [11, 31]) {
+      ({ page, H, acct } = await openGoogle(ctx, { before: bridge }));
+      await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle'); await must(page, () => visible(page, '#authGCode'));
+      await page.evaluate((m) => { window.__skew = m * 60000; }, late);
+      if (late === 11) { await page.waitForTimeout(1200); expect(await visible(page, '#authGCode'), 'berhenti menunggu selagi orangnya bisa sedang menyetujui'); await page.click('#authGo'); }
+      await must(page, async () => /kedaluwarsa/.test(await page.textContent('#authErr')) && await visible(page, '#authEmail'));
+      expect((await opened()).length === 1, 'permintaan yang sudah berakhir dibuka lagi');
+    }
+    // "Masuk / Daftar" ditekan selagi menunggu: yang ditunggu ditinggalkan, dan formnya tidak berganti sendiri lagi
+    await page.click('#authGoogle'); await must(page, () => visible(page, '#authGCode'));
+    await page.evaluate(() => document.querySelector('#sideAcct').click()); await page.waitForTimeout(1300);
+    expect(await visible(page, '#authEmail') && !(await visible(page, '#authGCode')), 'form masuknya berganti sendiri');
+    // APK lama belum bisa menerima kembalinya: tombolnya tidak ditawarkan
+    ({ page } = await openGoogle(ctx, { before: async (pg) => { await bridge(pg); await pg.addInitScript(() => { delete window.FarGripAndroid.browse; delete window.FarGripAndroid.google; }); } }));
+    await must(page, () => visible(page, '#authEmail')); await page.waitForTimeout(200);
+    expect(!(await visible(page, '#authG')), 'tombolnya tampil di APK lama');
+  },
+
   async 'android: versi tampilan, bahasa, dan lapor bug'(ctx) {
-    for (const [hub, file, want] of [['2.0.6', 200, true], ['2.0.5', 200, false], ['2.0.6', 404, false], ['2.0.4', 200, false]]) {
+    for (const [hub, file, want] of [['2.0.6', 200, true], ['2.0.5', 200, false], ['2.0.6', 404, false], ['2.0.4', 200, false], ['0.3.0', 200, true]]) { // 0.3.0 sesudah 2.0.10
       const { page, calls } = await openTouch(ctx, { droid: true, routes: {
         '/api/version': (req, res, b, json) => json({ hub, latest: hub, web: 'x' }),
         '/droid.js': (req, res) => { res.writeHead(file === 200 || !/\?hub/.test(req.url) ? 200 : 404, { 'Content-Type': 'text/javascript' }); res.end(req.method === 'HEAD' ? undefined : fs.readFileSync(path.join(WEB, 'droid.js'))); },
@@ -10434,7 +11442,7 @@ async function run(scenarios) {
 }
 
 module.exports = {
-  run, WEB, baseState, openApp, openSession, openTouch, openLend, openWake, fakePrep, phone, mockService, fakeLocalFS, fakeFeedback, fakeAdminHub, pngOf,
+  run, WEB, baseState, openApp, openSession, openTouch, openGoogle, G_FLOW, G_TICKET, openLend, openWake, fakePrep, phone, mockService, fakeLocalFS, fakeFeedback, fakeAdminHub, pngOf,
   relays, posts, stored, privSent, hostInfo, sessionUp, dialing, inAcct, fmIdle, visible, waitFor, settled, reload, advance,
   watchToasts, contrastIssues, barClash, expect,
 };

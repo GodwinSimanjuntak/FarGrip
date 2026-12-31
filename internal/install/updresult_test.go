@@ -390,12 +390,28 @@ func TestUpdateStarted(t *testing.T) {
 	if err := o.Installed(rel, sumOf(exe), exe, note, nil); err != nil || !quiet() {
 		t.Errorf("hasil lama masih tersisa: %v %q", err, o.failed)
 	}
-	for _, v := range []string{"1.5.0", "1.5.1", "2.0"} {
+	for _, v := range []string{"1.5.0", "1.5.1", "2.1"} {
 		o = UpdateOutcome{}
 		if !o.Started(note, strings.ToUpper(exe), v) || !quiet() {
 			t.Errorf("versi %s dianggap gagal: %q", v, o.failed)
 		}
 	}
+	// 2.0.10 memasang 0.3.0 dengan nomor yang diumumkan kepadanya; sesudah dimulai ulang, yang jalan menyebut nomornya sendiri
+	jump := *rel
+	jump.Version = release.OldApps
+	if err := o.Installed(&jump, sumOf(exe), exe, note, nil); err != nil {
+		t.Fatal(err)
+	}
+	if o = (UpdateOutcome{}); !o.Started(note, exe, "0.3.0") || !quiet() {
+		t.Errorf("0.3.0 dianggap gagal dipasang: %q", o.failed)
+	}
+	if o = (UpdateOutcome{}); o.Started(note, exe, "2.0.10") || !o.Skips(release.OldApps) {
+		t.Error("masih 2.0.10 tapi dianggap berhasil")
+	}
+	if err := o.Installed(rel, sumOf(exe), exe, note, nil); err != nil {
+		t.Fatal(err)
+	}
+	o = UpdateOutcome{}
 	// salinan FarGrip lain di PC yang sama: bukan urusannya, dan catatannya dibiarkan
 	if o.Started(note, filepath.Join(filepath.Dir(exe), "lain", "FarGrip.exe"), "1.4.0") || !quiet() {
 		t.Error("catatan salinan lain dipakai")

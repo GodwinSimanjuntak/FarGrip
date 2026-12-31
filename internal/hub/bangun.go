@@ -4,7 +4,7 @@ package hub
 // kunci akun, melainkan kredensial sendiri di tabel tersendiri (AccountStore.Wakers). Jalan lain di hub mencari token di
 // AccountStore.Tokens, jadi kredensial ini ditolak di sana, juga oleh hub versi lama yang membaca berkas akun yang sama.
 //
-//   - HP (wakerPhone) hanya bisa melihat PC yang bisa dinyalakan, menyalakannya, dan mengeluarkan dirinya sendiri.
+//   - HP (WakerPhone) hanya bisa melihat PC yang bisa dinyalakan, menyalakannya, dan mengeluarkan dirinya sendiri.
 //     Kredensialnya cookie yang dipasang hub, tidak terbaca skrip halaman. HP tidak memegang kunci, jadi hanya bisa
 //     menyalakan PC yang menandatangani MAC-nya sendiri.
 //   - Penjaga (WakerGuard) hanya bisa mendaftar sebagai penjaga di /ws/host dan mengeluarkan dirinya sendiri. Dari tautannya
@@ -30,7 +30,7 @@ import (
 )
 
 const (
-	wakerPhone = "phone" // HP atau browser
+	WakerPhone = "phone" // HP atau browser
 
 	wakerTTL   = 400 * 24 * time.Hour // kredensial berakhir sesudah selama ini tidak dipakai; browser juga membatasi cookie 400 hari
 	wakerRenew = 24 * time.Hour       // paling sering selama ini sekali perpanjangannya ditulis ke berkas akun
@@ -106,7 +106,7 @@ func (s *AccountStore) pairCode(email, tok, kind, name, id string) (out wake.Pai
 		kind, name = w.Kind, cmp.Or(name, w.Name)
 	}
 	switch {
-	case kind != wakerPhone && kind != proto.WakerGuard:
+	case kind != WakerPhone && kind != proto.WakerGuard:
 		return out, &proto.AcctErr{Code: 400, Msg: "Data tidak terbaca"}
 	case name == "":
 		return out, &proto.AcctErr{Code: 400, Msg: "Beri nama dulu, misalnya tempat atau pemiliknya"}
@@ -452,7 +452,7 @@ func (h *Hub) wakerRoutes(post func(func(http.ResponseWriter, *http.Request, acc
 			fail(w, 401, "HP atau browser ini belum dipasangkan. Buat tautannya di aplikasi FarGrip.", "none")
 			return "", me, false
 		}
-		id, me, why := st.waker(c.Value, wakerPhone)
+		id, me, why := st.waker(c.Value, WakerPhone)
 		switch why {
 		case "":
 			setWakeCookie(w, r, c.Value, me.HTTPS)
@@ -468,7 +468,7 @@ func (h *Hub) wakerRoutes(post func(func(http.ResponseWriter, *http.Request, acc
 	h.mux.HandleFunc(proto.WakePath+"/pasang", post(func(w http.ResponseWriter, r *http.Request, in acctIn) {
 		https, ok := false, true
 		if in.Kind != proto.WakerGuard {
-			in.Kind = wakerPhone
+			in.Kind = WakerPhone
 			https, ok = ours(w, r)
 		}
 		if !ok {
@@ -480,8 +480,8 @@ func (h *Hub) wakerRoutes(post func(func(http.ResponseWriter, *http.Request, acc
 			return
 		}
 		// HP yang masih dipasangkan di akun ini memakai tautan baru: baris dan kredensial lamanya diganti yang baru
-		if c, err := r.Cookie(wakeCookie(r)); err == nil && me.Kind == wakerPhone {
-			if old, was, why := st.waker(c.Value, wakerPhone); why == "" && was.Email == me.Email {
+		if c, err := r.Cookie(wakeCookie(r)); err == nil && me.Kind == WakerPhone {
+			if old, was, why := st.waker(c.Value, WakerPhone); why == "" && was.Email == me.Email {
 				st.endWaker(was.Email, old)
 			}
 		}

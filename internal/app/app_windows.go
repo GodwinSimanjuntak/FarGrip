@@ -235,6 +235,7 @@ func runApp(args []string) {
 	a.main = main
 	// hub akun mengabari daftar mesin akun berubah (PC baru masuk akun, offline, dihapus): dasbor langsung memuat ulang
 	r.Host.AcctHook.Store(func() { a.evalIn(a.main, "window.shell && shell.acctChanged && shell.acctChanged()") })
+	r.Host.ShowHook.Store(func() { winapi.ProcPostMessage.Call(a.main.hwnd, wmAppShow, 0, 0) })
 	go a.runTray()
 	go a.runKeyboardHook()
 	a.loop()

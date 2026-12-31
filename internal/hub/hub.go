@@ -114,6 +114,7 @@ type Hub struct {
 	// dist: folder rilis (-dist): /dl/<berkas> dan latest.txt; dipakai bila release (-latest) kosong
 	Dist    *DistStore
 	Accts   *AccountStore // hanya di mode server (VPS)
+	Google  *googleHub    // masuk dengan Google (google.go); nil = mati
 	acctLim *acctLimits
 	Reports *reportStore // laporan bug / saran & data diagnostik (mode server, reports.go)
 	up      websocket.Upgrader
@@ -341,11 +342,15 @@ func (h *Hub) buildMux() *http.ServeMux {
 	})
 	mux.HandleFunc("/api/version", func(w http.ResponseWriter, r *http.Request) {
 		h.cors(w, r)
-		latest := h.Release
-		if latest == nil && h.Dist != nil {
-			latest = h.Dist.latest()
+		latest, app := h.Release, h.Release // latest dibaca aplikasi bernomor 2.0.x, app oleh yang sesudahnya
+		if app == nil && h.Dist != nil {
+			latest, app = h.Dist.forOldApps(), h.Dist.latest()
 		}
-		common.WriteJSON(w, map[string]any{"hub": common.Version, "latest": latest, "web": webBuild()})
+		out := map[string]any{"hub": common.Version, "latest": latest, "app": app, "web": webBuild()}
+		if h.Google != nil {
+			out["google"] = h.Google.Site // tombolnya hanya tampil di hub yang menyebutnya
+		}
+		common.WriteJSON(w, out)
 	})
 	mux.HandleFunc("/dl/", func(w http.ResponseWriter, r *http.Request) {
 		if h.Dist == nil {

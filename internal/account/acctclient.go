@@ -46,6 +46,18 @@ type acctBody struct {
 	New      acctAuth `json:"new,omitempty"`
 	Code     string   `json:"code,omitempty"`
 	ID       string   `json:"id,omitempty"` // PC ini, pemilik token yang diminta (forPC di accttoken.go); hub lama mengabaikannya
+
+	// masuk dengan Google (googleapp.go)
+	Flow   string `json:"flow,omitempty"`
+	Secret string `json:"secret,omitempty"`
+	Ticket string `json:"ticket,omitempty"`
+	App    string `json:"app,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Port   string `json:"port,omitempty"`
+	Hub    string `json:"hub,omitempty"`
+	Aim    string `json:"aim,omitempty"`
+	Lang   string `json:"lang,omitempty"`
+	Create string `json:"create,omitempty"`
 }
 
 // acctCall = satu permintaan akun ke hub: balasan, kode HTTP, dan galat jaringan. body kosong = tanpa isi.
@@ -72,6 +84,7 @@ type AcctLocal struct {
 	NewPw *sync.Mutex
 	Pc    string                  // ID PC ini
 	Wake  func(tok string) string // kunci bangun PC ini (Config.WakeKeys) selama token akunnya masih tok; selain itu ""
+	G     *GoogleApp              // masuk dengan Google (googleapp.go); nil = tidak ada, mis. host tanpa jendela
 }
 
 func (a AcctLocal) Get() (s proto.AcctSess) {
@@ -106,16 +119,28 @@ func (a AcctLocal) Drop(tok, hub, why string) {
 	})
 }
 
-// state: hasKey=false berarti masuk sejak sebelum ada kunci perangkat. Di hub, akunnya masih bentuk lama (setiap jalan
+// state: hasKey=false tanpa bare berarti masuk sejak sebelum ada kunci perangkat. Di hub, akunnya masih bentuk lama (setiap jalan
 // ke bentuk sekarang mencabut token lama), jadi masuk ulang dengan password yang benar pun ditolak: halaman menawarkan
-// password baru lewat kode email.
+// password baru lewat kode email. bare = masuk lewat Google tanpa password akun: kuncinya memang belum pernah ada di PC ini.
+// google dan noPw (akunnya belum punya password akun) menurut jawaban hub terakhir. Ketiganya hanya ditulis bila benar.
 func (a AcctLocal) state() map[string]any {
 	s := a.Get()
-	return map[string]any{"loggedIn": s.Token != "", "email": s.Email, "hasKey": s.Key != ""}
+	m := map[string]any{"loggedIn": s.Token != "", "email": s.Email, "hasKey": s.Key != ""}
+	if s.Key == "" && proto.BareToken(s.Token) {
+		m["bare"] = true
+	}
+	google, noPw := a.G.waysFor(s.Token)
+	if google {
+		m["google"] = true
+	}
+	if noPw {
+		m["noPw"] = true
+	}
+	return m
 }
 
-// Serve: GET[?check=1] = status (check memastikan token masih berlaku di server);
-// POST {action: login|register|logout|password|delete|forgot|pakew|pair|unpair, ...}.
+// Serve: GET[?check=1] = status (check memastikan token masih berlaku di server; google=1 menambah googleOn: hub ini menerima masuk
+// dengan Google); POST {action: login|register|logout|password|delete|forgot|pakew|pair|unpair, ...}, dan yang di serveGoogle.
 func (a AcctLocal) Serve(w http.ResponseWriter, r *http.Request) {
 	fail := func(code int, msg string) {
 		w.WriteHeader(code)
@@ -126,12 +151,23 @@ func (a AcctLocal) Serve(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("check") == "1" {
 			a.Verify()
 		}
-		common.WriteJSON(w, a.state())
+		out := a.state()
+		if r.URL.Query().Get("google") == "1" && a.G != nil {
+			if hub, msg := a.Hub(); msg != "" {
+				out["googleOn"] = false
+			} else if on, known := a.G.hubHas(hub); known { // hub yang tidak menjawab: halamannya memakai yang terakhir diketahui
+				out["googleOn"] = on
+			}
+		}
+		common.WriteJSON(w, out)
 		return
 	}
-	var in struct{ Action, Email, Password, New, Code, ID, Kind, Name string }
+	var in struct{ Action, Email, Password, New, Code, ID, Kind, Name, Create, Aim, Lang string }
 	if json.NewDecoder(io.LimitReader(r.Body, 1<<14)).Decode(&in) != nil {
 		fail(400, "Data tidak terbaca")
+		return
+	}
+	if a.serveGoogle(w, in.Action, in.Password, in.Create, in.Aim, in.Lang) {
 		return
 	}
 	switch in.Action {
@@ -151,6 +187,7 @@ func (a AcctLocal) Serve(w http.ResponseWriter, r *http.Request) {
 	case "logout":
 		// Pemeriksaan token PC ini sendiri (verify) bisa dijawab 401 begitu hub mencabutnya. Jawaban itu menunggu (lihat
 		// drop): keluar di sini bukan pencabutan dari tempat lain, dan simpanannya tetap satu kali.
+		a.G.drop()
 		a.NewPw.Lock()
 		defer a.NewPw.Unlock()
 		cur = a.Get()            // password baru yang tadi masih dibuat sudah mengganti tokennya: yang ditinggalkan token yang baru
@@ -197,6 +234,7 @@ func (a AcctLocal) Serve(w http.ResponseWriter, r *http.Request) {
 		case code != http.StatusOK || out.Token == "":
 			fail(code, out.Reason(code, "Server di alamat itu belum mendukung akun FarGrip"))
 		default:
+			a.G.drop()
 			a.Set(proto.AcctSess{Email: out.Email, Token: out.Token, Key: devKey})
 			common.WriteJSON(w, a.state())
 		}
@@ -220,7 +258,14 @@ func (a AcctLocal) Serve(w http.ResponseWriter, r *http.Request) {
 			body.New, newKey = acctDerive(cur.Email, in.New)
 			body.ID = a.Pc
 		}
-		body.Password, _ = acctDerive(cur.Email, in.Password)
+		proof := in.Password == "" && a.G.proof(tripSure, &body) // akun tanpa password akun: pemiliknya dipastikan lewat Google
+		if !proof && in.Password == "" {                         // terlalu lama ditinggalkan sesudah dipastikan
+			fail(proto.GoogleSays[proto.GoogleExpired].Code, proto.GoogleSays[proto.GoogleExpired].Msg)
+			return
+		}
+		if !proof {
+			body.Password, _ = acctDerive(cur.Email, in.Password)
+		}
 		a.NewPw.Lock()
 		defer a.NewPw.Unlock()
 		out, code, err := acctCall(hub, in.Action, body, cur.Token)
@@ -228,17 +273,23 @@ func (a AcctLocal) Serve(w http.ResponseWriter, r *http.Request) {
 		case err != nil:
 			fail(502, acctNoHub)
 			return
-		case code == http.StatusForbidden && out.Error != "": // dari hub, bukan 403 dari proxy di depannya
+		case code == http.StatusForbidden && out.Error != "" && !proof: // dari hub, bukan 403 dari proxy di depannya
 			fail(code, AcctBadPw)
 			return
 		case code != http.StatusOK:
 			fail(code, out.Reason(code, "Server di alamat itu belum mendukung fitur ini"))
 			return
 		}
+		if proof {
+			a.G.drop()
+		}
 		if in.Action == "delete" {
 			a.Set(proto.AcctSess{})
 		} else if out.Token != "" {
-			// semua PC lain di akun ini ikut keluar (token dicabut hub) dan mendapat kunci baru saat masuk lagi
+			// semua PC lain di akun ini ikut keluar (token dicabut hub) dan mendapat kunci baru saat masuk lagi; password yang
+			// pertama (proof) tidak mengeluarkan siapa pun
+			google, _ := a.G.waysFor(cur.Token)
+			a.G.learn(out.Token, google, false)
 			a.Set(proto.AcctSess{Email: cur.Email, Token: out.Token, Key: newKey})
 		}
 		common.WriteJSON(w, a.state())
@@ -257,6 +308,9 @@ func (a AcctLocal) Serve(w http.ResponseWriter, r *http.Request) {
 			}
 			body.New, newKey = acctDerive(in.Email, in.New)
 			body.ID = a.Pc
+			if t := a.G.trip(); strings.EqualFold(t.email, strings.TrimSpace(in.Email)) { // akun Google yang tadi mau disambungkan
+				a.G.proof(tripLink, &body)
+			}
 			a.NewPw.Lock()
 			defer a.NewPw.Unlock()
 		}
@@ -267,8 +321,14 @@ func (a AcctLocal) Serve(w http.ResponseWriter, r *http.Request) {
 		case code != http.StatusOK:
 			fail(code, out.Reason(code, "Server di alamat itu belum mendukung lupa password"))
 		case out.Token != "":
+			a.G.drop()
+			a.G.learn(out.Token, out.Google, false)
 			a.Set(proto.AcctSess{Email: out.Email, Token: out.Token, Key: newKey})
-			common.WriteJSON(w, a.state())
+			st := a.state()
+			if out.Cut {
+				st["cut"] = true
+			}
+			common.WriteJSON(w, st)
 		default:
 			common.WriteJSON(w, map[string]bool{"sent": true})
 		}
@@ -285,6 +345,10 @@ func (a AcctLocal) Serve(w http.ResponseWriter, r *http.Request) {
 		var ring wake.WakeRing
 		if a.Wake != nil {
 			ring = wake.OpenRing(a.Wake(cur.Token))
+		}
+		if in.Action == "pair" && proto.BareToken(cur.Token) { // tanpa kunci akun tidak ada PC yang menandatangani atau memeriksa perintahnya
+			fail(409, "HP dan penjaga hanya bisa dipakai akun yang punya password akun. Buat, atau masukkan, password akun di menu akun dulu.")
+			return
 		}
 		if in.Action == "pair" && in.Kind == proto.WakerGuard && len(ring) == 0 {
 			if cur.Key == "" {

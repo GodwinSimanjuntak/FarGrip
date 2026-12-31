@@ -56,7 +56,7 @@ func (s *AccountStore) whyGone(tok string) string {
 				continue
 			case d.Ended:
 				return proto.AcctEnded
-			case d.Key == keyNow && d.Last < now.Add(-tokenRenewBelow).Unix():
+			case (d.Key == keyNow || d.NoKey) && d.Last < now.Add(-tokenRenewBelow).Unix():
 				return proto.AcctExpired
 			}
 			return ""
@@ -87,7 +87,7 @@ func (s *AccountStore) forPC(tok, id string) {
 		list := s.Devs[s.Tokens[k].Email]
 		for i := range list { // baru masuk akun, jadi memegang kunci yang sekarang walau belum mendaftar
 			if list[i].ID == id {
-				list[i].Key, list[i].Ended = keyNow, false
+				list[i].signedIn(tok)
 			}
 		}
 		s.save()

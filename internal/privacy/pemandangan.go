@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"fargrip/web"
 )
@@ -43,11 +44,13 @@ type sceneText struct {
 	Title, Sub, Day string
 	Now             [3]int // jam, menit, detik
 	Mini            bool
+	Marks           []sceneMark // emoji di Title dan Sub
 }
 
 type seni struct {
-	w, h int
-	p    []uint32 // 0x00RRGGBB, baris demi baris
+	w, h  int
+	p     []uint32 // 0x00RRGGBB, baris demi baris
+	marks []sceneMark
 }
 
 func scHash(n int32) uint32 {
@@ -198,9 +201,15 @@ func spriteSize(name string) (w, h int) {
 	return len(rows[0]), len(rows)
 }
 
+const scShade = 0x05060c // bayangan tulisannya
+
 func (s *seni) text(str string, x, y, z int, c uint32) {
 	font := sceneData().Font
 	for i := range len(str) {
+		if k := int(str[i]) - markAt; k >= 0 && k < len(s.marks) {
+			s.mark(s.marks[k], x+(i*6+1)*z, y-z, z, c)
+			continue
+		}
 		for r, bits := range font[str[i:i+1]] {
 			for q := range 5 {
 				if bits>>(4-q)&1 != 0 {
@@ -211,11 +220,23 @@ func (s *seni) text(str string, x, y, z int, c uint32) {
 	}
 }
 
+// mark: satu emoji, 9z x 9z titik; warnanya sendiri, kecuali bayangannya dan yang hanya satu warna.
+func (s *seni) mark(m sceneMark, x, y, z int, c uint32) {
+	if z > len(m.px) {
+		return
+	}
+	for i, p := range m.px[z-1] {
+		if a := int(p >> 24); a > 0 {
+			s.blend(x+i%(9*z), y+i/(9*z), scIf(m.flat || c == scShade, c, p&0xFFFFFF), a+a>>7)
+		}
+	}
+}
+
 // para: tulisan berbayang di tengah kolom selebar room, dilipat per kata; mengembalikan batas bawahnya.
 func (s *seni) para(str string, cx, y, room, z int, c uint32) int {
 	for _, l := range scLines(str, room, z) {
 		x := cx - scWidth(l, z)/2
-		s.text(l, x+z, y+z, z, 0x05060c)
+		s.text(l, x+z, y+z, z, scShade)
 		s.text(l, x, y, z, c)
 		y += 10 * z
 	}
@@ -224,12 +245,25 @@ func (s *seni) para(str string, cx, y, room, z int, c uint32) int {
 
 func scWidth(s string, z int) int { return max(0, len(s)*6-1) * z }
 
-// scPlain: hurufnya hanya kapital; yang tidak ada di sana jadi tanda tanya.
-func scPlain(s string) string {
+// scPlain: hurufnya hanya kapital, dan tiap emoji menjadi dua byte (markAt, markRest); yang tidak ada di sana jadi tanda tanya.
+func scPlain(s string, marks []sceneMark) string {
 	font := sceneData().Font
 	var b strings.Builder
-	for _, r := range strings.ToUpper(s) {
-		switch {
+	skip := 0
+next:
+	for i, r := range s {
+		if i < skip {
+			continue
+		}
+		for k, m := range marks {
+			if strings.HasPrefix(s[i:], m.K) {
+				b.WriteByte(byte(markAt + k))
+				b.WriteString(markRest)
+				skip = i + len(m.K)
+				continue next
+			}
+		}
+		switch r = unicode.ToUpper(r); {
 		case r == '\n' || r == ' ' || font[string(r)] != nil:
 			b.WriteRune(r)
 		case r == '…':
@@ -258,6 +292,13 @@ func scLines(str string, room, z int) (out []string) {
 		out = append(out, cur)
 	}
 	return out
+}
+
+func scWidest(rows []string, z int) (w int) {
+	for _, l := range rows {
+		w = max(w, scWidth(l, z))
+	}
+	return w
 }
 
 // scPercent mengganti angka sebelum tanda % di s dengan n.
@@ -301,7 +342,7 @@ func (s *seni) caption(o sceneText, y int, c, c2 uint32) { s.captionAt(o, s.w/2,
 
 func (s *seni) stars(n, y1, t, seed int) {
 	for i := range n {
-		k := 90 + scRnd(i, seed, 100) + scSin(t/3+scRnd(i, seed+1, 1024))>>2
+		k := 90 + scRnd(i, seed, 100) + scSin(t/(3+scRnd(i, seed+4, 5))+scRnd(i, seed+1, 1024))>>2
 		s.blend(scRnd(i, seed+2, s.w), scRnd(i, seed+3, y1), 0xffffff, max(20, min(256, k)))
 	}
 }
@@ -345,6 +386,18 @@ func scIf[T any](ok bool, a, b T) T {
 	return b
 }
 
+// scSoft = derau satu arah dengan belokan halus, untuk garis yang meliuk: 0 sampai 255, petak 256 titik.
+func scSoft(x, y int) int {
+	X, f := x>>8, x&255
+	e := f * f * (768 - 2*f) >> 16
+	return (scRnd(X, y, 256)*(256-e) + scRnd(X+1, y, 256)*e) >> 8
+}
+
+// scBreathes: napas kucingnya, tidak sepenuhnya teratur.
+func scBreathes(t int) bool { return scSin(t/5+scNoise(t/90, 17)>>1) > 0 }
+
+// Tidak ada yang berputar sebagai rekaman: yang keluar dari layar kembali sebagai yang lain (nomornya ikut berapa kali ia sudah lewat), dan yang bergoyang
+// memakai beberapa irama yang tidak pernah bertemu, atau derau.
 var scenes = map[string]func(s *seni, t int, o sceneText){
 	"aurora": func(s *seni, t int, o sceneText) {
 		w, h := s.w, s.h
@@ -355,8 +408,8 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 			top, bottom := scIf(k == 1, uint32(0x35e0c8), 0x4dffa6), scIf(k == 1, uint32(0x4a55ff), 0x9a4dff)
 			for x := range w {
 				y0 := h*(12+k*9)/100 + scSin(x*3+t/14+k*400)*(h/14)>>8 + scSin(x*7-t/10+k*300)*(h/26)>>8
-				n := h*34/100 + scSin(x*11+t/6+k*170)*(h/9)>>8
-				k0 := 88 + scSin(x*5-t/8+k*90)*60>>8
+				n := h*34/100 + (scNoise(x/2+t/110+k*700, t/150+k*300)-128)*(h/7)>>7
+				k0 := 34 + scNoise(x/3-t/140+k*500, t/130+900)*116>>8
 				for i := range n {
 					s.blend(x, y0+i, scMix(top, bottom, i*256/n), scIf(i < 5, k0*i/5, k0*(n-i)/n))
 				}
@@ -379,8 +432,9 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 	},
 	"hujan": func(s *seni, t int, o sceneText) {
 		w, h := s.w, s.h
-		g, m, lit := h*86/100, t%11000, 0
-		if m < 80 || m > 170 && m < 270 {
+		g, storm := h*86/100, t/11000
+		m, lit := t%11000-scRnd(storm, 44, 8000), 0 // petirnya tidak pernah berjarak sama
+		if scRnd(storm, 45, 4) > 0 && (m >= 0 && m < 80 || m > 170 && m < 270) {
 			lit = 110
 		}
 		s.grad(0, g, scMix(0x0a0f2c, 0xc4ceff, lit), scMix(0x43305f, 0xc4ceff, lit))
@@ -408,7 +462,7 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 			}
 		}
 		_, ch := spriteSize("duduk")
-		s.sprite(scIf((t>>9)%6 == 0, "duduk2", "duduk"), cat, roof-3-ch, 1, false, 0)
+		s.sprite(scIf(scRnd(t>>9, 46, 6) == 0, "duduk2", "duduk"), cat, roof-3-ch, 1, false, 0)
 		for y := g; y < h; y++ { // jalan basah memantulkan kotanya
 			from, off := max(0, g-1-(y-g)*2), scSin(y*90+t/2)*3>>8
 			for x := range w {
@@ -426,9 +480,9 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 			}
 		}
 		for i := range w * h / 620 {
-			v := 26 + scRnd(i, 51, 14)
-			y := (scRnd(i, 52, h+40)+t*v/100)%(h+40) - 20
-			x := scRnd(i, 53, w+60) - y/5
+			u := scRnd(i, 52, h+40) + t*(26+scRnd(i, 51, 14))/100
+			y := u%(h+40) - 20
+			x := scRnd(i*5003+u/(h+40), 53, w+60) - y/5 // tiap jatuh di tempat lain
 			for j := range 5 {
 				s.blend(x-j>>2, y+j, 0xa9bcff, 40+scRnd(i, 54, 70))
 			}
@@ -440,7 +494,7 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 		sand := h * 85 / 100
 		s.grad(0, h, 0x2aa3cf, 0x05263f)
 		for k := range 6 { // cahaya dari permukaan
-			x0 := w*(k*19+4)/100 + scSin(t/9+k*170)*12>>8
+			x0 := w*(k*19+4)/100 + (scSin(t/9+k*170)*9+scSin(t/23+k*310)*7)>>8
 			for y := range sand {
 				s.shade(x0-y/3, y, 12+y/7, 1, 0xffffff, max(0, 26-y*26/sand))
 			}
@@ -461,14 +515,15 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 		for i := range w / 17 { // rumput laut
 			x, n, c := scRnd(i, 71, w), h*(14+scRnd(i, 72, 34))/100, scIf(scRnd(i, 73, 2) != 0, uint32(0x1f9d62), 0x127a55)
 			for j := range n {
-				dx := scSin(t/5+j*9+x*40) * j / (256 * 9)
+				dx := (scSin(t/5+j*9+x*40)*3 + scSin(t/13+j*5+x*17)*2) * j / (256 * 45)
 				s.rect(x+dx, sand+5-j, scIf(j*3 < n*2, 3, 2), 1, scIf(j%9 < 5, c, scMix(c, 0xa6ff9e, 50)))
 			}
 		}
 		for i := range 26 { // gelembung
 			n := h + 30
-			y := n - (t*(14+scRnd(i, 81, 16))/1000+scRnd(i, 82, n))%n - 10
-			x, r := w*(12+38*(i%3))/100+scRnd(i, 83, 14)+scSin(y*12+i*99)*3>>8, 1+i%3
+			u := t*(14+scRnd(i, 81, 16))/1000 + scRnd(i, 82, n)
+			id, y := i*5003+u/n, n-u%n-10
+			x, r := w*(12+38*(i%3))/100+scRnd(id, 83, 26)-6+scSin(y*12+id*99)*3>>8, 1+i%3
 			s.blend(x-r, y, 0xdff6ff, 150)
 			s.blend(x+r, y, 0xdff6ff, 150)
 			s.blend(x, y-r, 0xffffff, 220)
@@ -481,17 +536,19 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 			}
 		}
 		for i := range 9 {
-			z, left, n := scIf(i%4 == 3, 2, 1), scRnd(i, 91, 2) == 1, w+90
-			d := (t*(12+scRnd(i, 92, 22))/1000+scRnd(i, 93, n))%n - 45
-			y := sand*(10+scRnd(i, 94, 70))/100 + scSin(t/4+i*130)*5>>8
-			s.sprite(scIf((t/180+i)%2 != 0, "ikan2", "ikan"), scIf(left, w-d-20*z, d), y, z, left, [4]uint32{0xff8a2b, 0xffd23f, 0x4f8dff, 0xff5d8f}[scRnd(i, 95, 4)])
+			n := w + 90
+			u := t*(12+scRnd(i, 92, 22))/1000 + scRnd(i, 93, n)
+			id := i*5003 + u/n // tiap lewat ikan lain
+			z, left, d := scIf(i%4 == 3, 2, 1), scRnd(id, 91, 2) == 1, u%n-45
+			y := sand*(10+scRnd(id, 94, 70))/100 + scSin(t/4+i*130)*5>>8
+			s.sprite(scIf((t/180+i)%2 != 0, "ikan2", "ikan"), scIf(left, w-d-20*z, d), y, z, left, [4]uint32{0xff8a2b, 0xffd23f, 0x4f8dff, 0xff5d8f}[scRnd(id, 95, 4)])
 		}
-		s.sprite(scIf(t/160%2 != 0, "kepiting2", "kepiting"), 10+scTri(t/60, w-40), h-14, 1, false, 0)
+		s.sprite(scIf(t/160%2 != 0, "kepiting2", "kepiting"), 10+scTri(t/60+40+scSin(t/31)*40>>8, w-40), h-14, 1, false, 0)
 		s.caption(o, h*26/100, 0xffffff, 0xe0f6ff)
 	},
 	"perapian": func(s *seni, t int, o sceneText) {
 		w, h := s.w, s.h
-		flick := 200 + scSin(t/2)*20>>8 + scSin(t*7/5)*26>>8
+		flick := 160 + (scNoise(t/6, 40)*56+scNoise(t/19, 90)*34)>>8
 		s.rect(0, 0, w, h, 0x2b1512)
 		for y, r := 0, 0; y < h; y, r = y+11, r+1 {
 			for x, i := scIf(r&1 != 0, -14, 0), 0; x < w; x, i = x+28, i+1 {
@@ -531,9 +588,10 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 		s.rect(lx+14, ly-7, lw-28, 8, 0x4b2818)
 		s.rect(lx+14, ly-7, lw-28, 2, 0x73432a)
 		for i := range 16 { // percikan
-			a := (t + scRnd(i, 101, 2600)) % 2600
-			x := fx + fw*(20+scRnd(i, 102, 60))/100 + scSin(a/3+i*70)*6>>8
-			s.blend(x, fy+fh-14-a*fh/2600, 0xffd76a, max(0, 256-a/11))
+			u := t + scRnd(i, 101, 2600)
+			a, id := u%2600, i*5003+u/2600
+			x := fx + fw*(20+scRnd(id, 102, 60))/100 + scSin(a/3+id*70)*(3+scRnd(id, 103, 6))>>8
+			s.blend(x, fy+fh-14-a*fh*(60+scRnd(id, 104, 41))/260000, 0xffd76a, max(0, 256-a/11))
 		}
 		s.rect(0, floor, w, h, 0x3a2116)
 		for x := 0; x < w; x += 37 {
@@ -541,7 +599,7 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 		}
 		s.glow(w/2, fy+fh*3/4, max(w, h)*45/100, 0xff8b2e, flick*70/256)
 		_, ch := spriteSize("kucing")
-		s.sprite(scIf(scSin(t/5) > 0, "kucing", "kucing2"), fx+fw-34, floor+14-ch*2, 2, false, 0)
+		s.sprite(scIf(scBreathes(t), "kucing", "kucing2"), fx+fw-34, floor+14-ch*2, 2, false, 0)
 		s.caption(o, h*5/100, 0xffe6bd, 0xffc98a)
 	},
 	"angkasa": func(s *seni, t int, o sceneText) {
@@ -556,8 +614,9 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 		}
 		for k := 1; k < 4; k++ {
 			for i := range w * h / 1500 {
-				x, y := w-1-(scRnd(i, 110+k, w)+t*k/90)%w, scRnd(i, 114+k, h)
-				s.blend(x, y, 0xffffff, 60*k+scSin(t/3+i*60)>>3)
+				u := scRnd(i, 110+k, w) + t*k/90
+				x, y := w-1-u%w, scRnd(i*5003+u/w, 114+k, h) // yang lewat tepi kiri kembali sebagai bintang lain
+				s.blend(x, y, 0xffffff, 60*k+scSin(t/(3+i%4)+i*60)>>3)
 				if k == 3 {
 					s.blend(x+1, y, 0xffffff, 80)
 				}
@@ -585,13 +644,15 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 			}
 		}
 		ring(true)
-		if a, q := t%6500, t/6500; a < 700 { // bintang jatuh
+		if q := t / 6500; t%6500 >= scRnd(q, 124, 5000) && t%6500 < scRnd(q, 124, 5000)+700 { // bintang jatuh
+			a := t%6500 - scRnd(q, 124, 5000)
 			sx, sy := scRnd(q, 121, w), scRnd(q, 122, h>>1)
 			for i := range 26 {
 				s.blend(sx+a/5-i, sy+a/11-i>>1, 0xffffff, max(0, 230-i*9))
 			}
 		}
-		rx, ry := t*24/1000%(w+160)-80, h*74/100+scSin(t/7)*10>>8
+		fly := t * 24 / 1000
+		rx, ry := fly%(w+160)-80, h*(66+scRnd(fly/(w+160), 123, 15))/100+scSin(t/7)*10>>8
 		for i := range 18 {
 			s.rect(rx-4-i*2, ry+8+scSin(i*90-t*3/2)*3>>8, 2, 6-i/4, scIf(i < 5, uint32(0xfff2b8), scIf(i < 10, uint32(0xffa62b), 0xe0481c)))
 		}
@@ -614,7 +675,7 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 		s.rect(wx-5, wy-5, ww+10, wh+10, 0x6b4a3a)
 		s.rect(wx, wy, ww, wh, 0x0d1438)
 		for i := range 26 {
-			s.blend(wx+scRnd(i, 131, ww), wy+scRnd(i, 132, wh), 0xffffff, 100+scSin(t/3+i*90)>>2)
+			s.blend(wx+scRnd(i, 131, ww), wy+scRnd(i, 132, wh), 0xffffff, 100+scSin(t/(3+scRnd(i, 139, 5))+i*90)>>2)
 		}
 		mr := min(ww, wh) / 6
 		s.disc(wx+ww*64/100, wy+wh*34/100, mr, 0xfff0c0)
@@ -635,14 +696,23 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 		s.oval(mid, base+z, cw>>1+9*z, 8*z, 0x8a2f55)
 		s.oval(mid, base-z, cw>>1+7*z, 6*z, 0xd4567f)
 		s.oval(mid, base-2*z, cw>>1+4*z, 4*z, 0xb8416a)
-		s.sprite(scIf(scSin(t/5) > 0, "kucing", "kucing2"), cx, base-sh*z+z, z, false, 0)
-		for i := range 3 {
-			a := (t + i*1300) % 3900
-			k := min(256, min(a, 3900-a)>>1)
-			if k < 40 {
+		s.sprite(scIf(scBreathes(t), "kucing", "kucing2"), cx, base-sh*z+z, z, false, 0)
+		for i := range 3 { // huruf Z: jalan tiap huruf lain, tapi naiknya hampir sama cepat, jadi tidak pernah bertumpuk
+			u := t + i*1300
+			a, id := u%3900, i*5003+u/3900
+			k := min(256, min(a, 3900-a)>>1) * (150 + scRnd(id, 135, 107)) >> 8
+			if k < 30 {
 				continue
 			}
-			s.text("Z", cx+4*z+a/90+scSin(a/3)*5>>8, base-sh*z-6-a/60, 1+scIf(a > 1300, 1, 0)+scIf(a > 2600, 1, 0), scMix(0x2a2850, 0xffffff, k))
+			n := 8 + a/(320+scRnd(id, 138, 120)) // tinggi dan lebarnya
+			m, ink := n*3/4+1, scMix(0x2a2850, 0xffffff, k)
+			x := cx + 4*z + scRnd(id, 133, 13) - 3 - m>>1 + a/(70+scRnd(id, 134, 50)) + scSin(a/3+id*70)*(3+scRnd(id, 136, 5))>>8
+			y := base - sh*z + 1 - n - a/(64+scRnd(id, 137, 4))
+			s.rect(x, y, m, 2, ink)
+			s.rect(x, y+n-2, m, 2, ink)
+			for j := 2; j < n-2; j++ {
+				s.rect(x+(m-2)*(n-3-j)/(n-5), y+j, 2, 1, ink)
+			}
 		}
 		s.captionAt(o, (wx+ww+14+w)/2, w-wx-ww-34, h*15/100, 0xffffff, 0xd8d3ff)
 	},
@@ -654,7 +724,7 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 		s.grad(0, table, 0x3a2318, 0x6b3f28)
 		for i := range 14 { // cahaya lampu yang kabur di belakang
 			r := 6 + scRnd(i, 141, 14)
-			s.glow(scRnd(i, 142, w), scRnd(i, 143, table), r, [3]uint32{0xffc861, 0xff9a52, 0xffe3a6}[i%3], 60+scSin(t/8+i*170)*24>>8)
+			s.glow(scRnd(i, 142, w), scRnd(i, 143, table), r, [3]uint32{0xffc861, 0xff9a52, 0xffe3a6}[i%3], 60+scSin(t/(6+scRnd(i, 146, 9))+i*170)*24>>8)
 		}
 		s.rect(0, table, w, h, 0x4a2a1a)
 		s.rect(0, table, w, 3, 0x8a5636)
@@ -664,11 +734,11 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 		s.oval(cx+sw*z/2-2*z, table+3*z, sw*z*5>>3, 3*z, 0x2e180f)
 		s.oval(cx+sw*z/2-2*z, table+2*z, sw*z*9>>4, 2*z, 0xf1e4d2)
 		top, mid := cy+z, cx+9*z
-		for k := range 3 { // uap
+		for k := range 3 { // uap: derau yang naik, jadi bentuknya tidak pernah sama
 			for i := range top {
 				a := max(0, 110-i*110/max(1, top*9/10))
-				x := mid + (k-1)*5*z + scSin(i*13-t/3+k*330)*(3+i/7)>>8
-				s.shade(x, top-i, 2+i>>4, 1, 0xfff4e6, min(a, i*12))
+				x := mid + (k-1)*5*z + (scSoft(i*9-t*9/40, 31+k)-128)*(1+i/4)>>7 + (scSoft(i*23-t*3/5, 41+k)-128)*(1+i/14)>>7
+				s.shade(x, top-i, 2+i>>4, 1, 0xfff4e6, min(a*(140+scNoise(i*2-t/30+k*500, 700+k*50))/256, i*12))
 			}
 		}
 		s.sprite("cangkir", cx, cy, z, false, 0)
@@ -681,15 +751,15 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 		lw, lh := sw*z, sh*z
 		mx, my := w-lw, h-lh
 		s.rect(0, 0, w, h, 0x050507)
+		s.caption(o, h*40/100, 0xffffff, 0xb8bdc7)
 		at := func(u int) (int, int) { return scTri(u*w/9000, mx), scTri(u*w/11000+40, my) }
 		n := t*(w/4)/2250/max(1, mx) + (t*(w/4)/2750+40)/max(1, my)
 		tint := [7]uint32{0x3b82ff, 0xff4d6d, 0x2ee6a6, 0xffc23d, 0xb56bff, 0xff7a3d, 0x35d6ff}[n%7]
-		now := t % 1800000
 		for i := 5; i > 0; i-- {
-			x, y := at(max(0, now-i*90))
+			x, y := at(max(0, t-i*90))
 			s.shade(x, y, lw, lh, tint, 26-i*4)
 		}
-		x, y := at(now)
+		x, y := at(t)
 		s.sprite("logo", x, y, z, false, tint)
 	},
 	"jam": func(s *seni, t int, o sceneText) {
@@ -697,6 +767,9 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 		z := max(1, min(w, h*16/9)/62)
 		cw, ch, gap := 7*z, 11*z, z
 		tw, y := 6*cw+5*gap+6*z, (h-ch)/2-h/24
+		if !o.Mini && o.Title+o.Sub != "" { // tempat untuk tulisannya di bawah
+			y = h * 20 / 100
+		}
 		s.grad(0, h, 0x0d1b2e, 0x26183f)
 		s.stars(w*h/1400, h, t, 150)
 		x := (w - tw) / 2
@@ -715,19 +788,26 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 				x += 3 * z
 			}
 		}
-		if !o.Mini && o.Day != "" {
-			s.para(o.Day, w/2, y+ch+12, w-32, 2, 0xb9c8ea)
+		if y += ch + 12; !o.Mini && o.Day != "" {
+			y = s.para(o.Day, w/2, y, w-32, 2, 0xb9c8ea)
 		}
+		s.caption(o, y+h/20, 0xffffff, 0xb9c8ea)
 	},
 	"mata": func(s *seni, t int, o sceneText) {
 		w, h := s.w, s.h
-		r, cy, q, f, b := h/7, h*38/100, t/1700, min(256, t%1700), t%4300
+		r, cy, q, f, b := h/7, h*38/100, t/1700, min(256, t%1700), t%4300-scRnd(t/4300, 164, 3900)
 		s.grad(0, h, 0x0a0d20, 0x1b1236)
-		spot := func(n int) (int, int) { return scRnd(n, 161, 201) - 100, scRnd(n, 162, 141) - 70 }
+		spot := func(n int) (int, int) {
+			if scRnd(n, 163, 3) == 0 { // kadang diam lebih lama
+				n--
+			}
+			return scRnd(n, 161, 201) - 100, scRnd(n, 162, 141) - 70
+		}
 		ax, ay := spot(q)
 		bx, by := spot(q + 1)
 		px, py, lid := (ax*(256-f)+bx*f)*r/(256*170), (ay*(256-f)+by*f)*r/(256*170), 0
 		switch { // kedipan
+		case b < 0:
 		case b < 90:
 			lid = b * 256 / 90
 		case b < 150:
@@ -771,7 +851,8 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 			s.rect(x, y1, x2-x, y2-y1, scIf(i%2 != 0, 0x141414, bars[6-i]))
 			s.rect(x, y2, x2-x, h-y2, [7]uint32{0x10264a, 0xf0f0f0, 0x33205c, 0x141414, 0x0a0a0a, 0x1d1d1d, 0x141414}[i])
 		}
-		roll, f := t/24%(h+60)-30, t/70
+		pass, f := t/24, t/70
+		roll := scIf(scRnd(pass/(h+60), 151, 3) > 0, pass%(h+60)-30, -99)
 		for y := range h {
 			d, k, off := scAbs(y-roll), 26, 0
 			if d < 26 {
@@ -789,17 +870,24 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 				s.shade(0, y, w, 1, 0x000000, 50)
 			}
 		}
-		z := scIf(o.Mini, 1, scIf(scWidth(o.Title, 3) < w-60, 3, 2))
-		bw, bh := scWidth(o.Title, z)+14*z, 17*z
-		x, y := scTri(t/45, w-bw), scTri(t/60+30, scIf(o.Mini || o.Sub == "", h, h-40)-bh)
-		s.rect(x, y, bw, bh, 0x0a0a0a)
-		s.rect(x, y, bw, z, 0xe9e9e9)
-		s.rect(x, y+bh-z, bw, z, 0xe9e9e9)
-		s.text(o.Title, x+7*z, y+5*z, z, 0xf4f4f4)
+		if o.Title != "" {
+			z := scIf(o.Mini, 1, scIf(scWidth(o.Title, 3) < w-60, 3, 2))
+			rows := scLines(o.Title, w-60, z)
+			wide := scWidest(rows, z)
+			bw, bh := wide+14*z, (7+10*len(rows))*z
+			x, y := scTri(t/45, w-bw), scTri(t/60+30, scIf(o.Mini || o.Sub == "", h, h-40)-bh)
+			s.rect(x, y, bw, bh, 0x0a0a0a)
+			s.rect(x, y, bw, z, 0xe9e9e9)
+			s.rect(x, y+bh-z, bw, z, 0xe9e9e9)
+			for i, l := range rows {
+				s.text(l, x+7*z+(wide-scWidth(l, z))/2, y+(5+10*i)*z, z, 0xf4f4f4)
+			}
+		}
 		if !o.Mini && o.Sub != "" {
-			u, y0 := scWidth(o.Sub, 1)+16, h-24
-			s.rect((w-u)/2, y0-5, u, 17, 0x0a0a0a)
-			s.para(o.Sub, w/2, y0, w, 1, 0xf4f4f4)
+			rows := scLines(o.Sub, w-32, 1)
+			u, y0 := scWidest(rows, 1)+16, h-14-10*len(rows)
+			s.rect((w-u)/2, y0-5, u, 7+10*len(rows), 0x0a0a0a)
+			s.para(o.Sub, w/2, y0, w-32, 1, 0xf4f4f4)
 		}
 	},
 	"bsod": func(s *seni, t int, o sceneText) {
@@ -863,7 +951,8 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 	"terminal": func(s *seni, t int, o sceneText) {
 		w, h := s.w, s.h
 		const green = 0x33ff66
-		a, cr, ang := t%26000, min(w, h)/5, t/3&1023
+		const loop = 26000
+		a, cr, ang, way := t%loop, min(w, h)/5, t/3&1023, 150+scRnd(t/loop, 171, 700)
 		cx, cy, edge := w-cr-w/24, cr+h/12, w/24
 		s.rect(0, 0, w, h, 0x031403)
 		for k := 1; k < 4; k++ { // radar
@@ -877,8 +966,11 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 			}
 		}
 		far, blip := max(6, cr-4-a*cr/21000), 200-(t/3&255)*200>>8 // yang mendekat ke tengah
-		s.disc(cx+scSin(150)*far>>8, cy-scSin(406)*far>>8, max(1, cr/18), scMix(0x0f5f28, 0xd8ffe0, blip))
+		s.disc(cx+scSin(way)*far>>8, cy-scSin(way+256)*far>>8, max(1, cr/18), scMix(0x031403, scMix(0x0f5f28, 0xd8ffe0, blip), min(256, min(a, loop-a)>>2)))
 		left, y, room, src := a/45, h/12, scIf(o.Mini, w-12, w-cr*2-w/9), scIf(o.Mini, "> _", o.Sub)
+		if a > loop-1400 { // bergulir ke atas sebelum mulai mengetik lagi
+			y -= (a - loop + 1400) * h / 1400
+		}
 		for _, row := range strings.Split(src, "\n") {
 			for i, all := range scLines(row, room, 1) {
 				if left <= 0 {
@@ -909,8 +1001,8 @@ var scenes = map[string]func(s *seni, t int, o sceneText){
 }
 
 const (
-	sceneLoop  = 4 * 60 * 60 * 1000    // milidetik; sesudah itu gambarnya mulai dari awal lagi
-	sceneEvery = 66 * time.Millisecond // 15 gambar sedetik
+	sceneLoop  = 24 * 60 * 60 * 1000   // milidetik; sesudah itu gambarnya mulai dari awal lagi
+	sceneEvery = 33 * time.Millisecond // 30 gambar sedetik
 )
 
 // sceneStill = saat yang digambar bila animasinya tidak diputar: di situ semua pemandangan utuh (roketnya di layar, matanya terbuka).
@@ -938,9 +1030,9 @@ func drawScene(p []uint32, name string, w, h, t int, o sceneText) bool {
 	if f == nil || w < 1 || h < 1 || len(p) < w*h {
 		return false
 	}
-	s := &seni{w: w, h: h, p: p[:w*h]}
+	s := &seni{w: w, h: h, p: p[:w*h], marks: o.Marks}
 	clear(s.p)
-	o.Title, o.Sub, o.Day = scPlain(o.Title), scPlain(o.Sub), scPlain(o.Day)
+	o.Title, o.Sub, o.Day = scPlain(o.Title, o.Marks), scPlain(o.Sub, o.Marks), scPlain(o.Day, nil)
 	f(s, t%sceneLoop, o)
 	return true
 }

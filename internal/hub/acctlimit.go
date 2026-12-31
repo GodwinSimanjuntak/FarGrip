@@ -18,18 +18,19 @@ import (
 )
 
 type acctLimits struct {
-	ip    *addrLimiter        // semua permintaan akun
-	join  *addrLimiter        // akun baru
-	left  *addrLimiter        // pesan keluar yang tertunda; sendiri, supaya yang diulang tiap menit tidak menghabiskan jatah masuk akun
-	login guessLimit          // password akun
-	mails guessLimit          // email kode lupa password
-	codes guessLimit          // kode lupa password yang dicoba
-	pcs   guessLimit          // sambungan ke PC akun itu dengan kunci akun, untuk semua PC-nya bersama (KAM-11)
-	asked *access.RateLimiter // akun yang kodenya diminta selama kode itu masih berlaku
-	mine  *access.RateLimiter // ganti password dan hapus akun: hanya yang sudah masuk yang sampai ke sini
-	walls *access.RateLimiter // unggahan wallpaper satu PC
-	known knownAddrs
-	hash  hashGate
+	ip     *addrLimiter        // semua permintaan akun
+	join   *addrLimiter        // akun baru
+	google *addrLimiter        // langkah masuk dengan Google; sekali masuk 5 sampai 6 permintaan, dan tidak ada yang bisa ditebak di sana (googleTries)
+	left   *addrLimiter        // pesan keluar yang tertunda; sendiri, supaya yang diulang tiap menit tidak menghabiskan jatah masuk akun
+	login  guessLimit          // password akun
+	mails  guessLimit          // email kode lupa password
+	codes  guessLimit          // kode lupa password yang dicoba
+	pcs    guessLimit          // sambungan ke PC akun itu dengan kunci akun, untuk semua PC-nya bersama (KAM-11)
+	asked  *access.RateLimiter // akun yang kodenya diminta selama kode itu masih berlaku
+	mine   *access.RateLimiter // ganti password dan hapus akun: hanya yang sudah masuk yang sampai ke sini
+	walls  *access.RateLimiter // unggahan wallpaper satu PC
+	known  knownAddrs
+	hash   hashGate
 }
 
 func newAcctLimits() *acctLimits {
@@ -37,7 +38,7 @@ func newAcctLimits() *acctLimits {
 		return &access.RateLimiter{Hits: map[string][]time.Time{}, N: n, Per: d}
 	}
 	return &acctLimits{
-		ip: limitAddrs(10, 40, time.Minute), join: limitAddrs(10, 40, time.Hour), left: limitAddrs(10, 40, time.Minute),
+		ip: limitAddrs(10, 40, time.Minute), google: limitAddrs(60, 240, time.Minute), join: limitAddrs(10, 40, time.Hour), left: limitAddrs(10, 40, time.Minute),
 		login: guessLimit{one: per(8, 15*time.Minute), all: per(30, time.Hour), known: per(60, time.Hour)},
 		mails: guessLimit{one: per(4, time.Hour), all: per(8, time.Hour), known: per(8, time.Hour)},
 		codes: guessLimit{one: per(10, 24*time.Hour), all: per(20, 24*time.Hour), known: per(20, 24*time.Hour)},

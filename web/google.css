@@ -1,0 +1,11 @@
+/* Halaman /google di hub: persetujuan sesudah kembali dari Google. Dasarnya bangun.css. */
+.gg-facts { margin: 0; display: grid; }
+.gg-facts > div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 16px; align-items: baseline; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.gg-facts dt { font-size: 14px; color: var(--muted); }
+.gg-facts dd { margin: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.gg-facts .gg-code { font-size: 26px; line-height: 1.3; letter-spacing: .06em; font-variant-numeric: tabular-nums; }
+#ggWarn { margin: 0; font-size: 15px; }
+.gg-go { display: grid; gap: 12px; }
+#home.bn .gg-go a.bn-btn { display: flex; align-items: center; justify-content: center; text-align: center; text-decoration: none; color: var(--text); }
+#home.bn .gg-go a.bn-go { color: #fff; }
+#home.bn .gg-go a.bn-btn[hidden] { display: none; }

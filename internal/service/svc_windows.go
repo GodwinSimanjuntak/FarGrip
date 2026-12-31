@@ -49,6 +49,8 @@ var (
 	SysHostPause   = 2 * time.Second // jeda sesudah menjalankan host SYSTEM; berlipat selama ia terus berhenti
 )
 
+const hostGlance = 150 * time.Millisecond // jarak antara dua kali melihat apakah aplikasinya sudah dibuka
+
 var (
 	svcLogFile *os.File
 	svcLogErr  error // kenapa log tidak bisa dibuka, selama belum dilaporkan
@@ -577,11 +579,33 @@ func SuperviseAgent(stop <-chan struct{}, poke <-chan struct{}) {
 			hostFails = 0
 		}
 		last = why
+		if !hostRest(stop, poke, t.C) {
+			return
+		}
+	}
+}
+
+// hostRest menunggu putaran SuperviseAgent berikutnya; false = layanannya berhenti. Selama host SYSTEM jalan, aplikasi yang baru dibuka
+// dilihat jauh lebih cepat dari tick: aplikasi itu menunggu port dasbornya, yang masih dipegang host SYSTEM (openPort di paket host).
+func hostRest(stop, poke <-chan struct{}, tick <-chan time.Time) bool {
+	var app <-chan time.Time
+	if sysHostProc != 0 {
+		t := time.NewTicker(hostGlance)
+		defer t.Stop()
+		app = t.C
+	}
+	for {
 		select {
 		case <-stop:
-			return
+			return false
 		case <-poke:
-		case <-t.C:
+			return true
+		case <-tick:
+			return true
+		case <-app:
+			if UserHostRunning() {
+				return true
+			}
 		}
 	}
 }

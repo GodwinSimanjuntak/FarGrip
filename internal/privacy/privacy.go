@@ -9,7 +9,9 @@ import (
 	"errors"
 	"log"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,6 +38,13 @@ type OverlaySpec struct {
 	Keep  bool   `json:"keep"`  // "Tetap menyala" sesudah sesinya selesai: lihat privOwner.keep
 	Touch bool   `json:"touch"` // beserta Keep: hanya sampai ada yang mengetik atau mengklik di PC ini (touched)
 
+	// Yang diubah pengontrolnya sendiri; berkasnya di gambar.go
+	Pic   string `json:"pic,omitempty"`   // overlay buatan sendiri: gambar latarnya
+	Whole bool   `json:"whole,omitempty"` // seluruh gambarnya tampil, sisanya warna BG; selain itu gambarnya memenuhi layar
+	Layer string `json:"layer,omitempty"` // lapisan tulisannya, menggantikan Title dan Sub
+	Marks string `json:"marks,omitempty"` // emoji di Title dan Sub, satu tiap baris
+	Sheet string `json:"sheet,omitempty"` // gambar semua emoji itu
+
 	EN specLang `json:"lang"` // bahasa hari dan tanggal di pemandangan jam; pengontrol versi lama tidak mengirimnya
 }
 
@@ -58,7 +67,12 @@ func (l specLang) MarshalJSON() ([]byte, error) {
 var colorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 func (s OverlaySpec) Valid() bool {
-	return colorRe.MatchString(s.BG) && colorRe.MatchString(s.FG) && len([]rune(s.Title)) <= 120 && len([]rune(s.Sub)) <= 400 && len(s.ID) <= 40 && len(s.Scene) <= 40
+	for _, id := range s.files() {
+		if !privKeyRe.MatchString(id) {
+			return false
+		}
+	}
+	return colorRe.MatchString(s.BG) && colorRe.MatchString(s.FG) && len([]rune(s.Title)) <= 120 && len([]rune(s.Sub)) <= 400 && len(s.ID) <= 40 && len(s.Scene) <= 40 && validMarks(s.Marks)
 }
 
 // live: yang tampil pemandangan. Selain itu warna dan tulisan saja: juga yang dari pengontrol versi lama, dan pemandangan yang belum ada di
@@ -66,7 +80,7 @@ func (s OverlaySpec) Valid() bool {
 func (s OverlaySpec) live() bool { return scenes[s.Scene] != nil }
 
 // plain: overlay tanpa tulisan dan gambar, mis. "Gelapkan layar". Pintasan daruratnya tidak tertulis di overlay mana pun (nomor 56 di
-// rencana/KEPUTUSAN.md); ia tetap berlaku, dan tertulis di Pengaturan PC ini.
+// rencana/KEPUTUSAN.md); ia tetap berlaku, dan tertulis di Pengaturan PC ini. Overlay buatan sendiri digambar sebelum ini diperiksa (ovDraw).
 func (s OverlaySpec) plain() bool { return !s.live() && strings.TrimSpace(s.Title+s.Sub) == "" }
 
 // Norm mengganti "Matikan layar" versi lama dengan overlay hitam biasa. Windows tidak pernah lagi disuruh mematikan layarnya: di PC dengan
@@ -202,6 +216,7 @@ func PrivKey(owner, sid string) string {
 // privScreen = jendela privasi (WinScreen; tiruan di tes). gen naik tiap kali jendela baru dibuat.
 type privScreen interface {
 	Show(sp OverlaySpec) (gen uint64, guard bool, err error) // membuat jendela, atau mengganti isi yang sedang tampil
+	Redraw(sp OverlaySpec)                                   // gambarnya baru sampai; tidak pernah membuat jendela
 	Left(on bool)                                            // on = tidak ada lagi sesi yang bekerja di baliknya: jendelanya tidak tembus klik
 	Hide()
 }
@@ -325,11 +340,28 @@ func (p *PrivOwners) stillWakes() bool {
 
 // Relight: pengontrol versi lama memasang lagi layar yang ditinggal sesi sebelumnya (info "kept"), tanpa mengenal "sampai disentuh" dan
 // pemandangannya: yang tertinggal dipakai utuh. Yang mengenalnya selalu menyebutnya (info "keptTouch").
-func (p *PrivOwners) Relight(sp OverlaySpec) OverlaySpec {
+// same = pengontrolnya hanya mengambil alih layar yang sedang tampil, atau mengganti sifatnya: isinya tetap, juga bila di perangkatnya
+// sendiri teks overlay itu lain.
+func (p *PrivOwners) Relight(sp OverlaySpec, same bool) OverlaySpec {
 	if old, left := p.stays(true); left && old.Touch && old.ID == sp.ID && sp.Keep && !sp.Touch {
 		return old
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if now := p.sp; same && len(p.own) > 0 && now.ID == sp.ID {
+		now.Keep, now.Touch, now.Still = sp.Keep, sp.Touch, sp.Still
+		return now
+	}
 	return sp
+}
+
+// Redraw: berkas id dari pengontrol baru sampai (Pics).
+func (p *PrivOwners) Redraw(id string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.own) > 0 && slices.Contains(p.sp.files(), id) {
+		p.scr.Redraw(p.sp)
+	}
 }
 
 // idle: left = semua sesinya selesai dan layarnya hanya ditinggal menyala; wakes = yang menyentuh PC ini membukanya.
@@ -415,6 +447,9 @@ func (p *PrivOwners) Tell(info map[string]any) {
 	info["privStop"] = p.Stops.last()
 	if sp, ok := p.stays(true); ok {
 		info["kept"] = cmp.Or(sp.ID, "?")
+		if sp.Title+sp.Sub != "" {
+			info["keptText"] = []string{sp.Title, sp.Sub} // pengontrolnya tahu apakah isinya sama dengan yang di perangkatnya
+		}
 		if sp.Touch {
 			info["keptTouch"] = true
 		}
@@ -516,15 +551,28 @@ func (p *PrivOwners) HandOver() (env []string) {
 	if err != nil {
 		return nil
 	}
+	if p := sp.pack(); p != nil { // terlalu besar untuk lingkungannya
+		if err := os.WriteFile(privHandPath(), p, 0o600); err != nil {
+			log.Printf("layar privasi: gambarnya tidak bisa diserahkan: %v", err)
+		}
+	}
 	return []string{privEnv + "=" + string(b)}
+}
+
+// privHandPath = gambar overlay yang sedang diserahkan ke proses berikutnya, dihapus begitu dibaca di sana.
+func privHandPath() string {
+	return filepath.Join(filepath.Dir(config.ConfigPath()), "privacy-overlay")
 }
 
 // TakeOver menyalakannya lagi di proses yang baru; dark = beserta "Matikan layar".
 func (p *PrivOwners) TakeOver() (dark bool) {
 	v := os.Getenv(privEnv)
+	pics, _ := os.ReadFile(privHandPath())
+	os.Remove(privHandPath()) // juga yang tertinggal dari serahan yang tidak pernah sampai
 	if v == "" {
 		return false
 	}
+	unpackPics(pics)
 	os.Unsetenv(privEnv) // tidak ikut ke proses lain yang dijalankan FarGrip
 	var sp OverlaySpec
 	if err := json.Unmarshal([]byte(v), &sp); err != nil {

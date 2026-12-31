@@ -217,10 +217,10 @@ if [[ -n "${BD_PUBLISH_DIR:-}" ]]; then
     exit 1
   fi
   # versi yang tidak lebih baru dari yang sudah diumumkan tidak akan dipasang siapa pun
+  cur=""
   if [[ -f "$BD_PUBLISH_DIR/latest.txt" ]]; then
     cur=$(cut -d'|' -f1 "$BD_PUBLISH_DIR/latest.txt" | tr -d '[:space:]')
-    newest=$(printf '%s\n%s\n' "$cur" "$VERSION" | sort -V | tail -1)
-    if [[ -n "$cur" && ( "$cur" == "$VERSION" || "$newest" != "$VERSION" ) ]]; then
+    if [[ -n "$cur" ]] && ! ./dist/fargrip-linux release newer "$VERSION" "$cur"; then
       echo "Versi $VERSION tidak lebih baru dari rilis yang sudah diumumkan ($cur). Naikkan VERSION." >&2
       exit 1
     fi
@@ -244,10 +244,19 @@ if [[ -n "${BD_PUBLISH_DIR:-}" ]]; then
       install -m 644 "$BD_PUBLISH_DIR/${pair#*:}" "$BD_PUBLISH_DIR/${pair%%:*}"
     fi
   done
-  spec=$(./dist/fargrip-linux release sign -key "$BD_RELEASE_KEY" -version "$VERSION" -url "${BD_PUBLISH_URL%/}/$exe" -file dist/FarGrip.exe)
-  printf '%s\n' "$spec" > "$BD_PUBLISH_DIR/latest.txt.tmp"
-  chmod 644 "$BD_PUBLISH_DIR/latest.txt.tmp"
-  mv -f "$BD_PUBLISH_DIR/latest.txt.tmp" "$BD_PUBLISH_DIR/latest.txt"
+  umumkan() { # umumkan <berkas> <nomor>: tulis pengumuman bertanda tangan untuk exe ini
+    local spec
+    spec=$(./dist/fargrip-linux release sign -key "$BD_RELEASE_KEY" -version "$2" -url "${BD_PUBLISH_URL%/}/$exe" -file dist/FarGrip.exe)
+    printf '%s\n' "$spec" > "$BD_PUBLISH_DIR/$1.tmp"
+    chmod 644 "$BD_PUBLISH_DIR/$1.tmp"
+    mv -f "$BD_PUBLISH_DIR/$1.tmp" "$BD_PUBLISH_DIR/$1"
+  }
+  # Hub yang pernah menerbitkan 2.0.x: aplikasi bernomor itu hanya memasang yang angkanya lebih tinggi, jadi rilis yang sama juga
+  # diumumkan kepadanya sebagai OldApps (release.go). Aplikasi yang lebih baru membaca latest.txt.
+  if [[ "$cur" == 2.0.* || -f "$BD_PUBLISH_DIR/latest-2.0.txt" ]]; then
+    umumkan latest-2.0.txt "$(sed -n 's/^const OldApps = "\([^"]*\)"$/\1/p' internal/release/release.go)"
+  fi
+  umumkan latest.txt "$VERSION"
   # halaman unduhan: versi, berkas, dan catatan perubahan dalam satu berkas (releasepage.go)
   page=()
   if [[ -f "$BD_PUBLISH_DIR/FarGrip-Setup-$VERSION.exe" ]]; then page+=("windows-installer=$BD_PUBLISH_DIR/FarGrip-Setup-$VERSION.exe"); fi

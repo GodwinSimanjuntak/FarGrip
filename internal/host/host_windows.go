@@ -95,6 +95,8 @@ type Host struct {
 	wakeKeys    *wake.WakeKeeper             // kunci bangun akun (wolkey.go)
 	fileDirV    atomic.Value                 // string; kosong = Downloads\FarGrip
 	acctNewPw   sync.Mutex                   // dipegang selama password akun baru dibuat dari PC ini (AcctLocal.NewPw)
+	google      *account.GoogleApp           // masuk dengan Google (googleapp.go); nil = host tanpa jendela
+	ShowHook    atomic.Value                 // func(): jendela aplikasi ke depan
 	AcctNow     chan struct{}                // periksa token akun ke hub sekarang (acctCheckNow)
 	hubDoubt    chan struct{}                // koneksi ke hub mungkin mati: tanyakan sekarang (doubtHub)
 	Headless    bool                         // tanpa jendela: config.json milik aplikasi, bukan proses ini (lihat acctEdit)
@@ -273,6 +275,14 @@ func StartHost(o *HostOptions) (*Running, error) {
 	h.Priv.Lock, h.Priv.Safe = lockPC, privacy.InputHeld
 	h.mutes.Set = mediapkg.SetHostMute
 	h.wakeKeys = h.newWakeKeeper()
+	if !o.Headless && !config.SystemMode {
+		name, _ := os.Hostname()
+		h.google = &account.GoogleApp{Name: name, Open: func(url string) { exec.Command("explorer.exe", url).Start() }, Show: func() {
+			if f, _ := h.ShowHook.Load().(func()); f != nil {
+				f()
+			}
+		}}
+	}
 	h.lockOnDC.Store(o.LockOnDC || cfg.LockOnDC)
 	h.noRemote.Store(cfg.NoRemote)
 	h.noFiles.Store(cfg.NoFiles)
@@ -314,12 +324,9 @@ func StartHost(o *HostOptions) (*Running, error) {
 		go h.diagLoop()
 	}
 
-	ln, err := net.Listen("tcp", o.Listen)
+	ln, err := openPort(o.Listen, func(port string) bool { return !config.SystemMode && ownPort(port, cfg.ID) }, portWait)
 	if err != nil {
-		log.Printf("port %s dipakai (%v), pakai port acak", o.Listen, err)
-		if ln, err = net.Listen("tcp", ":0"); err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	name, _ := os.Hostname()
@@ -393,6 +400,10 @@ func StartHost(o *HostOptions) (*Running, error) {
 	hub.Handle("/api/local/account", hubpkg.LocalOnly(h.serveAccount))
 	hub.Handle("/api/local/account/devices", hubpkg.LocalOnly(h.serveAcctDevices))
 	hub.Handle("/api/local/account/wallpaper", hubpkg.LocalOnly(h.serveAcctWallpaper))
+	if h.google != nil { // browser di PC ini kembali dari Google; tanpa token lokal, diperiksa GoogleBack
+		h.google.Port = port
+		hub.Handle("GET /google/{flow}/{ticket}", func(w http.ResponseWriter, r2 *http.Request) { h.acct().GoogleBack(w, r2) })
+	}
 	// putuskan satu sesi ({"sid": ...}, dari halaman "sedang dikendalikan") atau semua sesi (tanpa sid)
 	hub.Handle("/api/local/kick", hubpkg.LocalOnly(func(w http.ResponseWriter, r2 *http.Request) {
 		if r2.Method != http.MethodPost {
@@ -709,7 +720,7 @@ func (h *Host) applySettings(r *http.Request) string {
 		allowAcct = *v.AllowAcct
 	}
 	if verify == "acct" && v.Verify != nil && *v.Verify == "acct" && !hasKey {
-		return "Masuk akun FarGrip dulu di PC ini: mode ini hanya menerima perangkat di akun yang sama. Kalau sudah masuk, buat password akun baru dari menu akun."
+		return "Masuk akun FarGrip dulu di PC ini: mode ini hanya menerima perangkat di akun yang sama. Kalau sudah masuk, buat atau masukkan password akun dari menu akun."
 	}
 	if verify == "acct" && !allowAcct {
 		return "\"Hanya perangkat di akun saya\" butuh \"Izinkan akses dari akun yang sama\" menyala"
@@ -1393,6 +1404,7 @@ type Session struct {
 	restoreMute bool // kembalikan suara saat sesi berakhir
 
 	clipIn input.ClipAssembler           // gambar clipboard dari pengontrol (hanya dipakai di penerima kanal ctrl)
+	picIn  input.ClipAssembler           // begitu juga gambar untuk layar privasinya
 	lend   atomic.Pointer[lend.LendPeer] // sesi ini di mata h.lend; nil = pengontrolnya belum pernah membuka Mikrofon & kamera
 
 	sendFn func(v any) // tes: tangkap pesan ke pengontrol (biasanya dikirim lewat ctrl)
@@ -2428,7 +2440,7 @@ func hostCaps() []string {
 	if config.SystemMode {
 		return []string{"secure", "early"}
 	}
-	return []string{"privacy", "privkeep", "privtouch", "hostmute", "lockafter", "secure", "fetch", "clipimg", "dropto", "pastefiles", "fs", "laju500", "mickam", "early"}
+	return []string{"privacy", "privkeep", "privtouch", "privown", "hostmute", "lockafter", "secure", "fetch", "clipimg", "dropto", "pastefiles", "fs", "laju500", "mickam", "early"}
 }
 
 func (s *Session) OnCtrl(data []byte) {
@@ -2447,8 +2459,9 @@ func (s *Session) OnCtrl(data []byte) {
 		Spec    privacy.OverlaySpec   `json:"spec"`
 		Owner   string                `json:"owner"` // privacy: pemiliknya, sama setelah menyambung ulang (PrivKey)
 		Again   bool                  `json:"again"` // privacy: dipasang lagi, bukan diminta orangnya sekarang; bye: pengontrol sedang menyambung ulang
+		Same    bool                  `json:"same"`  // privacy, beserta Again: isinya tetap yang sedang tampil di sini
 		End     bool                  `json:"end"`   // privacy: pengontrolnya sedang mengakhiri sesinya, bukan memilih "Tidak ada"
-		ID      string                `json:"id"`    // clipimg: potongan gambar clipboard
+		ID      string                `json:"id"`    // clipimg, privpic: potongan gambar
 		I       int                   `json:"i"`
 		N       int                   `json:"n"`
 		D       string                `json:"d"`
@@ -2498,7 +2511,11 @@ func (s *Session) OnCtrl(data []byte) {
 			s.leavePrivacy(privacy.PrivKey(m.Owner, s.Sid))
 			return
 		}
-		s.setPrivacy(m.On, m.Spec, privacy.PrivKey(m.Owner, s.Sid), m.Again)
+		s.setPrivacy(m.On, m.Spec, privacy.PrivKey(m.Owner, s.Sid), m.Again, m.Same)
+	case "privpic":
+		if !config.SystemMode && !s.Input.ViewOnly.Load() {
+			s.privPic(m.ID, m.I, m.N, m.D)
+		}
 	case "privsetup": // layar virtual, supaya "Matikan layar" juga mematikan monitor yang tidak menuruti perintahnya sendiri (virtscreen.go)
 		if !config.SystemMode && !s.Input.ViewOnly.Load() {
 			go s.setupVirt()

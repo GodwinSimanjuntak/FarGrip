@@ -18,6 +18,9 @@
   });
   const has = (s) => { try { return !!JSON.parse(window[s].getItem('bd.webacct') || 'null'); } catch { return false; } };
   if (has('sessionStorage') || has('localStorage')) document.querySelectorAll('[data-masuk]').forEach((a) => { a.textContent = tr('Buka dasbor'); });
+  // yang menjelaskan masuk dengan Google hanya tampil di hub yang menerimanya
+  const google = document.querySelectorAll('[data-google]');
+  if (google.length) fetch('/api/version', { cache: 'no-store' }).then((r) => r.json()).then((v) => { if (v.google) google.forEach((e) => { e.hidden = false; }); }, () => { /* hub tidak menjawab */ });
   // halaman depan di HP Android: /download menaruh aplikasi Android di atas, bila hub ini punya (unduh.js)
   const unduh = document.querySelector('[data-unduh]');
   if (unduh && /Android/.test(navigator.userAgent)) fetch('/dl/android.json', { method: 'HEAD', cache: 'no-store' }) // i18n-ok: alamat

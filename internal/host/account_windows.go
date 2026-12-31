@@ -86,7 +86,7 @@ func (h *Host) serveAcctWallpaper(w http.ResponseWriter, r *http.Request) {
 
 // acct = pelayan akun halaman aplikasi (acctclient.go) di atas config.json PC ini.
 func (h *Host) acct() account.AcctLocal {
-	return account.AcctLocal{Hub: h.acctHub, Edit: h.acctEdit, Gone: h.acctGone, At: h.atHub, Late: h.keepLogout, NewPw: &h.acctNewPw, Pc: h.Cfg.ID, Wake: h.wakeKeysOf}
+	return account.AcctLocal{Hub: h.acctHub, Edit: h.acctEdit, Gone: h.acctGone, At: h.atHub, Late: h.keepLogout, NewPw: &h.acctNewPw, Pc: h.Cfg.ID, Wake: h.wakeKeysOf, G: h.google}
 }
 
 // acctGone dan atHub dipanggil di dalam acctEdit: h.mu sudah terkunci. hub = alamatnya, atau alamat WebSocket-nya (runHubOnce).

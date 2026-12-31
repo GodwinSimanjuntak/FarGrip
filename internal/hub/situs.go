@@ -17,6 +17,7 @@ const appCSP = "frame-ancestors 'none'"
 var pageAddr = map[string]string{
 	"/admin.html":    "/admin",
 	"/bangun.html":   "/bangun",
+	"/google.html":   "/google",
 	"/situs.html":    "/",
 	"/unduh.html":    "/download",
 	"/keamanan.html": "/security",

@@ -209,6 +209,21 @@ func TestSuperviseHost(t *testing.T) {
 	refused("tidak terbaca siapa yang masuk")
 	console(config.ConsoleUser{SID: testkit.SidA})
 	served("pemilik masuk")
+	for i := range 3 { // aplikasinya dibuka: port dasbornya ditunggu (openPort), jadi host SYSTEM berhenti tanpa menunggu putaran biasa (2 detik)
+		app, err := windows.CreateMutex(nil, false, winapi.Utf16(`Global\FarGripUserApp`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		from := time.Now()
+		for cur.alive() && time.Since(from) < 5*time.Second {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if took := time.Since(from); took > time.Second {
+			t.Errorf("aplikasinya dibuka (%d): host SYSTEM baru berhenti sesudah %v", i, took)
+		}
+		windows.CloseHandle(app)
+		served("aplikasinya ditutup")
+	}
 	console(config.ConsoleUser{SID: testkit.SidB})
 	session.Store(session2)
 	refused("sesi orang lain tampil")

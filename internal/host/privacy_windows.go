@@ -10,8 +10,8 @@ import (
 )
 
 // setPrivacy menyalakan / mematikan mode privasi untuk pengontrol key. again = dipasang lagi oleh pengontrol, setelah
-// menyambung ulang atau dari sesi sebelumnya, bukan diminta orangnya sekarang; hanya untuk log.
-func (s *Session) setPrivacy(on bool, sp privacy.OverlaySpec, key string, again bool) {
+// menyambung ulang atau dari sesi sebelumnya, bukan diminta orangnya sekarang; same = beserta itu isinya tetap yang sedang tampil (Relight).
+func (s *Session) setPrivacy(on bool, sp privacy.OverlaySpec, key string, again, same bool) {
 	h := s.H
 	if s.gone.Load() {
 		return
@@ -31,7 +31,7 @@ func (s *Session) setPrivacy(on bool, sp privacy.OverlaySpec, key string, again 
 	}
 	show := sp.Norm()
 	if again {
-		show = h.Priv.Relight(show)
+		show = h.Priv.Relight(show, same)
 	}
 	refuse := func(err error) {
 		log.Printf("layar privasi: tidak dinyalakan: %v", err)
@@ -64,7 +64,29 @@ func (s *Session) setPrivacy(on bool, sp privacy.OverlaySpec, key string, again 
 		common.YaTidak(again), common.YaTidak(guard), common.YaTidak(show.Dark), common.YaTidak(show.Keep))
 	m := privacy.PrivacyOn(sp, guard)
 	m["at"] = time.Now().UnixMilli() // diingat pengontrol, lalu dibandingkannya dengan privStop dan privOff
+	if need := show.Missing(); need != nil {
+		m["need"] = need
+	}
 	s.send(m)
+}
+
+// privPic: satu potong gambar untuk overlay yang diubah pengontrolnya (privacy.Pics).
+func (s *Session) privPic(id string, i, n int, d string) {
+	p, done, err := s.picIn.Add(id, i, n, d)
+	if err == nil {
+		if !done {
+			return
+		}
+		err = privacy.Pics.Put(id, p)
+	}
+	r := map[string]any{"t": "privpic", "id": id, "ok": err == nil}
+	if err != nil {
+		log.Printf("layar privasi: gambar dari pengontrol tidak dipakai: %v", err)
+		r["err"] = err.Error()
+	} else {
+		s.H.Priv.Redraw(id)
+	}
+	s.send(r)
 }
 
 // leavePrivacy: pengontrol key mengakhiri sesinya.

@@ -48,6 +48,8 @@ func (f *fakeScreen) Hide() { f.open = false; f.log = append(f.log, "tutup") }
 
 func (f *fakeScreen) Left(on bool) { f.rest = on }
 
+func (f *fakeScreen) Redraw(OverlaySpec) { f.log = append(f.log, "gambar ulang") }
+
 func (f *fakeScreen) saw(t *testing.T, want string) {
 	t.Helper()
 	if got := strings.Join(f.log, " "); got != want {
@@ -722,6 +724,11 @@ func TestPrivTell(t *testing.T) {
 	take(t, p, testkit.KeyA, "s4", OverlaySpec{BG: "#000000", FG: "#FFFFFF", Keep: true})
 	p.Ended("s4", "client keluar")
 	is("tanpa nama preset", "map[kept:? privOff:1767000000000 privStop:0]")
+	take(t, p, testkit.KeyA, "s5", OverlaySpec{BG: "#000000", FG: "#FFFFFF", Title: "Rapat", ID: "afk", Keep: true})
+	p.Ended("s5", "client keluar")
+	is("bertulisan", "map[kept:afk keptText:[Rapat ] privOff:1767000000000 privStop:0]")
+	take(t, p, testkit.KeyA, "s6", OverlaySpec{BG: "#000000", FG: "#FFFFFF", Keep: true})
+	p.Ended("s6", "client keluar")
 	SavePrivStop(now.Add(-time.Minute), now) // di FarGrip lain
 	is("pintasan darurat", "map[kept:? privOff:1767000000000 privStop:1766999940000]")
 	(*PrivOwners)(nil).Tell(nil) // host tanpa mode privasi

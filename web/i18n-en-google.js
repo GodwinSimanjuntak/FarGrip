@@ -1,0 +1,30 @@
+// Katalog Inggris: halaman /google.
+// Hanya data: satu JSON, satu teks per baris, kuncinya persis teks Indonesia di sumbernya. Diperiksa tests/i18n.test.js.
+bdLang.add('en', 'google', {
+"Selesai": "Done",
+"Kembali ke FarGrip. Halaman ini boleh ditutup.": "Go back to FarGrip. You can close this page.",
+"Satu langkah lagi": "One more step",
+"Kembali ke FarGrip untuk melanjutkan. Halaman ini boleh ditutup.": "Go back to FarGrip to continue. You can close this page.",
+"Belum berhasil": "That didn't work",
+"Kembali ke FarGrip: sebabnya tertulis di sana. Halaman ini boleh ditutup.": "Go back to FarGrip to see why. You can close this page.",
+"Permintaan ini sudah berakhir": "This request has ended",
+"Sudah dipakai, atau terlalu lama ditinggalkan. Mulai lagi dari tombol Google di FarGrip.": "It was already used, or left too long. Start again from the Google button in FarGrip.",
+"Memeriksa…": "Checking…",
+"Hub tidak bisa dihubungi": "Can't reach the hub",
+"Periksa sambungan internet perangkat ini, lalu muat ulang halaman ini.": "Check this device's internet connection, then reload this page.",
+"Tunggu sebentar": "Wait a moment",
+"Belum masuk": "Not signed in",
+"Coba lagi": "Try again",
+"Kembali ke FarGrip": "Back to FarGrip",
+"Pastikan ini kamu": "Confirm it's you",
+"Masuk ke FarGrip?": "Sign in to FarGrip?",
+"FarGrip di perangkat ini ingin mengubah akunmu.": "FarGrip on this device wants to change your account.",
+"FarGrip di perangkat ini akan masuk dengan akun Google ini.": "FarGrip on this device will sign in with this Google account.",
+"Akun Google": "Google account",
+"Perangkat": "Device",
+"Kode": "Code",
+"Kodenya harus sama dengan yang tampil di FarGrip di depanmu. Kalau berbeda, atau kamu tidak sedang masuk ke FarGrip, tutup halaman ini.": "The code must match the one FarGrip shows in front of you. If it doesn't, or you aren't signing in to FarGrip, close this page.",
+"Lanjutkan ke FarGrip": "Continue to FarGrip",
+"Pakai akun Google lain": "Use another Google account",
+"Kalau FarGrip tidak terbuka sendiri, tekan tombolnya sekali lagi.": "If FarGrip doesn't open by itself, press the button once more."
+});

@@ -1,4 +1,23 @@
 [
+ {"version": "0.3.0", "date": "2026-12-31",
+  "id": [
+   "Nomor versi mulai lagi dari 0.3.0 dan sekarang sama untuk Windows dan Android. Versi ini lebih baru dari 2.0.10. Di PC yang masih 2.0.10, update-nya tertulis 2.0.11.",
+   "Masuk dan daftar bisa dengan Google, di situs, di Windows, dan di Android. PC-mu tetap meminta password, jadi masuk dengan Google saja tidak membukanya.",
+   "Teks tiap overlay privasi bisa diganti sendiri, juga dengan emoji. Dua layar hitam tetap tanpa tulisan.",
+   "Buat overlay sendiri dari gambar atau warna, lalu atur warna, ukuran, dan posisi teksnya.",
+   "Gerak overlay sekarang lebih halus dan tidak pernah terlihat berulang.",
+   "Pilihan yang diingat aplikasi Windows tidak lagi tampak hilang sesudah PC dinyalakan ulang.",
+   "Ctrl+Alt+Shift+F12 di keyboard PC yang diremote tetap membuka layar privasinya saat program lain mengunci keyboard.",
+   "Kalau PC terkunci selagi layar privasinya menyala, orang di depannya bisa langsung mengetik password Windows-nya."],
+  "en": [
+   "Version numbers start again at 0.3.0 and are now the same for Windows and Android. This version is newer than 2.0.10. A PC that still runs 2.0.10 shows the update as 2.0.11.",
+   "Sign in or sign up with Google, on the website, on Windows and on Android. Your PCs still ask for a password, so signing in with Google alone doesn't open them.",
+   "Change the text on each privacy overlay, emoji included. The two black screens stay without text.",
+   "Make your own overlay from an image or a colour, then set the colour, size and position of its text.",
+   "Overlays now move more smoothly and never visibly repeat.",
+   "Choices the Windows app remembers no longer seem to vanish after the PC restarts.",
+   "Ctrl+Alt+Shift+F12 on the remote PC's own keyboard still opens the privacy screen when another program has locked the keyboard.",
+   "If the PC gets locked while the privacy screen is on, the person in front of it can type their Windows password right away."]},
  {"version": "2.0.10", "date": "2026-12-31",
   "id": [
    "Keamanan di Pusat Kontrol sekarang satu jendela: layar privasi, suara, putus otomatis, dan kunci setelah sesi. Tiap pilihan langsung berlaku begitu diklik.",

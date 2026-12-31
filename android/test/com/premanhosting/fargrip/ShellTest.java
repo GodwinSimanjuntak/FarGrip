@@ -142,6 +142,35 @@ public class ShellTest {
         assertNull(started());
     }
 
+    // ---------- masuk dengan Google ----------
+    private static final String ASK = "0123456789abcdef0123456789abcdef", TICKET = ASK + ASK;
+    private static Intent link(String url) { return new Intent(Intent.ACTION_VIEW, Uri.parse(url)); }
+
+    @Test public void googleOpensInBrowser() {
+        bridge().browse("https://fargrip.com/google/" + ASK); idle();
+        Intent i = started();
+        assertEquals("https://fargrip.com/google/" + ASK, i.getDataString());
+        assertTrue(i.getExtras().containsKey("android.support.customtabs.extra.SESSION"));
+        for (String u : new String[]{"http://fargrip.com/google/" + ASK, "https://fargrip.com/google/" + ASK + "?x=1", "https://fargrip.com/download", "https://a@fargrip.com/google/" + ASK,
+            "intent://google/" + ASK, "javascript:alert(1)", ""}) { bridge().browse(u); idle(); assertNull(u, started()); }
+    }
+
+    @Test public void googleComesBack() {
+        assertEquals("", bridge().google());
+        life.newIntent(link("fargrip://google/" + ASK + "/" + TICKET)); idle();
+        assertEquals("window.bdGoogle && bdGoogle()", shadowOf(web()).getLastEvaluatedJavascript());
+        assertEquals(ASK + "/" + TICKET, bridge().google());
+        assertEquals("", bridge().google()); // sekali saja
+        for (String u : new String[]{"fargrip://google/" + ASK, "fargrip://google/" + ASK + "/" + TICKET + "x", "fargrip://google/');alert(1)//" + TICKET, "fargrip://lain/" + ASK + "/" + TICKET,
+            "https://google/" + ASK + "/" + TICKET, "fargrip://google"}) { life.newIntent(link(u)); idle(); assertEquals(u, "", bridge().google()); }
+        life.newIntent(link("fargrip://google/" + ASK + "/" + TICKET).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)); idle();
+        assertEquals("", bridge().google());
+        // aplikasinya tertutup selagi browsernya di depan: halamannya mengambilnya sendiri begitu dimuat
+        life.destroy();
+        life = Robolectric.buildActivity(MainActivity.class, link("fargrip://google/" + ASK + "/" + TICKET)).setup(); act = life.get();
+        assertEquals(ASK + "/" + TICKET, bridge().google());
+    }
+
     @Test public void webViewVersions() {
         assertNull(ShadowAlertDialog.getLatestAlertDialog());
         life.destroy();

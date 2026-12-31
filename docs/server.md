@@ -78,6 +78,21 @@ VERSION=1.0.0 BD_DEFAULT_HUB=https://desk.example.com ./build.sh
 
 The pages `/privacy` and `/terms` are about the service at fargrip.com. If other people use your server, replace `web/privasi.html` and `web/syarat.html` with your own before you build.
 
+## Sign in with Google (optional)
+
+The server can offer "Continue with Google" next to the email address and password. Google only confirms who someone is: the key that opens the PCs in an account without their PC password still comes from the account password, so people who sign in with Google open each PC with that PC's password, which their device can remember, until they create an account password.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients) create an OAuth client of the type "Web application". The scopes `openid` and `email` are enough.
+2. Add this authorised redirect URI, with your own address: `https://desk.example.com/api/account/google/callback`
+3. Put the client's values in `/etc/fargrip.env`, readable only by root, and start the server with `-site https://desk.example.com`:
+
+```bash
+BD_GOOGLE_ID=1234567890-abc.apps.googleusercontent.com
+BD_GOOGLE_SECRET=...
+```
+
+The log says at the start whether it is on, and which redirect address it uses. Without these values the button isn't shown anywhere.
+
 ## Options
 
 `fargrip-linux server -h` lists all of them. The ones you are most likely to need:
@@ -86,6 +101,7 @@ The pages `/privacy` and `/terms` are about the service at fargrip.com. If other
 |---|---|
 | `-smtp`, or `BD_SMTP` in the environment | sends the code when someone forgets their password: `smtp.example.com:465\|user\|password\|FarGrip <noreply@example.com>`. An address to reply to can follow as a fifth part. Prefer the environment, because options are visible in the list of processes |
 | `-admin`, or `BD_ADMIN` | the email address of the account that may open `/admin`, with bug reports and diagnostics. Create that account with "Forgot password?": the code is written to the server's log |
+| `-site`, or `BD_SITE` in the environment | the public address of your server, needed for sign-in with Google. If apps also reach it under other addresses, such as an old one, add them after a comma |
 | `-relay off` | no relay |
 | `-relay-mbps 300` | the most traffic through the relay, all sessions together |
 | `-dist` | a folder with releases, offered on `/download` and to installed apps |

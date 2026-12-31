@@ -45,8 +45,12 @@ func (a AcctLocal) Verify() {
 	if msg != "" {
 		return
 	}
-	if rep, code, err := acctCall(hub, "me", acctBody{}, tok); err == nil && code == http.StatusUnauthorized {
+	rep, code, err := acctCall(hub, "me", acctBody{}, tok)
+	switch {
+	case err == nil && code == http.StatusUnauthorized:
 		a.Drop(tok, hub, rep.Why)
+	case err == nil && code == http.StatusOK && rep.Email != "":
+		a.G.learn(tok, rep.Google, rep.NoPw)
 	}
 }
 

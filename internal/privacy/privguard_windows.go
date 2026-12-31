@@ -24,6 +24,7 @@ var (
 	pgUser32     = windows.NewLazySystemDLL("user32.dll")
 	pgUnhook     = pgUser32.NewProc("UnhookWindowsHookEx")
 	pgPostThread = pgUser32.NewProc("PostThreadMessageW")
+	pgTimer      = pgUser32.NewProc("SetTimer")
 
 	// PrivNoGuard = "Blokir keyboard dan mouse PC ini saat mode privasi" dimatikan di Pengaturan
 	PrivNoGuard atomic.Bool
@@ -122,27 +123,56 @@ func (g *inputGuard) run(res chan<- error) {
 	}
 	defer PgCur.CompareAndSwap(g, nil)
 	g.tid = windows.GetCurrentThreadId()
-	mod, _, _ := winapi.ProcGetModuleHandle.Call(0)
-	hk, _, err := winapi.ProcSetWindowsHookEx.Call(13, pgKbd, mod, 0) // WH_KEYBOARD_LL
-	if hk == 0 {
+	hooks, err := guardHooks()
+	if err != nil {
 		res <- err
 		return
 	}
-	defer pgUnhook.Call(hk)
-	hm, _, err := winapi.ProcSetWindowsHookEx.Call(14, pgMs, mod, 0) // WH_MOUSE_LL
-	if hm == 0 {
-		res <- err
-		return
-	}
-	defer pgUnhook.Call(hm)
+	defer func() { hooks.drop() }()
 	// Setelah hook terpasang: callback baru dijalankan di GetMessage di bawah, jadi tidak ada tombol yang terlewat
 	g.St.hold(func(vk uint32) bool { r, _, _ := winapi.ProcGetAsyncKeyState.Call(uintptr(vk)); return r&0x8000 != 0 })
 	res <- nil
+	pgTimer.Call(0, 0, guardAgain, 0)
 	var m winapi.WinMsg
 	for {
 		r, _, _ := winapi.ProcGetMessage.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
 		if int32(r) <= 0 {
 			return
+		}
+		if m.Message == 0x0113 { // WM_TIMER
+			if front, err := guardHooks(); err == nil { // tidak ada input yang lolos di antaranya: callback-nya hanya jalan di GetMessage
+				hooks.drop()
+				hooks = front
+			}
+		}
+	}
+}
+
+// guardAgain = jarak antara dua kali memasang ulang hook-nya, dalam milidetik.
+//
+// Hook yang terpasang belakangan menerima inputnya lebih dulu. Program lain yang memasang miliknya selagi layar privasi tampil (browser
+// layar penuh yang mengunci keyboard, Remote Desktop, mesin virtual) bisa menelan Ctrl dan Alt sebelum sampai ke sini, dan pintasan
+// daruratnya tidak pernah dikenali. Windows juga melepas hook yang pernah terlambat menjawab, tanpa kabar.
+const guardAgain = 1000
+
+type guardPair [2]uintptr
+
+// guardHooks memasang hook keyboard dan mouse di thread ini, paling depan.
+func guardHooks() (p guardPair, err error) {
+	mod, _, _ := winapi.ProcGetModuleHandle.Call(0)
+	for i, kind := range [2]uintptr{13, 14} { // WH_KEYBOARD_LL, WH_MOUSE_LL
+		if p[i], _, err = winapi.ProcSetWindowsHookEx.Call(kind, [2]uintptr{pgKbd, pgMs}[i], mod, 0); p[i] == 0 {
+			p.drop()
+			return p, err
+		}
+	}
+	return p, nil
+}
+
+func (p guardPair) drop() {
+	for _, h := range p {
+		if h != 0 {
+			pgUnhook.Call(h)
 		}
 	}
 }

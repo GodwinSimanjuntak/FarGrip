@@ -74,7 +74,7 @@ func TestOverlayPlain(t *testing.T) {
 	src := testkit.GoSource(t, "overlay_windows.go")
 	draw := src[strings.Index(src, "func ovDraw("):]
 	draw = draw[:strings.Index(draw, "\n}\n")]
-	if i, j := strings.Index(draw, "\tif sp.plain() {\n\t\treturn\n\t}\n"), strings.Index(draw, "ovDrawText("); i < 0 || j < i || strings.Count(src, "ovDrawText(") != 2 {
+	if i, j := strings.Index(draw, "\tif !own {\n\t\tfill(win)\n\t\tif sp.plain() {\n\t\t\treturn\n"), strings.Index(draw, "ovDrawText("); i < 0 || j < i || strings.Count(src, "ovDrawText(") != 2 {
 		t.Error("overlay_windows.go: tulisannya digambar juga di layar polos")
 	}
 }
@@ -93,6 +93,11 @@ func TestOverlaySpecValid(t *testing.T) {
 		"isi terlalu panjang":         func(s *OverlaySpec) { s.Sub += "x" },
 		"kosong walau off nyala":      func(s *OverlaySpec) { *s = OverlaySpec{Off: true} },
 		"pemandangan terlalu panjang": func(s *OverlaySpec) { s.Scene = strings.Repeat("x", 41) },
+		"nama gambar aneh":            func(s *OverlaySpec) { s.Pic = "../../rahasia" },
+		"nama lapisan terlalu pendek": func(s *OverlaySpec) { s.Layer = "abc" },
+		"emoji terlalu banyak":        func(s *OverlaySpec) { s.Marks = strings.Repeat("x\n", markMax) + "x" },
+		"emoji kosong":                func(s *OverlaySpec) { s.Marks = "x\n\ny" },
+		"emoji terlalu panjang":       func(s *OverlaySpec) { s.Marks = strings.Repeat("x", markLong+1) },
 	} {
 		s := ok
 		change(&s)
@@ -213,7 +218,7 @@ func TestPrivacyWiring(t *testing.T) {
 		"\th.Priv.Opened(sid)\n\tif !h.AddSession(s) {\n",
 		"\t\t\th.Ends().Closed(s.Sid, proto.MayReturn(reason), may, lockAfter, func() int {",
 		"\t\t\tgo h.Priv.Ended(s.Sid, reason)\n\t\t},\n", // sesudah kuncinya diputuskan
-		"\t\ts.setPrivacy(m.On, m.Spec, privacy.PrivKey(m.Owner, s.Sid), m.Again)",
+		"\t\ts.setPrivacy(m.On, m.Spec, privacy.PrivKey(m.Owner, s.Sid), m.Again, m.Same)",
 	} {
 		i := strings.Index(src, want)
 		if i <= at || strings.Count(src, want) != 1 {

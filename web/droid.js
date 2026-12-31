@@ -118,8 +118,9 @@
 
   // ---------- versi ----------
   // Halamannya ikut di dalam aplikasi, jadi langsung terbuka. Begitu hub menyajikan yang lebih baru, dan yang itu juga mengenal aplikasi
-  // ini, pembukaan berikutnya memakai milik hub ("?hub" = langsung ke hub).
-  const newer = (a, b) => { const [x, y] = [a, b].map((v) => String(v).split('.').map(Number)); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
+  // ini, pembukaan berikutnya memakai milik hub ("?hub" = langsung ke hub). 2.0.x = nomor lama, sebelum 0.3.0 (release.go).
+  const old = (v) => v[0] === 2 && v[1] === 0;
+  const newer = (a, b) => { const [x, y] = [a, b].map((v) => String(v).split('.').map(Number)); if (old(x) !== old(y)) return old(y); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
   (async () => {
     const v = (await (await fetch('/api/version', { cache: 'no-store' })).json()).hub;
     if (!/^\d+\.\d+\.\d+$/.test(v)) return;
