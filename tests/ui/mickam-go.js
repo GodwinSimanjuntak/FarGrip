@@ -29,7 +29,7 @@ function cameraFile() {
 // "PC remote": tes Go yang melayani sampai stdin-nya ditutup.
 async function startPC() {
   const bin = process.env.FARGRIP_UJI_PC || path.join(dir, process.platform === 'win32' ? 'uji.exe' : 'uji');
-  if (!fs.existsSync(bin) && spawnSync('go', ['test', '-c', '-o', bin, '.'], { cwd: ROOT, stdio: 'inherit' }).status !== 0) throw new Error('kode Go tidak terbangun');
+  if (!fs.existsSync(bin) && spawnSync('go', ['test', '-c', '-o', bin, './internal/host'], { cwd: ROOT, stdio: 'inherit' }).status !== 0) throw new Error('kode Go tidak terbangun');
   const p = spawn(bin, ['-test.run', '^TestLendBridge$', '-test.v', '-test.timeout', '10m'], { cwd: ROOT, env: { ...process.env, FARGRIP_UJI_JEMBATAN: '1' } });
   let out = '';
   const url = await new Promise((ok, no) => {

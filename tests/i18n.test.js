@@ -630,7 +630,7 @@ function main() {
     hits(one('That PC cannot be reached'), /bentuk pendek/); hits(one('It is not on'), /bentuk pendek/); hits(one('Could not save'), /bentuk pendek/);
     hits(one('Open the control center'), /Britania/); hits(one('Favorites'), /Britania/); hits(one('Maximize'), /Britania/);
     hits(one('Start Session'), /huruf besar/); hits(one('Device Details'), /huruf besar/);
-    assert.deepStrictEqual(nativeTexts('messageBox(lt("a \\"b\\"", "c %s") + x)\nlt("d",\n\t"e")', 'LangString Tx ${LANG_INDONESIAN} "f"\nLangString Tx ${LANG_ENGLISH} "g"\n').map((x) => x[1]), ['c %s', 'e', 'g']);
+    assert.deepStrictEqual(nativeTexts('messageBox(Lt("a \\"b\\"", "c %s") + x)\nLt("d",\n\t"e")', 'LangString Tx ${LANG_INDONESIAN} "f"\nLangString Tx ${LANG_ENGLISH} "g"\n').map((x) => x[1]), ['c %s', 'e', 'g']);
   });
   test('pemeriksa CSS, glosarium, urutan skrip, dan perbandingan teks mengenali tiap kesalahan', () => {
     const css = '.a::before { content: "Mati"; }\n.b::before { content: ""; }\n.c::before { content: "atau"; }\nhtml:lang(en) .c::before { content: "or"; }';
