@@ -1,6 +1,8 @@
 package proto
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/ed25519"
 	"crypto/hkdf"
 	"crypto/hmac"
@@ -46,6 +48,13 @@ func Derive(secret []byte, label string) []byte {
 		panic(err)
 	}
 	return b
+}
+
+// Sealer = AES-GCM dengan kunci turunan ke (kunci sesi PAKE) khusus untuk label itu.
+func Sealer(ke []byte, label string) cipher.AEAD {
+	b, _ := aes.NewCipher(Derive(ke, label))
+	g, _ := cipher.NewGCM(b)
+	return g
 }
 
 func ParseWakeKey(s string) (k WakeKey, ok bool) {

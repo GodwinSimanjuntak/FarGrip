@@ -1215,6 +1215,13 @@ func (h *Host) afterAuth(ws *proto.WsConn, m proto.Msg, ke []byte) {
 		ws.Send(r)
 		return
 	}
+	if m.Action == AppsAction { // dialog Peluncur Cepat di pengontrol
+		go func() { // membaca ikon-ikonnya bisa beberapa detik
+			defer common.Guard("daftar aplikasi")
+			h.sendApps(ws, m, ke)
+		}()
+		return
+	}
 	if m.Action == "kick" { // putuskan semua sesi (ambil alih)
 		log.Printf("semua sesi diputus atas permintaan %s", who)
 		h.closeSessions("diputus dari perangkat lain", func(*Session) bool { return true })
@@ -1269,8 +1276,7 @@ func (h *Host) askThen(ws *proto.WsConn, m proto.Msg, kind string, start func(an
 	h.Mu.Lock()
 	verify := h.Cfg.Verify
 	h.Mu.Unlock()
-	needAsk := m.Mode == "ask" || ((verify == "pw+ask" || verify == "ask") && m.Mode != "acct")
-	if !needAsk {
+	if !needAsk(verify, m.Mode) {
 		start("")
 		return
 	}
@@ -2609,8 +2615,48 @@ func openTerminal() {
 	log.Printf("gagal membuka terminal")
 }
 
+// sendApps menjawab permintaan daftar aplikasi dari pemanggil yang sudah terbukti (apps.go).
+func (h *Host) sendApps(ws *proto.WsConn, m proto.Msg, ke []byte) {
+	h.Mu.Lock()
+	verify := h.Cfg.Verify
+	h.Mu.Unlock()
+	who, why := access.ConnName(m), ""
+	switch {
+	case ke == nil:
+		why = "bad-action"
+	case config.SystemMode: // layanan tidak punya menu Start siapa pun
+		why = "no-user"
+	case needAsk(verify, m.Mode): // orang di PC ini ingin ditanya dulu, dan pertanyaan ini tidak ada di dialognya
+		why = "need-approval"
+	}
+	if why != "" {
+		log.Printf("daftar aplikasi untuk %s ditolak: %s", who, why)
+		access.Reject(ws, m.SID, why)
+		return
+	}
+	list, err := desktop.Apps()
+	if err != nil {
+		log.Printf("daftar aplikasi tidak terbaca: %v", err)
+		access.Reject(ws, m.SID, "internal")
+		return
+	}
+	for _, r := range appsReply(m.SID, ke, list) {
+		if err := ws.Send(r); err != nil {
+			log.Printf("daftar aplikasi untuk %s tidak terkirim: %v", who, err)
+			return
+		}
+	}
+	log.Printf("daftar aplikasi (%d) dikirim ke %s", len(list), who)
+}
+
 // launchTarget membuka program, file, folder atau URL lewat ShellExecute (seperti Win+R).
 func launchTarget(t string) {
+	if strings.HasPrefix(t, desktop.AppsFolder) { // dipilih dari daftar aplikasi; pengenalnya boleh berisi spasi
+		if err := desktop.OpenApp(t); err != nil {
+			log.Printf("gagal membuka %s: %v", t, err)
+		}
+		return
+	}
 	file, args := t, ""
 	if strings.HasPrefix(t, `"`) {
 		if i := strings.Index(t[1:], `"`); i >= 0 {

@@ -68,6 +68,9 @@ bdLang.add('en', 'html', {
 "Terminal": "Terminal",
 "Alat lainnya": "More tools",
 "Peluncur Cepat": "Quick launch",
+"Pilih aplikasi untuk Peluncur Cepat": "Select apps to add to quick launch",
+"Cari aplikasi": "Search apps",
+"Tambah manual": "Add manually",
 "Siap diremote": "Ready for remote control",
 "Kirim file dari PC ini ke perangkat yang meremote": "Send files from this PC to the device that is controlling it",
 "Kirim file": "Send files",
@@ -452,9 +455,6 @@ bdLang.add('en', 'html', {
 "Shields": "Shields",
 "untuk situs ini.": "for this site.",
 "Tetap masuk di perangkat ini": "Stay signed in on this device",
-"Pakai ID PC": "Use a PC's ID",
-"Masukkan ID dan password yang tampil di PC tujuan.": "Enter the ID and password shown on the PC you want to control.",
-"Belum pasang di PC itu? ID dan password tampil di jendela FarGrip di PC tersebut.": "Not installed on that PC yet? The ID and password are shown in the FarGrip window on that PC.",
 "Kamu sedang memakai PC ini?": "Are you using this PC?",
 "Bukan, sambungkan": "No, connect",
 "Ya, PC ini": "Yes, this PC",
@@ -502,5 +502,12 @@ bdLang.add('en', 'html', {
 "Putuskan": "Disconnect",
 "Lanjutkan dengan Google": "Continue with Google",
 "atau": "or",
-"Kembali": "Back"
+"Kembali": "Back",
+"Remote mesin Anda di mana pun, kapan pun, dari perangkat apa pun": "Control your PC from anywhere, at any time, from any device",
+"Remote mesin Anda": "Control your PC",
+"di mana pun": "from anywhere",
+"kapan pun": "at any time",
+"dari perangkat apa pun": "from any device",
+"Pakai ID PC, tanpa akun": "Use a PC's ID, no account needed",
+"Kirim lagi": "Send again"
 });

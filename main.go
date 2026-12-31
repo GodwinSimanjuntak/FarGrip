@@ -83,7 +83,7 @@ func runServer(args []string) {
 	smtpSpec := fs.String("smtp", "", `SMTP untuk kode lupa password, mis. "smtp.domain.com:465|user|pass|FarGrip <noreply@domain.com>|bantuan@domain.com" (yang terakhir, alamat untuk membalas, boleh tidak ada); lebih baik lewat env BD_SMTP, supaya password-nya tidak tampil di daftar proses`)
 	distDir := fs.String("dist", "", "folder rilis untuk update aplikasi: berkasnya diunduh dari /dl/, versi terbaru dari latest.txt (dibaca ulang tanpa restart; diisi build.sh lewat BD_PUBLISH_DIR)")
 	admins := fs.String("admin", "", `email akun hub yang boleh membuka halaman /admin (laporan bug / saran, data diagnostik); pisahkan dengan koma`)
-	site := fs.String("site", "", `alamat umum hub ini, mis. "https://desk.domainmu.com", untuk masuk dengan Google (env BD_GOOGLE_ID dan BD_GOOGLE_SECRET); alamat baliknya yang didaftarkan di Google: alamat itu + "/api/account/google/callback". Alamat lain hub ini yang masih dipakai aplikasi, mis. yang lama, ditulis di belakangnya, dipisah koma`)
+	site := fs.String("site", "", `alamat umum hub ini, mis. "https://desk.domainmu.com", untuk mesin pencari dan untuk masuk dengan Google (env BD_GOOGLE_ID dan BD_GOOGLE_SECRET); alamat baliknya yang didaftarkan di Google: alamat itu + "/api/account/google/callback". Alamat lain hub ini yang masih dipakai aplikasi, mis. yang lama, ditulis di belakangnya, dipisah koma`)
 	reportsDir := fs.String("reports", "", `folder laporan & data diagnostik dari aplikasi (kosong = fargrip-laporan di samping -data; "off" = tidak menerima)`)
 	fs.Parse(args)
 	set := map[string]bool{}
@@ -141,13 +141,15 @@ func runServer(args []string) {
 		log.Fatalf("data kepemilikan ID tidak bisa dibuka: %v", err)
 	}
 	hub.Keys = keys
+	sites := cmp.Or(*site, os.Getenv("BD_SITE"), common.DefaultHub)
+	hub.Site = hubpkg.SiteName(sites)
 	if err := hub.EnableAccounts(*data, mailer); err != nil {
 		log.Fatalf("data akun tidak bisa dibuka (%s): %v", *data, err)
 	}
 	log.Printf("akun aktif, data di %s (email lupa password: %v)", *data, mailer != nil)
 	if id, secret := os.Getenv("BD_GOOGLE_ID"), os.Getenv("BD_GOOGLE_SECRET"); id != "" || secret != "" {
 		// setelan yang salah tidak menghentikan hub: tombol Google-nya tidak tampil, dan yang lain tetap jalan
-		if err := hub.EnableGoogle(id, secret, cmp.Or(*site, os.Getenv("BD_SITE"), common.DefaultHub)); err != nil {
+		if err := hub.EnableGoogle(id, secret, sites); err != nil {
 			log.Printf("masuk dengan Google mati: %v", err)
 		} else {
 			log.Printf("masuk dengan Google aktif; alamat balik yang harus terdaftar di Google: %s%s", hub.Google.Site, hubpkg.GoogleBack)

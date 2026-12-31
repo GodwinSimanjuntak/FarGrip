@@ -1,4 +1,21 @@
 [
+ {"version": "0.3.2", "date": "2026-12-31",
+  "id": [
+   "PC mati yang sudah disetel untuk Wake-on-LAN sekarang punya tombol Nyalakan di tempat Sambungkan.",
+   "Peluncur Cepat: aplikasinya sekarang dipilih dari daftar yang terpasang di PC itu, lengkap dengan ikonnya.",
+   "Di HP, FarGrip dibuka dengan layar sambutan: tombol Masuk dan Daftar, atau langsung pakai ID PC tanpa akun.",
+   "Lupa password sekarang bertahap: masukkan dulu kode dari email, baru buat password barunya. Kode yang salah langsung disebut.",
+   "Form masuk di HP memakai seluruh layar, dan tombol Google sekarang ada di bawah.",
+   "Halaman masuk di browser PC ikut berganti tampilan: gambar Windows di kiri, formnya di kanan.",
+   "Situs fargrip.com punya halaman Indonesia sendiri di fargrip.com/id/."],
+  "en": [
+   "A PC that is off and set up for Wake-on-LAN now has a Turn on button in place of Connect.",
+   "Quick launch: choose apps from the list installed on that PC, with their icons.",
+   "On phones, FarGrip opens with a welcome screen: sign in, sign up, or use a PC ID without an account.",
+   "Forgot password now goes step by step: enter the code from your email first, then choose the new password. A wrong code is pointed out right away.",
+   "The sign-in form on phones uses the whole screen, and the Google button is now at the bottom.",
+   "The sign-in page in a PC browser has a new look too: Windows pictures on the left, the form on the right.",
+   "fargrip.com has Indonesian pages of its own at fargrip.com/id/."]},
  {"version": "0.3.1", "date": "2026-12-31",
   "id": [
    "Copy dan paste selalu memakai yang terakhir disalin, di PC mana pun itu. File, tabel, atau teks tebal yang barusan kamu salin di PC remote tidak lagi tertimpa isi lama dari PC ini.",

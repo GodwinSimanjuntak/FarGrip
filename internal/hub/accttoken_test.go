@@ -248,7 +248,7 @@ func TestTokenNamesItsPC(t *testing.T) {
 				mine, _ = st.Register(testkit.AcctMail, auth)
 			}
 			st.Mu.Lock()
-			st.Resets[testkit.AcctMail] = acctReset{Hash: st.codeHash(testkit.AcctMail, "123456"), Exp: st.Now().Add(time.Minute).Unix()}
+			st.Resets[testkit.AcctMail] = acctReset{Code: "123456", Exp: st.Now().Add(time.Minute).Unix()}
 			st.Mu.Unlock()
 			body["email"], body["id"] = testkit.AcctMail, late
 			_, out := hubPost(t, srv.URL, path, mine, body)

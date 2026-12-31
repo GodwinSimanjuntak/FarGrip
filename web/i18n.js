@@ -5,12 +5,14 @@
 //   trc('konteks', 'teks', vars)  untuk kata yang punya dua arti; kunci di katalog: '[konteks] teks'
 //   trHost(teks)                  teks jadi dari Go, hub, atau PC lain; yang tidak dikenal dikembalikan apa adanya
 // Bahasa Inggris semua atau tidak sama sekali: dipakai hanya bila setiap katalog halaman ini (i18n-en-*.js) sampai.
-// Tanpa pilihan: halaman hub untuk umum (servePage di situs.go menandainya dengan data-utama="en") Inggris, aplikasi Android mengikuti
+// Kecuali halaman umum hub (halaman.go): isinya sudah jadi dalam satu bahasa, menurut alamatnya (data-isi). Di sana katalognya hanya
+// untuk teks dari skripnya, dan pilihan bahasa yang tersimpan hanya memindahkan pembaca ke alamat Indonesianya.
+// Tanpa pilihan: halaman aplikasi di hub (servePage di situs.go menandainya dengan data-utama="en") Inggris, aplikasi Android mengikuti
 // bahasa HP-nya, dan halaman PC di LAN Inggris, atau Indonesia bila browsernya berbahasa Indonesia (fresh).
 // Aturan pemakaian dijaga tests/i18n.test.js; rancangannya di rencana/desain/i18n.md.
 (function () {
   const KEY = 'bd.lang', SKIP = 'bd.langSkip';
-  // katalog per halaman: daftar tetap, tidak ada isi simpanan yang masuk ke alamat skrip. Halaman umum hub (situs.go) menandai
+  // katalog per halaman: daftar tetap, tidak ada isi simpanan yang masuk ke alamat skrip. Halaman umum hub (halaman.go) menandai
   // dirinya di <html>, karena alamat "/" di hub halaman depan, sedangkan di aplikasi dan PC di LAN dasbornya.
   const CATALOGS = (document.documentElement.dataset || {}).katalog === 'situs' ? ['situs']
     : /^\/bangun(\.html)?$/.test(location.pathname) ? ['bangun', 'host'] : /^\/google(\.html)?$/.test(location.pathname) ? ['google', 'host'] : ['html', 'shell', 'app', 'misc', 'host'];
@@ -24,9 +26,9 @@
   // pilihan yang tersimpan, lalu petunjuk aplikasi (bdLangInit di jendela aplikasi Windows, jembatan di aplikasi Android), lalu bahasa
   // utama dari hub, lalu fresh()
   let hinted = false; // yang meminta Inggris petunjuk aplikasi, bukan pilihan pengguna
+  const saved = () => { try { return localStorage.getItem(KEY); } catch { return null; /* penyimpanan diblokir */ } };
   function wanted() {
-    let v = null;
-    try { v = localStorage.getItem(KEY); } catch { /* penyimpanan diblokir */ }
+    let v = saved();
     if (!valid(v) && location.pathname === '/google') v = new URLSearchParams(location.search).get('l'); // bahasa aplikasi yang membukanya
     if (!valid(v)) { v = window.FarGripAndroid ? window.FarGripAndroid.lang() : window.bdLangInit; hinted = v === 'en'; }
     if (!valid(v)) v = (root.dataset || {}).utama;
@@ -47,9 +49,10 @@
   function skipped() {
     try { const on = sessionStorage.getItem(SKIP) === '1'; sessionStorage.removeItem(SKIP); return on; } catch { return false; }
   }
-  const want = wanted();
+  const ready = valid((root.dataset || {}).isi) ? root.dataset.isi : ''; // bahasa halaman yang isinya sudah jadi
+  const want = ready || wanted();
   const UI = new Map(), HOST = new Map(), PAT = [], missing = new Set(), loaded = new Set();
-  let lang = 'id', done = false;
+  let lang = ready || 'id', done = false;
   const expected = (l, name) => l === 'en' && want === 'en' && !done && CATALOGS.includes(name);
 
   // sekali jalan: nilai yang disisipkan tidak dipindai lagi, jadi nama PC atau file yang memuat "{x}" tampil apa adanya
@@ -146,7 +149,7 @@
     commit() {
       if (done) return;
       done = true;
-      if (want === 'en' && CATALOGS.every((n) => loaded.has(n))) {
+      if (!ready && want === 'en' && CATALOGS.every((n) => loaded.has(n))) {
         lang = 'en';
         root.lang = 'en';
         PAT.sort((a, b) => b.size - a.size); // yang paling spesifik dicoba dulu
@@ -159,10 +162,17 @@
     missing, // teks yang dicari tapi belum punya versi Inggris (untuk tes)
   };
 
-  if (want !== 'en') return;
+  if (ready === 'en' && saved() === 'id') { // pilihannya Indonesia: ke alamat Indonesianya, dan halaman ini tidak sempat tampil
+    done = true; // commit tidak menampilkannya; hanya bila perpindahannya gagal halaman ini tampil juga
+    root.classList.add('i18n-wait');
+    setTimeout(show, 4000);
+    location.replace('/id' + location.pathname + location.search + location.hash);
+    return;
+  }
+  if (want !== 'en' || (ready && skipped())) return;
   // Isi halaman ditahan sampai katalognya sampai, supaya teks Indonesia tidak sempat tampil dulu. Bila i18n-dom.js tidak
   // pernah jalan, halaman tetap tampil, dalam bahasa Indonesia: sesudah DOMContentLoaded bahasa tidak bisa berganti lagi.
-  root.classList.add('i18n-wait');
+  if (!ready) root.classList.add('i18n-wait');
   document.addEventListener('DOMContentLoaded', () => { done = true; show(); });
   setTimeout(() => { if (done || document.body) show(); else stuck(); }, 4000);
   // Katalog yang tidak pernah dijawab menahan <head>, jadi belum ada halaman yang bisa ditampilkan: muat ulang sekali dalam

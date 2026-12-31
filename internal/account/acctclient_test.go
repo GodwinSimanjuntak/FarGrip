@@ -486,6 +486,69 @@ func TestAcctClientWithHub(t *testing.T) {
 	}
 }
 
+// Lupa password bertahap: kodenya diperiksa dulu, lalu password barunya dikirim dengan tiketnya, tanpa kode itu lagi. Hub sebelum 0.3.2
+// belum mengenal pemeriksaannya dan menerima kodenya bersama password barunya, seperti dulu.
+func TestAcctResetSteps(t *testing.T) {
+	t.Parallel()
+	newAuth, newKey := proto.AcctSecrets(testkit.AcctMail, testkit.AcctPwNew)
+	for name, old := range map[string]bool{"hub ini": false, "hub sebelum 0.3.2": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			hub, st, mailCode := realHub(t)
+			hubPost(t, hub.URL, "register", "", map[string]string{"email": testkit.AcctMail, "password": testkit.AcctPwOld})
+			front := testkit.NewFakeHub(t, func(w http.ResponseWriter, r *http.Request) {
+				if old && r.URL.Path == "/api/account/forgot/check" {
+					http.NotFound(w, r)
+					return
+				}
+				hub.Config.Handler.ServeHTTP(w, r)
+			})
+			pc := newFakeApp(front.URL, proto.AcctSess{})
+			forgot := func(kv ...string) (int, map[string]any) {
+				return pc.post(testkit.With(map[string]string{"action": "forgot", "email": testkit.AcctMail}, kv...))
+			}
+			if code, out := forgot(); code != 200 || out["sent"] != true {
+				t.Fatalf("minta kode: %d %v", code, out)
+			}
+			mail := mailCode()
+			last := []string{"code", mail}
+			if old {
+				if code, out := forgot("code", mail); code != 200 || !reflect.DeepEqual(out, map[string]any{"later": true}) {
+					t.Fatalf("hub yang belum bisa memeriksanya: %d %v", code, out)
+				}
+				if code, out := forgot("code", "000000", "new", testkit.AcctPwNew); code != 400 || !strings.Contains(fmt.Sprint(out["error"]), "Kode salah") {
+					t.Fatalf("kode salah di akhir: %d %v", code, out)
+				}
+			} else {
+				if code, out := forgot("code", "000000"); code != 400 || out["why"] != "code" || !strings.Contains(fmt.Sprint(out["error"]), "Kode salah") {
+					t.Fatalf("kode salah: %d %v", code, out)
+				}
+				code, out := forgot("code", mail)
+				pass, _ := out["reset"].(string)
+				if code != 200 || pass == "" || pc.sess != (proto.AcctSess{}) {
+					t.Fatalf("kode benar: %d %v, tersimpan %+v", code, out, pc.sess)
+				}
+				if code, out := forgot("reset", "bukan-tiketnya", "new", testkit.AcctPwNew); code != 410 || out["why"] != "late" {
+					t.Fatalf("tiket karangan: %d %v", code, out)
+				}
+				last = []string{"reset", pass}
+			}
+			if code, out := forgot(append(last, "new", "pendek")...); code != 400 || out["error"] == nil {
+				t.Fatalf("password pendek: %d %v", code, out)
+			}
+			front.Take()
+			code, out := forgot(append(last, "new", testkit.AcctPwNew)...)
+			if code != 200 || out["loggedIn"] != true || out["hasKey"] != true || pc.sess.Key != newKey || !st.CheckPw(testkit.AcctMail, newAuth) {
+				t.Fatalf("password baru: %d %v, tersimpan %+v", code, out, pc.sess)
+			}
+			want := map[string]string{"email": testkit.AcctMail, last[0]: last[1], "new": newAuth, "id": testkit.AcctPC}
+			if reqs := front.Take(); len(reqs) != 1 || !reflect.DeepEqual(reqs[0].Body, want) || testkit.Leaked(reqs[0].Raw, testkit.AcctPwNew, newKey) != "" {
+				t.Errorf("yang dikirim: %+v, yang boleh hanya %v", reqs, want)
+			}
+		})
+	}
+}
+
 // Hub sekarang tetap melayani aplikasi lama: yang mengirim password asli di semua permintaan, dan yang mengirim nilai
 // turunan tetapi memindahkan akun lama sendiri setelah 401.
 func TestHubServesOldApps(t *testing.T) {

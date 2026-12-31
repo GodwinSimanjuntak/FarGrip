@@ -6,7 +6,6 @@ package hub
 
 import (
 	"cmp"
-	"crypto/hmac"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -111,11 +110,15 @@ func (d *AcctDev) signedIn(tok string) {
 	}
 }
 
-// acctReset = kode lupa password yang sedang berlaku (hanya hash-nya yang disimpan).
+// acctReset = lupa password yang sedang berjalan: kode dari email, lalu tiket penggantinya begitu kode itu dimasukkan dengan benar
+// (openReset). Hanya di memori, jadi hub yang dimulai ulang membatalkannya. Berkas akunnya tidak ikut ditulis: itu hanya terjadi untuk
+// alamat yang terdaftar, dan terlihat dari lamanya jawaban.
 type acctReset struct {
-	Hash  string `json:"hash"`
-	Exp   int64  `json:"exp"`
-	Tries int    `json:"tries"`
+	Code  string // kosong = sudah ditukar dengan tiket
+	Exp   int64
+	Tries int
+	Pass  string // tiketnya; kosong = belum ada, atau sedang dipakai (takeReset)
+	Until int64
 }
 
 // acctData = isi berkas akun.
@@ -123,7 +126,7 @@ type acctData struct {
 	Users  map[string]*AcctUser `json:"users"`
 	Tokens map[string]acctToken `json:"tokens"`  // kunci = hash SHA-256 token
 	Devs   map[string][]AcctDev `json:"devices"` // mesin milik tiap akun (kunci = email)
-	Resets map[string]acctReset `json:"resets,omitempty"`
+	Resets map[string]acctReset `json:"-"`
 	Wakers map[string]waker     `json:"wakers,omitempty"`      // HP dan penjaga yang hanya bisa membangunkan PC (bangun.go); kunci = ID
 	Owned  bool                 `json:"tokensOwned,omitempty"` // pemilik token dari hub versi lama sudah diisi (ownTokens)
 }
@@ -140,8 +143,7 @@ type AccountStore struct {
 
 	// keep: akun pengelola hub (-admin), yang tidak pernah dibuang karena lama tidak dipakai; nil = tidak ada
 	keep     func(email string) bool
-	codeKey  []byte // rahasia untuk hash kode lupa password; hanya di memori, jadi kodenya tidak bisa dihitung dari berkas akun
-	walls    int64  // byte wallpaper sejak wallsAt
+	walls    int64 // byte wallpaper sejak wallsAt
 	wallsAt  time.Time
 	mailing  chan struct{} // email yang sedang dikirim
 	maxDevs  int           // devsMax; diganti di tes
@@ -162,7 +164,7 @@ func (d acctData) clone() acctData {
 }
 
 func openAccounts(path string) (*AccountStore, error) {
-	s := &AccountStore{Path: path, Now: time.Now, live: map[string]int{}, pairs: map[string]wakePair{}, retry: acctRetry, codeKey: make([]byte, 32), maxDevs: devsMax, mailing: make(chan struct{}, 4),
+	s := &AccountStore{Path: path, Now: time.Now, live: map[string]int{}, pairs: map[string]wakePair{}, retry: acctRetry, maxDevs: devsMax, mailing: make(chan struct{}, 4),
 		acctData: acctData{Users: map[string]*AcctUser{}, Tokens: map[string]acctToken{}, Devs: map[string][]AcctDev{}, Resets: map[string]acctReset{}, Wakers: map[string]waker{}}}
 	if b, err := os.ReadFile(path); err == nil {
 		if err := json.Unmarshal(b, s); err != nil {
@@ -176,9 +178,6 @@ func openAccounts(path string) (*AccountStore, error) {
 		}
 		if s.Devs == nil {
 			s.Devs = map[string][]AcctDev{}
-		}
-		if s.Resets == nil {
-			s.Resets = map[string]acctReset{}
 		}
 		if s.Wakers == nil {
 			s.Wakers = map[string]waker{}
@@ -198,7 +197,6 @@ func openAccounts(path string) (*AccountStore, error) {
 		return nil, err
 	}
 	s.Owned = true
-	rand.Read(s.codeKey)
 	s.dummy, _ = pbkdf2.Key(sha256.New, "dummy", []byte("bebasdesk-dummy-salt"), pwIter, 32)
 	return s, nil
 }
@@ -251,7 +249,7 @@ func (s *AccountStore) write() error {
 		}
 	}
 	for k, r := range s.Resets {
-		if r.Exp < now {
+		if r.Exp < now && r.Until < now {
 			delete(s.Resets, k)
 		}
 	}
@@ -564,14 +562,6 @@ func (s *AccountStore) deleteAccount(email string) []string {
 	return ids
 }
 
-// codeHash = bentuk kode lupa password di berkas akun. Kemungkinannya hanya 900.000, jadi hash biasa terbalik dalam sekejap oleh siapa
-// pun yang bisa membaca berkas itu (KAM-78); hub yang dimulai ulang membatalkan kode yang sedang berlaku.
-func (s *AccountStore) codeHash(email, code string) string {
-	m := hmac.New(sha256.New, s.codeKey)
-	m.Write([]byte(email + ":" + code))
-	return hex.EncodeToString(m.Sum(nil))
-}
-
 // startReset membuat kode 6 angka untuk lupa password (berlaku 15 menit) dan mengirimnya lewat email. Alamat yang tidak punya akun
 // dijawab sama, dan sama cepatnya karena emailnya menyusul: jawabannya tidak bisa dipakai mencari siapa yang terdaftar.
 //
@@ -587,8 +577,9 @@ func (s *AccountStore) startReset(email string) *proto.AcctErr {
 	}
 	code := common.RandDigits(6)
 	if ok || first {
-		s.Resets[email] = acctReset{Hash: s.codeHash(email, code), Exp: s.Now().Add(15 * time.Minute).Unix()}
-		s.save()
+		r := s.Resets[email] // tiketnya tetap: orang lain yang meminta kode tidak memutus pemiliknya di langkah terakhir
+		r.Code, r.Exp, r.Tries = code, s.Now().Add(15*time.Minute).Unix(), 0
+		s.Resets[email] = r
 	}
 	s.Mu.Unlock()
 	if first {
@@ -606,9 +597,11 @@ func (s *AccountStore) mailCode(m *Mailer, email, code string) {
 	s.mailing <- struct{}{}
 	defer func() { <-s.mailing }()
 	body := "Your code for changing your FarGrip account password: " + code + "\r\n\r\n" +
+		"Enter this code in FarGrip first. After that you choose the new password.\r\n\r\n" +
 		"The code is valid for 15 minutes. Ignore this email if you didn't ask to change your password.\r\n\r\n" +
 		"---\r\n\r\n" +
 		"Kode untuk mengganti password akun FarGrip Anda: " + code + "\r\n\r\n" +
+		"Masukkan dulu kode ini di FarGrip. Sesudah itu Anda membuat password barunya.\r\n\r\n" +
 		"Kode berlaku 15 menit. Abaikan email ini kalau Anda tidak meminta penggantian password."
 	for _, wait := range []time.Duration{0, 3 * time.Second, 20 * time.Second} {
 		time.Sleep(wait)
@@ -620,35 +613,87 @@ func (s *AccountStore) mailCode(m *Mailer, email, code string) {
 	}
 }
 
-var badCode = &proto.AcctErr{Code: 400, Msg: "Kode salah atau sudah kedaluwarsa"}
+const resetFor = 10 * time.Minute // dari kode yang benar sampai password barunya tersimpan
 
-// finishReset memeriksa kode lupa password; maksimal 5 percobaan per kode. Kodenya baru habis bila password barunya tersimpan
-// (setPassword).
-//
-// Kodenya membuktikan pemegang email itu sekarang. Akun Google yang dulu tersambung bisa milik pemegang yang lama, jadi ikut dilepas,
-// kecuali sub: akun Google dengan email itu, yang pemiliknya baru saja dipastikan dalam permintaan yang sama.
+var (
+	badCode   = &proto.AcctErr{Code: 400, Msg: "Kode salah atau sudah kedaluwarsa"}
+	lateReset = &proto.AcctErr{Code: 410, Msg: "Sudah terlalu lama sejak kodenya dimasukkan. Minta kode baru, lalu coba lagi."}
+)
+
+// rightCode: code adalah kode yang berlaku untuk akun ini. Yang salah dihitung, paling banyak 5 untuk tiap kode, lewat jalan mana pun
+// kode itu diperiksa (s.Mu dipegang).
+func (s *AccountStore) rightCode(email, code string) bool {
+	r := s.Resets[email]
+	if r.Code == "" || r.Exp < s.Now().Unix() || r.Tries >= 5 {
+		return false
+	}
+	if subtle.ConstantTimeCompare([]byte(r.Code), []byte(strings.TrimSpace(code))) == 1 {
+		return true
+	}
+	r.Tries++
+	s.Resets[email] = r
+	return false
+}
+
+// openReset menukar kode yang benar dengan tiket untuk menyimpan password barunya: sekali pakai, selama resetFor, dan hanya untuk akun
+// itu. Kodenya habis.
+func (s *AccountStore) openReset(email, code string) (pass string, e *proto.AcctErr) {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	if !s.rightCode(email, code) {
+		return "", badCode
+	}
+	pass = common.RandHex(32)
+	s.Resets[email] = acctReset{Pass: pass, Until: s.Now().Add(resetFor).Unix()}
+	return pass, nil
+}
+
+// takeReset mengambil tiketnya untuk dipakai; put mengembalikannya bila password barunya belum jadi tersimpan.
+func (s *AccountStore) takeReset(email, pass string) (put func(), ok bool) {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	r := s.Resets[email]
+	if r.Pass == "" || r.Until < s.Now().Unix() || subtle.ConstantTimeCompare([]byte(r.Pass), []byte(pass)) != 1 {
+		return nil, false
+	}
+	until := r.Until
+	r.Pass = ""
+	s.Resets[email] = r
+	return func() {
+		s.Mu.Lock()
+		defer s.Mu.Unlock()
+		if r := s.Resets[email]; r.Pass == "" { // selain itu sudah ada tiket yang lebih baru
+			r.Pass, r.Until = pass, until
+			s.Resets[email] = r
+		}
+	}, true
+}
+
+// finishReset = kode dan password baru sekaligus, seperti yang dikirim aplikasi sebelum 0.3.2. Kodenya baru habis bila password barunya
+// tersimpan (setPassword).
 func (s *AccountStore) finishReset(email, code, pw string) (string, *proto.AcctErr) {
 	return s.finishResetWith(email, code, pw, "")
 }
 
 func (s *AccountStore) finishResetWith(email, code, pw, sub string) (string, *proto.AcctErr) {
+	s.Mu.Lock()
+	ok := s.rightCode(email, code)
+	s.Mu.Unlock()
+	if !ok {
+		return "", badCode
+	}
+	return s.resetPw(email, pw, sub)
+}
+
+// resetPw menyimpan password baru dari orang yang terbukti memegang email itu sekarang, dengan kode atau tiketnya. Akun Google yang dulu
+// tersambung bisa milik pemegang yang lama, jadi ikut dilepas, kecuali sub: akun Google dengan email itu, yang pemiliknya baru saja
+// dipastikan dalam permintaan yang sama.
+func (s *AccountStore) resetPw(email, pw, sub string) (string, *proto.AcctErr) {
 	if e := checkNewPw(pw); e != nil {
 		return "", e
 	}
 	s.Mu.Lock()
-	r, ok := s.Resets[email]
-	if !ok || r.Exp < s.Now().Unix() || r.Tries >= 5 {
-		s.Mu.Unlock()
-		return "", badCode
-	}
-	if subtle.ConstantTimeCompare([]byte(r.Hash), []byte(s.codeHash(email, strings.TrimSpace(code)))) != 1 {
-		r.Tries++
-		s.Resets[email] = r
-		s.save()
-		s.Mu.Unlock()
-		return "", badCode
-	}
-	_, ok = s.Users[email]
+	_, ok := s.Users[email]
 	if !ok {
 		delete(s.Resets, email)
 	}
@@ -669,8 +714,8 @@ func (s *AccountStore) finishResetWith(email, code, pw, sub string) (string, *pr
 func (s *AccountStore) resetOpen(email string) bool {
 	s.Mu.Lock()
 	defer s.Mu.Unlock()
-	r, ok := s.Resets[email]
-	return ok && r.Exp >= s.Now().Unix()
+	r := s.Resets[email]
+	return r.Code != "" && r.Exp >= s.Now().Unix()
 }
 
 // crowded: akun ini sudah berisi PC sebanyak batasnya, dan id belum termasuk.
@@ -909,6 +954,7 @@ type acctIn struct {
 	Password string `json:"password"`
 	New      string `json:"new"`
 	Code     string `json:"code"`
+	Reset    string `json:"reset"` // forgot: tiket dari forgot/check
 	ID       string `json:"id"`    // wake: PC yang dinyalakan; masuk akun dan password baru: PC peminta (forPC)
 	Sig      string `json:"sig"`   // wake: tanda tangan pengirim (wol.go)
 	Delay    int    `json:"delay"` // wake: detik penjaga menunggu sebelum mengirim
@@ -1305,30 +1351,64 @@ func (h *Hub) EnableAccounts(path string, mail *Mailer) error {
 		log.Printf("akun dihapus")
 		common.WriteJSON(w, map[string]bool{"ok": true})
 	}))
-	// lupa password: {email} -> kode dikirim lewat email; {email, code, new} -> password baru
+	// Lupa password, tiga langkah: {email} -> kode dikirim lewat email; {email, code} ke /forgot/check -> {reset}, tiketnya; lalu
+	// {email, reset, new} -> password baru. Aplikasi sebelum 0.3.2 mengirim {email, code, new} sekaligus.
+	badMail := &proto.AcctErr{Code: 400, Msg: "Alamat email tidak valid"}
+	tooMany := &proto.AcctErr{Code: 429, Msg: "Terlalu banyak percobaan untuk akun ini. Coba lagi beberapa menit lagi."}
+	// failWhy = fail, dengan sebab yang dibaca halamannya: "code" = kodenya salah, "late" = tiketnya habis
+	failWhy := func(w http.ResponseWriter, e *proto.AcctErr, why string) {
+		w.WriteHeader(e.Code)
+		common.WriteJSON(w, map[string]string{"error": e.Msg, "why": why})
+	}
+	// guess mencatat satu kode yang dicoba. Batasnya bersama untuk kedua jalan, dan sama untuk alamat yang tidak punya akun. nil = tidak
+	// diperiksa, dan sebabnya sudah dijawab.
+	guess := func(w http.ResponseWriter, email, src string, known bool) (undo func()) {
+		// Belum ada yang meminta kode: tidak ada yang bisa ditebak, jadi tidak dihitung. Orang asing tidak bisa menghabiskan jatahnya
+		// tanpa pemiliknya menerima email.
+		if lim.asked.Free(email) && !st.resetOpen(email) {
+			failWhy(w, badCode, "code")
+			return nil
+		}
+		undo, ok := lim.codes.take(email, src, known)
+		if !ok {
+			fail(w, tooMany)
+		}
+		return undo
+	}
+	h.mux.HandleFunc("/api/account/forgot/check", post(func(w http.ResponseWriter, r *http.Request, in acctIn) {
+		email, ok := cleanEmail(in.Email)
+		if !ok {
+			fail(w, badMail)
+			return
+		}
+		src := access.LimitKey(h.clientIP(r))
+		undo := guess(w, email, src, lim.known.has(email, src))
+		if undo == nil {
+			return
+		}
+		pass, e := st.openReset(email, in.Code)
+		if e != nil {
+			failWhy(w, e, "code")
+			return
+		}
+		undo()
+		lim.codes.forget(email, src)
+		common.WriteJSON(w, map[string]string{"reset": pass})
+	}))
 	h.mux.HandleFunc("/api/account/forgot", post(func(w http.ResponseWriter, r *http.Request, in acctIn) {
 		email, ok := cleanEmail(in.Email)
 		if !ok {
-			fail(w, &proto.AcctErr{Code: 400, Msg: "Alamat email tidak valid"})
+			fail(w, badMail)
 			return
 		}
-		src, each := access.LimitKey(h.clientIP(r)), &lim.mails
+		src := access.LimitKey(h.clientIP(r))
 		known := lim.known.has(email, src)
-		if in.Code != "" {
-			// Belum ada yang meminta kode: tidak ada yang bisa ditebak, jadi tidak dihitung. Orang asing tidak bisa menghabiskan jatahnya
-			// tanpa pemiliknya menerima email. Jawabannya sama untuk alamat yang tidak punya akun.
-			if lim.asked.Free(email) && !st.resetOpen(email) {
-				fail(w, badCode)
+		if in.Code == "" && in.Reset == "" {
+			undo, ok := lim.mails.take(email, src, known)
+			if !ok {
+				fail(w, tooMany)
 				return
 			}
-			each = &lim.codes
-		}
-		undo, ok := each.take(email, src, known)
-		if !ok {
-			fail(w, &proto.AcctErr{Code: 429, Msg: "Terlalu banyak percobaan untuk akun ini. Coba lagi beberapa menit lagi."})
-			return
-		}
-		if in.Code == "" {
 			if e := st.startReset(email); e != nil {
 				undo()
 				fail(w, e)
@@ -1337,6 +1417,16 @@ func (h *Hub) EnableAccounts(path string, mail *Mailer) error {
 			lim.asked.Forget(email)
 			lim.asked.Allow(email)
 			common.WriteJSON(w, map[string]bool{"sent": true})
+			return
+		}
+		var undo func() // tiketnya masih bisa dipakai, atau kodenya tidak dihitung sebagai tebakan
+		if in.Reset != "" {
+			if undo, ok = st.takeReset(email, in.Reset); !ok {
+				failWhy(w, lateReset, "late")
+				return
+			}
+			known = true
+		} else if undo = guess(w, email, src, known); undo == nil {
 			return
 		}
 		leave, ok := lim.hash.enter(r.Context(), src, known)
@@ -1348,14 +1438,21 @@ func (h *Hub) EnableAccounts(path string, mail *Mailer) error {
 		defer leave()
 		sub, put := h.provenMail(in, email)
 		was, _ := st.ways(email)
-		tok, e := st.finishResetWith(email, in.Code, in.New, sub)
+		var tok string
+		var e *proto.AcctErr
+		if in.Reset != "" {
+			if tok, e = st.resetPw(email, in.New, sub); e != nil {
+				undo()
+			}
+		} else if tok, e = st.finishResetWith(email, in.Code, in.New, sub); e == nil {
+			undo()
+			lim.codes.forget(email, src)
+		}
 		if e != nil {
 			put()
 			fail(w, e)
 			return
 		}
-		undo()
-		each.forget(email, src)
 		lim.known.drop(email) // yang dulu masuk dengan password lama tidak dikenal lagi
 		lim.known.add(email, src)
 		st.forPC(tok, in.ID)

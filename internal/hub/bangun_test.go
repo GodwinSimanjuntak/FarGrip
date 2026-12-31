@@ -477,7 +477,7 @@ func TestWakersEndWithAccess(t *testing.T) {
 		path, body := "password", map[string]string{"password": pw, "new": pw}
 		if how == "lupa password" {
 			h.Accts.Mu.Lock()
-			h.Accts.Resets[wakerMail] = acctReset{Hash: h.Accts.codeHash(wakerMail, "123456"), Exp: h.Accts.Now().Add(time.Hour).Unix()}
+			h.Accts.Resets[wakerMail] = acctReset{Code: "123456", Exp: h.Accts.Now().Add(time.Hour).Unix()}
 			h.Accts.Mu.Unlock()
 			path, body = "forgot", map[string]string{"email": wakerMail, "code": "123456", "new": pw}
 		}

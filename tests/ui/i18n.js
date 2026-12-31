@@ -107,6 +107,8 @@ async function tourDashboard(ctx, prep, stop) {
   }
   await tap(page, '#quick .ql-add');
   await stop('dialog peluncur cepat', page, '#qlModal');
+  await tap(page, '#qlOwn');
+  await stop('peluncur cepat, ketik sendiri', page, '#qoModal');
   await shut(page);
   await tap(page, '#preview');
   await stop('menyambung', page, '#toast');
@@ -384,7 +386,7 @@ async function tourGuest(ctx, prep, stop) {
   Object.assign(st.local, { hubNoAcct: true, hub: '', encoder: '', urls: [], ffmpeg: { state: 'missing' } });
   st.acct = { loggedIn: false, email: '' };
   st.service = { installed: false, running: false, agent: false };
-  st.routes['/api/local/account'] = (req, res, body, json) => json(body && body.action === 'forgot' ? { sent: true } : st.acct);
+  st.routes['/api/local/account'] = (req, res, body, json) => json(body && body.action === 'forgot' ? (body.code ? { reset: 'x' } : { sent: true }) : st.acct);
   const { page } = await ctx.open(st, watch);
   const local = async (patch) => { Object.assign(st.local, patch); await page.evaluate(() => loadLocal()); };
   await waitFor(page, async () => await visible(page, '#goneBanner') && await visible(page, '#svcBanner') && await visible(page, '#diagBanner'));
@@ -414,6 +416,10 @@ async function tourGuest(ctx, prep, stop) {
   await waitFor(page, () => visible(page, '#authCode'));
   await tap(page, '#authGo');
   await stop('akun: kode dari email', page, '#authErr');
+  await page.evaluate(() => { document.querySelector('#authCode').value = '123456'; document.querySelector('#authGo').click(); });
+  await waitFor(page, () => visible(page, '#authPw2'));
+  await page.evaluate(() => { document.querySelector('#authPw').value = 'kalimat-rahasia-baru'; document.querySelector('#authGo').click(); });
+  await stop('akun: password baru dari kode', page, '#authPwErr');
   await shut(page);
 
   await local({ verify: 'acct' });
@@ -509,11 +515,15 @@ async function tourGoogle(ctx, prep, stop) {
   }
 }
 
-// Situs hub di HP: form masuk dengan tombol Google, kembali dari Google, password PC, dan halaman persetujuannya
+// Situs hub di HP: layar sambutan, form masuk dengan tombol Google, kembali dari Google, password PC, dan halaman persetujuannya
 async function tourGoogleWeb(ctx, prep, stop) {
   const small = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
   const inner = { ...ctx, open: (st, before, q) => { prep(st); Object.assign(st.pageOpts = st.pageOpts || {}, small); return ctx.open(st, async (pg) => { await watch(pg); await before(pg); }, q); } };
   const { page, H } = await openGoogle(inner, { step: 'link' });
+  await stop('situs: sambutan', page, '#hello');
+  await tap(page, '#helloUp');
+  await stop('situs: daftar', page, '#authOther');
+  await tap(page, '#authOtherGo');
   await stop('situs: masuk dengan Google', page, '#authGoogle');
   await tap(page, '#authGoogle');
   await waitFor(page, async () => (await visible(page, '#authBack').catch(() => false)) && await visible(page, '#authPw'), 8000);

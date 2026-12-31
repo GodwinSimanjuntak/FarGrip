@@ -352,6 +352,8 @@ func TestSystemHostOwner(t *testing.T) {
 		{"kunci bangun, tidak terbaca", unread, wake.WakeKeyAction, key, "reject internal"},
 		{"kunci bangun, layar login", nobody, wake.WakeKeyAction, key, "done " + wake.WakeKeyAction},
 		{"kunci bangun, pemilik mengunci PC-nya", locked, wake.WakeKeyAction, key, "done " + wake.WakeKeyAction},
+		{"daftar aplikasi, orang lain masuk", other, AppsAction, key, "reject other-user"},
+		{"daftar aplikasi, layar login", nobody, AppsAction, key, "reject no-user"},
 		{"minta izin tanpa password, orang lain masuk", other, "", nil, "reject need-approval"},
 		{"minta izin tanpa password, layar login", nobody, "", nil, "reject need-approval"},
 	} {

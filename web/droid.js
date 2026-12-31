@@ -102,7 +102,7 @@
     const esc = (on) => on.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); // i18n-ok: nama tombol
     if (bdFeedback.isOpen()) { bdFeedback.close(); return true; }
     if (ses.hidden) {
-      if (!document.querySelector('.pop.show, .modal:not([hidden]):not(.page)')) return false;
+      if (!document.querySelector('.pop.show, .modal:not([hidden]):not(.page)')) return window.shell.back(); // form masuk dan Mulai Sesi: ke layar sambutan
       esc(document);
       return true;
     }

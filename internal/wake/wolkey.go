@@ -9,7 +9,6 @@ package wake
 // disimpan untuk memeriksa. Jadi yang kemarin bisa dibangunkan tetap bisa, walau kunci baru muncul.
 
 import (
-	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -79,11 +78,7 @@ func (r WakeRing) Tags(home string) (out []string) {
 
 // ---------------- serah terima ----------------
 
-func WakeSealer(ke []byte) cipher.AEAD {
-	b, _ := aes.NewCipher(proto.Derive(ke, "bebasdesk-serah-kunci-bangun"))
-	g, _ := cipher.NewGCM(b)
-	return g
-}
+func WakeSealer(ke []byte) cipher.AEAD { return proto.Sealer(ke, "bebasdesk-serah-kunci-bangun") }
 
 // WakeKeyReply = jawaban PC ini atas permintaan kunci bangun dari pemanggil yang sudah lolos AuthGate. Hanya untuk mode
 // akun: password PC ini saja tidak cukup. Dari pemanggil tidak ada yang disimpan. acctKey dan keys dibaca bersama: kunci

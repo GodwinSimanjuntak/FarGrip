@@ -23,7 +23,8 @@
   let googleAt = null; // hub ini menerima masuk dengan Google (/api/version); null = belum diketahui
 
   // alamatnya mengikuti keadaan: /login sebelum masuk, /app sesudahnya ("/" di hub = halaman depan, situs.go)
-  const place = () => { if (/^\/(login|app)$/.test(location.pathname)) history.replaceState(null, '', (acct ? '/app' : '/login') + location.search + location.hash); };
+  const place = () => { if (/^\/(login|app)$/.test(location.pathname)) history.replaceState(history.state, '', (acct ? '/app' : '/login') + location.search + location.hash); };
+  window.addEventListener('popstate', () => { if (started) place(); }); // langkah sebelum masuk akun masih beralamat /login (welcome di shell.js)
 
   // akun tab ini tersimpan di localStorage ("Tetap masuk"); yang di sana bisa juga akun lain, dari tab lain
   const kept = () => { const a = readKey(localStorage); return !!(a && acct && a.token === acct.token); };
@@ -216,16 +217,22 @@
     else if (b.action === 'login' || b.action === 'register') { body.email = email; body.password = await BDAcctAuth.auth(email, b.password); }
     else if (b.action === 'password') { body.password = await BDAcctAuth.auth(email, b.password); body.new = await BDAcctAuth.auth(email, b.new); }
     else if (b.action === 'forgot') {
-      body.email = email; body.code = b.code || '';
-      if (b.code) { body.new = await BDAcctAuth.auth(email, b.new); if (trip && trip.email === email) Object.assign(body, proof('link')); } // akun Google yang tadi mau disambungkan
+      body.email = email;
+      if (b.reset) body.reset = b.reset; else body.code = b.code || '';
+      if (b.new) { body.new = await BDAcctAuth.auth(email, b.new); if (trip && trip.email === email) Object.assign(body, proof('link')); } // akun Google yang tadi mau disambungkan
     }
     else return { error: tr('Tidak tersedia di browser') };
+    const check = b.action === 'forgot' && b.code && !b.new; // langkah kedua lupa password: hanya kodenya
     let r, j;
     renew++;
-    try { r = await api(b.action, body, acct && acct.token); j = await r.json(); } catch { return { error: REASONS['no-hub'] }; } finally { renew--; }
-    if (!r.ok) return { error: (j && j.error) || tr('Server menolak permintaan ({status})', { status: r.status }) };
+    try {
+      r = await api(check ? 'forgot/check' : b.action, body, acct && acct.token);
+      if (check && (r.status === 404 || r.status === 405)) return { later: true }; // hub sebelum 0.3.2: diperiksa bersama password barunya
+      j = await r.json();
+    } catch { return { error: REASONS['no-hub'] }; } finally { renew--; }
+    if (!r.ok) return { error: (j && j.error) || tr('Server menolak permintaan ({status})', { status: r.status }), why: j && j.why };
     if (b.action === 'delete') { dropTrip(); store(null); return state(); }
-    if (!j.token) return j; // kode lupa password terkirim
+    if (!j.token) return j; // kode lupa password terkirim, atau benar
     const keep = b.action === 'password' ? kept() : $('#authKeep').checked;
     const was = ways, vk = acct && acct.email === j.email ? acct.vk : undefined; // password baru: password PC yang diingat tetap terbaca
     store({ email: j.email, token: j.token, key: await BDAcctAuth.device(j.email, next), vk }, keep);
@@ -307,6 +314,7 @@
     WEB = true;
     document.body.classList.add('web');
     place();
+    if (HP && !acct && !direct && !trip) Hello.open(); // sejak lukisan pertama; selebihnya diatur shell.js (welcome)
     startShell();
   }
   // Tab yang dibiarkan terbuka memakai kode lama terus: muat ulang sendiri begitu hub menyajikan versi web lain, asal
@@ -321,7 +329,7 @@
     if (!v || v === built) return;
     if (!built) { built = v; return; }
     const typing = [...document.querySelectorAll('input')].some((i) => i.offsetParent && i.type !== 'checkbox' && i.value);
-    if (S.pc || S.connected || $('#go').disabled || typing || document.querySelector('.modal:not([hidden]):not(.page)')) return;
+    if (S.pc || S.connected || $('#go').disabled || typing || (window.shell && window.shell.midReset()) || document.querySelector('.modal:not([hidden]):not(.page)')) return;
     location.reload();
   }
   // Kembali dari halaman Google dengan tombol Kembali browser: halamannya hidup lagi apa adanya, dan permintaannya sudah ditinggalkan
@@ -346,7 +354,7 @@
     if (started && r.status === 404) {
       WEB = false; started = false;
       document.body.classList.remove('web');
-      $('#authModal').hidden = true; $('#shell').hidden = true; $('#home').hidden = false;
+      Hello.close(); $('#authModal').hidden = true; $('#shell').hidden = true; $('#home').hidden = false;
       if (direct) $('#fpw').focus();
     }
   }).catch(() => { /* hub tidak terjangkau: galatnya muncul saat dipakai */ });

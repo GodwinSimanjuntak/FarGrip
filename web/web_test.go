@@ -46,7 +46,7 @@ func TestWebIDReferencesExist(t *testing.T) {
 	for _, m := range testkit.HtmlIDRe.FindAllStringSubmatch(readWeb(t, "index.html"), -1) {
 		ids[m[1]] = true
 	}
-	for _, f := range []string{"app.js", "shell.js", "webhub.js"} {
+	for _, f := range []string{"app.js", "shell.js", "webhub.js", "sambut.js"} {
 		for _, m := range testkit.JsIDRe.FindAllStringSubmatch(readWeb(t, f), -1) {
 			byID := m[1] == "#" || strings.Contains(m[0], "getElementById")
 			if byID && !ids[m[2]] {

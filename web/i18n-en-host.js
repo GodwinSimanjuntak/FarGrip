@@ -39,6 +39,7 @@ bdLang.addHost('en', 'host', {
 "Server ini belum bisa mengirim email. Hubungi pengelola server.": "This server can't send email yet. Contact the server administrator.",
 "Email gagal dikirim. Coba lagi nanti.": "The email couldn't be sent. Try again later.",
 "Kode salah atau sudah kedaluwarsa": "The code is wrong or has expired",
+"Sudah terlalu lama sejak kodenya dimasukkan. Minta kode baru, lalu coba lagi.": "It has been too long since the code was entered. Ask for a new code, then try again.",
 "Terlalu banyak percobaan. Tunggu 1 menit.": "Too many attempts. Wait 1 minute.",
 "Server sedang sibuk. Coba lagi sebentar lagi.": "The server is busy. Try again in a moment.",
 "Terlalu banyak akun baru dari jaringan ini. Coba lagi satu jam lagi.": "Too many new accounts from this network. Try again in an hour.",

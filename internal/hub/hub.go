@@ -112,7 +112,10 @@ type Hub struct {
 	// release: versi aplikasi terbaru untuk /api/version (nil = tidak diumumkan)
 	Release *release.ReleaseInfo
 	// dist: folder rilis (-dist): /dl/<berkas> dan latest.txt; dipakai bila release (-latest) kosong
-	Dist    *DistStore
+	Dist *DistStore
+	// Site: alamat umum hub ini, mis. "https://desk.domainmu.com" (SiteName), untuk mesin pencari dan pratinjau tautan; kosong = tidak
+	// diketahui, dan halamannya tidak ditawarkan ke sana (halaman.go)
+	Site    string
 	Accts   *AccountStore // hanya di mode server (VPS)
 	Google  *googleHub    // masuk dengan Google (google.go); nil = mati
 	acctLim *acctLimits

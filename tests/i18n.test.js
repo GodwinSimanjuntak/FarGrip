@@ -24,7 +24,7 @@ const exists = (name) => fs.existsSync(path.join(WEB, name));
 
 // skrip halaman -> katalognya. bangun.* (halaman /bangun) ikut diperiksa begitu ada.
 const SCOPES = { shell: ['shell.js'], app: ['app.js', 'clip.js'], misc: ['term.js', 'feedback.js', 'webhub.js', 'mickam.js', 'touch.js', 'droid.js'], bangun: ['bangun.js'], google: ['google.js'], situs: ['situs.js', 'unduh.js'] };
-const NO_TEXT = ['theme.js', 'i18n.js', 'i18n-dom.js', 'pake.js', 'acctauth.js', 'qr.js', 'mickam-suara.js', 'pemandangan-data.js', 'pemandangan.js', 'overlay.js']; // skrip halaman tanpa teks antarmuka
+const NO_TEXT = ['theme.js', 'i18n.js', 'i18n-dom.js', 'pake.js', 'acctauth.js', 'qr.js', 'mickam-suara.js', 'pemandangan-data.js', 'pemandangan.js', 'overlay.js', 'sambut.js']; // skrip halaman tanpa teks antarmuka
 const CATALOGS = ['html', 'shell', 'app', 'misc', 'bangun', 'google', 'situs', 'host'];
 const PAGE_CAT = { 'index.html': 'html', 'bangun.html': 'bangun', 'google.html': 'google', 'situs.html': 'situs', 'unduh.html': 'situs', 'keamanan.html': 'situs', 'bantuan.html': 'situs', 'lisensi.html': 'situs', 'privasi.html': 'situs', 'syarat.html': 'situs' }; // halaman -> katalog teks tetapnya
 const PAGES = Object.keys(PAGE_CAT);
@@ -314,6 +314,8 @@ function htmlTexts(src) {
   const add = (v) => { const t = v.replace(/\s+/g, ' ').trim(); if (/\p{L}/u.test(t)) out.push(t); };
   for (const m of s.matchAll(/>([^<]+)/g)) add(m[1]);
   for (const m of s.matchAll(new RegExp('\\s(?:' + ATTRS.join('|') + ')="([^"]*)"', 'g'))) add(m[1]);
+  // uraian untuk mesin pencari: hanya di halaman umum, yang diterjemahkan server (internal/hub/halaman.go)
+  if (/<html[^>]*data-katalog="situs"/.test(s)) for (const m of s.matchAll(/<meta name="description" content="([^"]*)"/g)) add(m[1]);
   return out;
 }
 // teks tetap di halaman yang tidak ada di katalognya; isi translate="no" tidak diterjemahkan (i18n.js)
@@ -350,7 +352,7 @@ function checkPage(file, src) {
 // ---------- web/i18n.js di luar browser ----------
 function load({ stored, hint, pathname = '/', blocked = false, readyState = 'loading', catalogs = {}, commit = true, body = {}, session = new Map(), data = {}, nav = 'id-ID', kept = [] } = {}) {
   let reloads = 0;
-  const timers = [];
+  const timers = [], moved = [];
   const store = new Map([...kept, ...(stored === undefined ? [] : [['bd.lang', stored]])]), cls = new Set(), written = [], on = {}, scans = [];
   const documentElement = { lang: 'id', dataset: data, classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c) } };
   const document = {
@@ -360,7 +362,7 @@ function load({ stored, hint, pathname = '/', blocked = false, readyState = 'loa
   documentElement.ownerDocument = document;
   const no = () => { throw new Error('penyimpanan diblokir'); };
   const w = {
-    document, location: { pathname, reload: () => { reloads++; } }, setTimeout: (f, ms) => timers.push([ms, f]), bdLangInit: hint, navigator: { language: nav, languages: [nav] },
+    document, location: { pathname, search: '?a=1', hash: '#b', reload: () => { reloads++; }, replace: (u) => moved.push(u) }, setTimeout: (f, ms) => timers.push([ms, f]), bdLangInit: hint, navigator: { language: nav, languages: [nav] },
     // session: isi sessionStorage; null = diblokir, 'hampa' = tidak menyimpan apa-apa
     sessionStorage: { getItem: (k) => (session ? session.get && session.has(k) ? session.get(k) : null : no()), setItem: (k, v) => (session ? session.set && session.set(k, v) : no()), removeItem: (k) => (session ? session.delete && session.delete(k) : no()) },
     localStorage: { getItem: blocked ? no : (k) => (store.has(k) ? store.get(k) : null), setItem: blocked ? no : (k, v) => store.set(k, String(v)),
@@ -376,7 +378,7 @@ function load({ stored, hint, pathname = '/', blocked = false, readyState = 'loa
     if (n === 'host') w.bdLang.addHost('en', n, (c && c[0]) || {}, (c && c[1]) || []); else w.bdLang.add('en', n, c || {});
   }
   if (commit) w.bdLang.commit();
-  return { w, cls, written, names, on, scans, store, timers, reloads: () => reloads, html: documentElement };
+  return { w, cls, written, names, on, scans, store, timers, moved, reloads: () => reloads, html: documentElement };
 }
 
 module.exports = { parseCatalog, technical };
@@ -544,10 +546,10 @@ function main() {
     assert.deepStrictEqual(load({ stored: 'en', data: { katalog: 'situs' } }).names, ['situs']); // halaman umum hub, juga di "/"
     assert.deepStrictEqual(load({ stored: 'en', data: { katalog: 'lain' } }).names, load({ stored: 'en' }).names);
     assert.deepStrictEqual(load({ hint: 'en' }).names, ['html', 'shell', 'app', 'misc', 'host'], 'petunjuk aplikasi dipakai saat belum ada pilihan');
-    // hub menandai halamannya berbahasa utama Inggris; pilihan pengguna dan petunjuk aplikasi tetap menang
-    const utama = { katalog: 'situs', utama: 'en' };
-    assert.deepStrictEqual(load({ data: utama }).names, ['situs'], 'situs hub tanpa pilihan: Inggris');
-    assert.deepStrictEqual(load({ data: utama, blocked: true }).names, ['situs'], 'situs hub, penyimpanan diblokir: Inggris');
+    // hub menandai halaman aplikasinya berbahasa utama Inggris; pilihan pengguna dan petunjuk aplikasi tetap menang
+    const utama = { utama: 'en' }, app = ['html', 'shell', 'app', 'misc', 'host'];
+    assert.deepStrictEqual(load({ data: utama }).names, app, 'halaman hub tanpa pilihan: Inggris');
+    assert.deepStrictEqual(load({ data: utama, blocked: true }).names, app, 'halaman hub, penyimpanan diblokir: Inggris');
     assert.deepStrictEqual(load({ data: utama, stored: 'id' }).names, [], 'yang memilih Indonesia tetap Indonesia');
     assert.deepStrictEqual(load({ data: utama, hint: 'id' }).names, [], 'petunjuk aplikasi mengalahkan bahasa utama hub');
     assert.deepStrictEqual(load({ data: { utama: 'fr' } }).names, [], 'nilai yang tidak dikenal diabaikan');
@@ -557,6 +559,34 @@ function main() {
     assert.ok(x.cls.has('i18n-wait'));
     x.on.DOMContentLoaded(); x.w.bdLang.commit();
     assert.ok(!x.cls.size && x.w.bdLang.lang === 'id');
+  });
+  // Halaman umum hub datang sudah jadi dalam bahasa alamatnya (halaman.go): isinya tidak pernah disentuh, dan tidak pernah ditahan
+  test('halaman umum hub: bahasanya menurut alamatnya, dan pilihan hanya memindahkan pembaca Indonesia', () => {
+    const page = (isi, more) => load({ data: { katalog: 'situs', isi }, catalogs: { situs: { Unduh: 'Download' } }, pathname: '/download', ...more });
+    for (const o of [{}, { stored: 'en' }, { stored: 'fr' }, { blocked: true }, { hint: 'id' }]) {
+      const x = page('en', o), tag = JSON.stringify(o);
+      assert.deepStrictEqual(x.names, ['situs'], tag);
+      assert.ok(x.w.bdLang.lang === 'en' && x.w.bdLang.locale === 'en-GB' && x.w.tr('Unduh') === 'Download' && !x.scans.length && !x.cls.size && !x.moved.length, tag);
+    }
+    for (const o of [{}, { stored: 'id' }, { stored: 'en' }, { blocked: true }, { hint: 'en' }]) {
+      const x = page('id', { ...o, pathname: '/id/download' }), tag = JSON.stringify(o);
+      assert.ok(x.w.bdLang.lang === 'id' && x.w.tr('Unduh') === 'Unduh' && !x.names.length && !x.scans.length && !x.cls.size && !x.moved.length, tag);
+    }
+    // ke alamat Indonesianya, dan halaman Inggrisnya tidak sempat tampil; bila perpindahannya gagal, halaman itu tampil juga
+    const go = page('en', { stored: 'id' });
+    assert.deepStrictEqual([go.moved, go.names, go.cls.has('i18n-wait'), go.timers.length], [['/id/download?a=1#b'], [], true, 1]);
+    go.timers[0][1]();
+    assert.ok(!go.cls.size);
+    assert.deepStrictEqual(page('en', { stored: 'id', pathname: '/' }).moved, ['/id/?a=1#b']);
+    // katalog yang tidak sampai: isinya tetap Inggris. Yang tidak pernah dijawab: dimuat ulang sekali, lalu tanpa katalog
+    const none = page('en', { catalogs: { situs: null } });
+    assert.ok(none.w.bdLang.lang === 'en' && !none.cls.size && none.w.tr('Unduh') === 'Unduh');
+    const session = new Map(), hang = page('en', { session, commit: false, body: null });
+    hang.timers.forEach(([, f]) => f());
+    assert.strictEqual(hang.reloads(), 1);
+    const again = page('en', { session });
+    assert.ok(!again.names.length && !again.timers.length && again.w.bdLang.lang === 'en' && !session.size);
+    assert.deepStrictEqual(page('en', { session }).names, ['situs']);
   });
   // dasbor tidak mengirim "id" ke aplikasi saat begitu: pilihan bahasa di installer akan hilang untuk seterusnya
   test('petunjuk aplikasi yang gagal dimuat dibedakan dari pilihan pengguna', () => {

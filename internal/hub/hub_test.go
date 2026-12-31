@@ -231,7 +231,7 @@ func TestAccountResetCode(t *testing.T) {
 	}
 	// pasang kode langsung (tanpa SMTP)
 	st.Mu.Lock()
-	st.Resets["c@contoh.id"] = acctReset{Hash: st.codeHash("c@contoh.id", "123456"), Exp: time.Now().Add(time.Minute).Unix()}
+	st.Resets["c@contoh.id"] = acctReset{Code: "123456", Exp: time.Now().Add(time.Minute).Unix()}
 	st.Mu.Unlock()
 	for i := 0; i < 5; i++ {
 		if _, e := st.finishReset("c@contoh.id", "000000", "password-baru"); e == nil {
@@ -242,7 +242,7 @@ func TestAccountResetCode(t *testing.T) {
 		t.Fatal("setelah 5 kali salah kode harus hangus")
 	}
 	st.Mu.Lock()
-	st.Resets["c@contoh.id"] = acctReset{Hash: st.codeHash("c@contoh.id", "654321"), Exp: time.Now().Add(time.Minute).Unix()}
+	st.Resets["c@contoh.id"] = acctReset{Code: "654321", Exp: time.Now().Add(time.Minute).Unix()}
 	st.Mu.Unlock()
 	if _, e := st.finishReset("c@contoh.id", "654321", "password-baru"); e != nil {
 		t.Fatal(e.Msg)

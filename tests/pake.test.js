@@ -86,4 +86,18 @@ test('kecepatan: satu verifikasi < 400 ms', () => {
   assert.ok(ms < 400, ms + ' ms');
 });
 
-console.log(process.exitCode ? 'ADA YANG GAGAL' : ok + ' uji lolos');
+// Jawaban tersegel dari Go (appsReply di internal/host/apps.go; BD_APPS_VECTOR=1 go test ./internal/host -run AppsReply -v): dua aplikasi,
+// kuncinya 16 kali 7
+async function sealed() {
+  const text = 'XhtfyhxMZDCK7c567LqmR3WgfTa6Ku3Mb9lypyhzYRHr404zUlqBjWDvTanC6WDflU2JSuXOy+aswK0jFVS4G9FyHprS555Nhc3x6el6Edloon2G73Z/R3OdSfM3WPOn9gJKNWRh0d6lki8ylvHB0yqvSzGeUxe3QXBfCYKjcLmtzE5uc28O0xE=';
+  const key = new Uint8Array(16).fill(7), label = 'bebasdesk-daftar-aplikasi';
+  const b = await P.unseal(key, label, text), n = new DataView(b.buffer).getUint32(0, true);
+  assert.deepStrictEqual(JSON.parse(new TextDecoder().decode(b.subarray(4, 4 + n))), { apps: [{ n: 'Access', t: 'shell:AppsFolder\\A' }, { n: 'Brave', t: 'shell:AppsFolder\\Brave', i: 4 }] });
+  assert.strictEqual(new TextDecoder().decode(b.subarray(4 + n)), 'ikon');
+  await assert.rejects(P.unseal(new Uint8Array(16).fill(8), label, text), 'kunci lain');
+  await assert.rejects(P.unseal(key, 'bebasdesk-serah-kunci-bangun', text), 'segel untuk keperluan lain');
+  await assert.rejects(P.unseal(key, label, 'A' + text.slice(1)), 'diubah di jalan');
+}
+
+sealed().then(() => { ok++; console.log('ok   jawaban tersegel dari Go'); }, (e) => { console.log('GAGAL jawaban tersegel dari Go\n  ' + (e && e.stack || e)); process.exitCode = 1; })
+  .then(() => console.log(process.exitCode ? 'ADA YANG GAGAL' : ok + ' uji lolos'));

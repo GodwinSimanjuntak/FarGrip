@@ -63,7 +63,7 @@
       return;
     }
     const cari = (kind) => k.files.find((f) => f.kind === kind), win = cari('windows-installer'), port = cari('windows-portable');
-    if (k.nama) { $('#udJudul').textContent = tr('Unduh {nama}', { nama: k.nama }); document.title = $('#udJudul').textContent; }
+    if (k.nama) { $('#udJudul').textContent = tr('Unduh {nama}', { nama: k.nama }); document.title = document.title.replace('FarGrip', k.nama); }
     const atas = [];
     if (win) atas.push(tautan(win, tr('Unduh untuk Windows'), 'tbl' + (a && ANDROID ? '' : ' utama'))); // i18n-ok: kelas CSS
     atas.push(el('p', 'ket', [versiTeks(k.versi, k.tgl), win && ukuran(win.size)].filter(Boolean).join(', ')));

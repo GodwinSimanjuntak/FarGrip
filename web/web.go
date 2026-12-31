@@ -5,5 +5,5 @@ import "embed"
 
 // A page or picture of a new kind has to be added here. TestEverythingIsEmbedded fails until it is.
 //
-//go:embed *.css *.html *.js *.txt *.webp *.woff2 situs vendor
+//go:embed *.css *.html *.ico *.js *.png *.svg *.txt *.webp *.woff2 situs vendor
 var FS embed.FS

@@ -41,7 +41,7 @@ bdLang.add('en', 'bangun', {
 "Lupakan HP ini? HP atau browser ini tidak bisa menyalakan PC lagi sampai dipasangkan ulang dengan tautan baru.": "Forget this phone? This phone or browser can't wake PCs again until it is paired with a new link.",
 
 // ---------- sama dengan aplikasi (Inggrisnya harus sama di semua katalog) ----------
-"{name} sudah menyala": "{name} is awake",
+"{name} sudah menyala": "{name} is on",
 "baru saja": "just now",
 "{n} menit lalu": ["{n} minute ago", "{n} minutes ago"],
 "{n} jam lalu": ["{n} hour ago", "{n} hours ago"],
@@ -59,7 +59,7 @@ bdLang.add('en', 'bangun', {
 "Shut down atau Sleep: sebagian PC hanya bisa dibangunkan dari Sleep.": "Shut down or sleep: some PCs can only be woken from sleep.",
 "PC ini belum menyala setelah 3 menit. Periksa:": "The PC still isn't on after 3 minutes. Check the following:",
 "Membangunkan… {lama}": "Waking… {lama}",
-"Menyala": "Awake",
+"Menyala": "On",
 "Offline": "Offline",
 "terakhir tersambung {ago}": "last connected {ago}",
 "Nyalakan": "Wake",

@@ -325,17 +325,14 @@ function fakeBangunHub(st) {
   hub.sentTo = (name) => hub.posts.filter((p) => p.url === '/api/bangun/' + name).map((p) => p.body);
   return hub;
 }
-// Alamat halaman umum hub, seperti siteRoutes di situs.go
+// Halaman hub seperti yang disajikan servernya: halaman umum dalam dua bahasa disusun kode Go (halaman.go), jadi diambil dari sana, sekali
+// untuk semua skenario.
+const SITE = ['/', '/download', '/security', '/help', '/license', '/privacy', '/terms'];
+let sitePages = null;
 function fakeSite(st) {
   st.browser = true;
-  const page = (name, csp) => (req, res) => {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': csp, 'Cache-Control': 'no-cache' });
-    res.end(fs.readFileSync(path.join(WEB, name), 'utf8').replace('<html lang="id"', '<html lang="id" data-utama="en"'));
-  };
-  st.routes = Object.assign({}, st.routes, {
-    '/': page('situs.html', ADMIN_CSP), '/download': page('unduh.html', ADMIN_CSP), '/security': page('keamanan.html', ADMIN_CSP), '/help': page('bantuan.html', ADMIN_CSP), '/license': page('lisensi.html', ADMIN_CSP), '/privacy': page('privasi.html', ADMIN_CSP), '/terms': page('syarat.html', ADMIN_CSP),
-    '/login': page('index.html', "frame-ancestors 'none'"), '/app': page('index.html', "frame-ancestors 'none'"),
-  });
+  if (!sitePages) sitePages = JSON.parse(require('child_process').execFileSync('go', ['run', './tools/situs', ...SITE, ...SITE.map((p) => '/id' + p), '/login', '/app'], { cwd: path.join(WEB, '..'), maxBuffer: 1 << 26 }));
+  st.routes = Object.assign({}, st.routes, Object.fromEntries(Object.entries(sitePages).map(([p, v]) => [p, (req, res) => { res.writeHead(v.status, v.headers); res.end(v.body); }])));
 }
 // yang tampil di halaman /bangun
 const bangunLook = (page) => page.evaluate(() => {
@@ -482,9 +479,11 @@ async function openTouch(ctx, { droid = false, viewport = { width: 390, height: 
 // (google.go). H.step = langkah yang diminta hub sesudah itu: '' = langsung masuk, 'new', 'link', 'sure', atau 'denied'.
 const G_FLOW = 'a'.repeat(32), G_TICKET = 'b'.repeat(64);
 const gList = (page) => must(page, async () => { try { return (await page.$$('#devList .dev-item')).length === 1; } catch (e) { if (/destroyed|navigation/i.test(e.message)) return false; throw e; } }, 8000, 'daftar PC');
+// kolom dan tombol di form masuk, dari atas ke bawah
+const formOrder = (page) => page.$$eval('#authForm :is(button, input)', (l) => l.filter((e) => e.checkVisibility()).map((e) => [e.getBoundingClientRect(), e.id || e.textContent.trim()]).sort(([a], [b]) => (Math.abs(a.y + a.height / 2 - b.y - b.height / 2) > 4 ? a.y - b.y : a.x - b.x)).map(([, n]) => n).join());
 async function openGoogle(ctx, { step = '', noPw = true, storage = {}, devices, acct, before, query = '?web=1', tabs = false } = {}) {
   const st = baseState();
-  const H = { step, noPw, mail: 'gilang@contoh.id', starts: [], finishes: [], logins: [], cuts: [], passwords: [], deletes: [], forgots: [], logouts: [], toks: new Set(['gtok-web', 'tok-kunci']), auth: '' };
+  const H = { step, noPw, mail: 'gilang@contoh.id', starts: [], finishes: [], logins: [], cuts: [], passwords: [], deletes: [], forgots: [], checks: [], logouts: [], toks: new Set(['gtok-web', 'tok-kunci']), auth: '' };
   Object.assign(st, { browser: true, tabs, storage: { ...storage, ...(acct ? { 'bd.webacct': JSON.stringify(acct) } : {}) } });
   const mine = (req) => H.toks.has((req.headers.authorization || '').replace('Bearer ', ''));
   const guard = (f) => (req, res, b, json) => (mine(req) ? f(req, res, b, json) : json({ error: 'Sesi berakhir, silakan masuk lagi' }, 401));
@@ -513,7 +512,8 @@ async function openGoogle(ctx, { step = '', noPw = true, storage = {}, devices, 
     '/api/account/login': (req, res, b, json) => { H.logins.push(b); return b.password === H.auth ? json({ email: b.email, token: 'tok-kunci' }) : json({ error: 'Email atau password salah' }, 401); },
     '/api/account/password': guard((req, res, b, json) => { H.passwords.push(b); H.noPw = false; json({ email: H.mail, token: 'tok-kunci' }); }),
     '/api/account/delete': guard((req, res, b, json) => { H.deletes.push(b); json({ ok: true }); }),
-    '/api/account/forgot': (req, res, b, json) => { H.forgots.push(b); json(b.code ? { email: b.email, token: 'tok-kunci', ...(b.flow ? { google: true } : { cut: true }) } : { sent: true }); },
+    '/api/account/forgot': (req, res, b, json) => { H.forgots.push(b); json(b.reset ? (H.late ? { error: 'Sudah terlalu lama sejak kodenya dimasukkan. Minta kode baru, lalu coba lagi.', why: 'late' } : { email: b.email, token: 'tok-kunci', ...(b.flow ? { google: true } : { cut: true }) }) : { sent: true }, b.reset && H.late ? 410 : 200); },
+    '/api/account/forgot/check': (req, res, b, json) => { H.checks.push(b); return b.code === '123456' ? json({ reset: 'tiket-uji' }) : json({ error: 'Kode salah atau sudah kedaluwarsa', why: 'code' }, 400); },
     '/api/account/logout': (req, res, b, json) => { H.logouts.push(req.headers.authorization); json({ ok: true }); },
     '/api/account/wallpaper': (req, res) => { res.writeHead(404); res.end(); },
     '/api/account/devices': guard((req, res, b, json) => json({ devices: devices || [{ id: '444555666', name: 'PC-KANTOR', online: true, count: 0, last: 1 }] })),
@@ -533,6 +533,28 @@ async function openGoogle(ctx, { step = '', noPw = true, storage = {}, devices, 
     // sesi yang baru diminta tersambung, lalu berakhir
     met: () => page.evaluate(() => { S.id = '444555666'; onConnected(); hook('connected', S.id, 'PC-KANTOR'); endSession(''); }) };
 }
+
+// Situs hub di HP, dan geseran layar sambutannya (web/sambut.js)
+const onPhone = (ctx, opts = {}) => ({ ...ctx, open: (st, b, q) => { st.pageOpts = { viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true, ...opts }; return ctx.open(st, b, q); } });
+const slide = (page) => page.evaluate(() => { const at = document.querySelector('.hello-lines').getBoundingClientRect().left; return [...document.querySelectorAll('.hello-lines p')].filter((e) => getComputedStyle(e).visibility === 'visible').map((e) => (Math.abs(e.getBoundingClientRect().left - at) < 1 ? e.textContent : '(bergeser)')).join(); });
+async function swipe(page, dx, { dy = 0, steps = 8, rest = 0, up = true } = {}) { // dari tengah gambarnya
+  page.fingers = page.fingers || await page.context().newCDPSession(page);
+  const r = await page.locator('.hello-pics').boundingBox(), x = r.x + r.width / 2 - dx / 2, y = r.y + r.height / 2 - dy / 2;
+  const send = (type, ...pts) => page.fingers.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([px, py]) => ({ x: px, y: py, id: 0 })) });
+  await send('touchStart', [x, y]);
+  for (let i = 1; i <= steps; i++) { await send('touchMove', [x + dx * i / steps, y + dy * i / steps]); await page.waitForTimeout(16); }
+  if (rest) await page.waitForTimeout(rest);
+  if (up) await send('touchEnd');
+}
+
+// Lupa password: jawaban tiruan untuk dua langkah pertamanya (null = password barunya), lalu dari kode ke password baru di layar
+const resetReply = (b) => (b.new ? null : b.code ? { reset: 'tiket-uji' } : { sent: true });
+async function codeStep(page, code = '123456') {
+  await waitFor(page, () => visible(page, '#authCode'));
+  await page.fill('#authCode', code); await page.click('#authGo');
+  await waitFor(page, () => visible(page, '#authPw2'));
+}
+async function newPwStep(page, pw) { await page.fill('#authPw', pw); await page.fill('#authPw2', pw); }
 
 // ---------- alat bantu ----------
 async function openApp(browser, state, query = '?app=1', before = null) {
@@ -945,6 +967,63 @@ async function jump(page, ms) {
   await waitFor(page, () => page.waiting.size === 0, 10000);
 }
 
+// PC-KANTOR (lewat LAN, password tersimpan) yang menjawab permintaan daftar aplikasi seperti apps.go, dengan segel sungguhan. Di halaman:
+// __apps = [[nama, target, warna ikon]], __appsDeny = alasan menolak, __appsBreak = jawabannya diubah di jalan, __asked = aksi yang diminta.
+async function openApps(ctx, patch = {}) {
+  const st = baseState();
+  st.acct = { loggedIn: true, email: 'gilang@contoh.id', hasKey: false };
+  st.storage = { 'bd.devices': JSON.stringify([{ id: '444555666', name: 'PC-KANTOR', last: 1, quick: [], pw: 'rahasia-kantor' }]), 'bd.sel': '444555666' };
+  Object.assign(st, patch);
+  const { page } = await ctx.open(st, (pg) => pg.addInitScript(() => {
+    window.__asked = []; window.__appsDeny = ''; window.__appsBreak = false;
+    const A = 'shell:AppsFolder' + String.fromCharCode(92);
+    window.__apps = [['Google Chrome', A + 'Chrome', '#1a73e8'], ['access', A + 'Access', '#a4262c'], ['Excel', A + 'Excel', ''], ['Notepad', A + '{1AC1} x' + String.fromCharCode(92) + 'notepad.exe', '#0f6cbd']];
+    const icon = async (color) => {
+      if (!color) return new Uint8Array();
+      const c = document.createElement('canvas'); c.width = c.height = 48;
+      const g = c.getContext('2d'); g.fillStyle = color; g.beginPath(); g.arc(24, 24, 20, 0, 7); g.fill();
+      return new Uint8Array(await (await new Promise((ok) => { c.toBlob(ok, 'image/png'); })).arrayBuffer());
+    };
+    window.__appsHold = null; // janji yang ditunggu sebelum dijawab
+    const reply = async () => { // appsReply + PackApps
+      await window.__appsHold;
+      const icons = await Promise.all(window.__apps.map((a) => icon(a[2]))), te = new TextEncoder();
+      const head = te.encode(JSON.stringify({ apps: window.__apps.map((a, i) => ({ n: a[0], t: a[1], ...(icons[i].length ? { i: icons[i].length } : {}) })) }));
+      const n = new Uint8Array(new Uint32Array([head.length]).buffer), all = new Uint8Array(await new Blob([n, head, ...icons]).arrayBuffer());
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const k = await crypto.subtle.importKey('raw', BDPake._t.hkdf32(new Uint8Array(16).fill(7), te.encode('bebasdesk-daftar-aplikasi')), 'AES-GCM', false, ['encrypt']);
+      const raw = new Uint8Array(await new Blob([iv, await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, all)]).arrayBuffer());
+      if (window.__appsBreak) raw[40] ^= 1;
+      const s = btoa(Array.from(raw, (c) => String.fromCharCode(c)).join('')), z = Math.ceil(s.length / 3);
+      return [{ t: 'pending', reason: 'apps', sdp: s.slice(0, z) }, { t: 'pending', reason: 'apps', sdp: s.slice(z, 2 * z) }, { t: 'done', reason: 'apps', sdp: s.slice(2 * z) }];
+    };
+    const Real = window.WebSocket;
+    window.WebSocket = class {
+      constructor(url) {
+        if (!String(url).includes('192.168.1.9')) return new Real(url);
+        this.readyState = 0;
+        setTimeout(() => { this.readyState = 1; this.onopen && this.onopen(); }, 5);
+      }
+      send(d) {
+        const m = JSON.parse(d);
+        if (m.t === 'connect') { window.__asked.push(m.action || ''); setTimeout(() => this.push({ t: 'pake', pake: 'p', conf: 'c' }), 5); }
+        if (m.t === 'pake-ok') {
+          if (window.__appsDeny) setTimeout(() => this.push({ t: 'reject', reason: window.__appsDeny }), 5);
+          else reply().then((l) => { for (const x of l) this.push(x); });
+        }
+      }
+      close() { this.readyState = 3; }
+      push(m) { if (this.onmessage) this.onmessage({ data: JSON.stringify(m) }); }
+    };
+  }));
+  await page.evaluate(() => { window.authFinish = (a) => (a.msg.mode === 'pw' ? { conf: 'c', key: new Uint8Array(16).fill(7) } : { err: 'acct-bad' }); }); // buktinya dianggap sah
+  const names = () => page.$$eval('#qlList .ql-row', (l) => l.filter((x) => !x.hidden).map((x) => x.textContent).join());
+  const say = async () => ((await visible(page, '#qlSay')) ? (await page.textContent('#qlSay span')) + ((await visible(page, '#qlSay button')) ? ' [' + await page.textContent('#qlSay button') + ']' : '') : '');
+  const add = () => page.click('#quick .ql-add');
+  const ready = () => waitFor(page, async () => (await names()) !== '');
+  return { st, page, names, say, add, ready };
+}
+
 // Dasbor dengan PC-KANTOR yang mati dan boleh dinyalakan dari jauh. wol.rep = jawaban /api/local/wol; jam halaman tiruan.
 async function openWake(ctx, hasKey = true) {
   const st = baseState(), wol = { rep: { net: 'same', relays: ['777888999'], relayed: 1, here: false, local: 2 } };
@@ -961,13 +1040,13 @@ async function openWake(ctx, hasKey = true) {
   const sent = async () => st.log.filter((x) => x.url === '/api/local/wol' && !(x.body && x.body.check)).map((x) => x.body);
   // "Offline, terakhir tersambung …" dibaca sebagai Offline: waktunya tidak ikut diuji di sini
   const pill = async () => (await page.textContent('#devState')).trim().replace(/^Offline, (terakhir tersambung|last connected) .+$/, 'Offline');
-  const ask = async () => {
-    await page.click('#devMenuBtn');
-    await page.click('#devMenu button:has-text("Nyalakan PC ini")');
-    await waitFor(page, () => visible(page, '#cfModal'));
-  };
-  const go = async () => { const n = (await sent()).length; await page.click('#cfGo'); await waitFor(page, async () => (await sent()).length > n); };
-  return { st, page, wol, sent, ask, pill, go };
+  // ask = tombol utamanya (hanya menyalakan), askGo = menu titik tiga. Yang jalannya pasti langsung terkirim; selain itu dialognya terbuka, dan go() menyetujuinya
+  let n = 0;
+  const pressed = async (press) => { n = (await sent()).length; await press(); await waitFor(page, async () => (await sent()).length > n || await visible(page, '#cfModal')); };
+  const ask = () => pressed(() => page.click('#devActions [data-act="go"]'));
+  const askGo = () => pressed(async () => { await page.click('#devMenuBtn'); await page.click('#devMenu button:has-text("Nyalakan, lalu sambungkan")'); });
+  const go = async () => { if (await visible(page, '#cfModal')) { n = (await sent()).length; await page.click('#cfGo'); } await waitFor(page, async () => (await sent()).length > n); };
+  return { st, page, wol, sent, ask, askGo, pill, go };
 }
 // /api/local/wakeprep tiruan: kartu kabel yang belum diatur dan Wi-Fi. refuse = izin Windows ditolak; finish = laporan langkah
 // Administrator; late = penjaganya hilang saat ujinya dimulai; result = ujinya selesai.
@@ -1566,18 +1645,21 @@ const SCENARIOS = {
       expect(!bad.length, n + ': keluar dari layar HP: ' + bad.join(', '));
     };
     await waitFor(page, () => visible(page, '#authModal'));
-    expect(await visible(page, '#authModal') && await visible(page, '#titlebar') && !(await visible(page, '#home')), 'halaman login tidak tampil');
+    expect(await visible(page, '#authModal') && await visible(page, '#helloShow') && !(await page.isVisible('#titlebar')) && !(await visible(page, '#home')), 'halaman login tidak tampil, atau masih dengan baris atas');
     await shot('login'); await fits('login');
-    // menu ☰ di atas halaman login: tiap isinya bisa diklik (pilihan bahasa dan mode gelap sebelum masuk akun)
+    // menu ☰ sebelum masuk akun ada di Mulai Sesi: tiap isinya bisa diklik (pilihan bahasa, mode gelap, bantuan)
+    await page.click('#authById'); await waitFor(page, () => visible(page, '#vStart'));
+    expect(!(await visible(page, '#authModal')) && !(await visible(page, '#hello')) && await page.isVisible('#titlebar'), 'halaman login masih ada di Mulai Sesi');
     for (const width of [1200, 390]) {
       await page.setViewportSize({ width, height: 780 });
       await page.click('#mainMenuBtn');
       const items = await page.evaluate(() => [...document.querySelectorAll('#mainMenu :is(button, a)')].filter((e) => e.checkVisibility()).map((e) => { const r = e.getBoundingClientRect(); return [e.textContent.trim(), e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))]; }));
-      expect(items.length >= 4 && items.every((x) => x[1]), 'menu di halaman login tertutup, ' + width + ' px: ' + JSON.stringify(items));
+      expect(items.length >= 4 && items.every((x) => x[1]), 'menu sebelum masuk akun tertutup, ' + width + ' px: ' + JSON.stringify(items));
       await page.keyboard.press('Escape');
-      expect(!(await visible(page, '#mainMenu')) && await visible(page, '#authModal'), 'Esc tidak hanya menutup menunya');
+      expect(!(await visible(page, '#mainMenu')) && await visible(page, '#vStart'), 'Esc tidak hanya menutup menunya');
     }
     await page.setViewportSize({ width: 1200, height: 780 });
+    await page.click('#sideAcct'); await waitFor(page, () => visible(page, '#authModal'));
     expect(!(await page.locator('#shell .main').isVisible()), 'dasbor di belakang halaman login masih ada');
     auth = await page.evaluate(() => BDAcctAuth.auth('gilang@contoh.id', 'password-akun-uji'));
     await page.fill('#authEmail', 'Gilang@Contoh.id'); await page.fill('#authPw', 'salah-sekali');
@@ -1674,22 +1756,28 @@ const SCENARIOS = {
     }, '?web=1');
     await waitFor(page, async () => (await page.$$('#devList .dev-item')).length === 2);
     await page.click('#devList .dev-item[title^="PC-KANTOR"]');
-    const ask = async () => { await page.click('#devMenuBtn'); await page.click('#devMenu button:has-text("Nyalakan PC ini")'); };
+    const ask = () => page.click('#devActions [data-act="go"]');
     const said = (re) => waitFor(page, async () => re.test(await page.textContent('#toast')));
     await ask(); await said(/^Tidak ada penjaga yang menyala/);
     expect(/^Tidak ada penjaga yang menyala/.test(await page.textContent('#toast')) && !(await visible(page, '#cfModal')), 'tanpa penjaga: ' + await page.textContent('#toast'));
-    see = { net: 'same', relays: ['777888999'], relayed: 1, macs: ['aa:bb:cc:dd:ee:ff'] }; hit = { ...see, relays: [], relayed: 0 };
+    // belum pasti satu jaringan: ditanyakan dulu
+    see = { net: 'unknown', relays: ['777888999'], relayed: 1, macs: ['aa:bb:cc:dd:ee:ff'] };
     await ask(); await waitFor(page, () => visible(page, '#cfModal'));
     const plan = await page.textContent('#cfText');
     expect(asked.join() === 'GET,GET', 'sinyal dikirim sebelum disetujui: ' + asked.join());
     expect(/lewat PC-RUMAH/.test(plan) && !/PC ini|aa:bb/.test(plan), 'dialog salah untuk browser: ' + plan);
-    await page.click('#cfGo'); await said(/tidak memastikan/);
+    await page.click('#cfModal [data-close]');
+    // pasti satu jaringan: langsung dikirim, dan yang tidak memastikan disebut
+    asked.length = 0;
+    see = { net: 'same', relays: ['777888999'], relayed: 1, macs: ['aa:bb:cc:dd:ee:ff'] }; hit = { ...see, relays: [], relayed: 0 };
+    await ask(); await said(/tidak memastikan/);
+    expect(!(await visible(page, '#cfModal')) && asked.join() === 'GET,POST', 'ditanyakan padahal pasti: ' + asked.join());
     expect((await page.textContent('#devState')).startsWith('Offline'), 'sinyal yang tidak pasti ikut dihitung');
     hit = see;
-    await ask(); await waitFor(page, () => visible(page, '#cfModal')); await page.click('#cfGo');
-    await waitFor(page, async () => (await page.textContent('#devState')).startsWith('Membangunkan') && (await page.textContent('#toast')).includes('dikirim ke')); // hitungannya mulai sebelum hub menjawab
+    await ask();
+    await waitFor(page, async () => (await page.textContent('#devState')).startsWith('Menyalakan') && (await page.textContent('#toast')).includes('dikirim ke')); // hitungannya mulai sebelum hub menjawab
     expect((await page.textContent('#toast')) === 'Sinyal menyala dikirim ke PC-KANTOR lewat PC-RUMAH.', 'pesan: ' + await page.textContent('#toast'));
-    expect(asked.join() === 'GET,GET,POST,GET,POST', 'urutan permintaan: ' + asked.join());
+    expect(asked.join() === 'GET,POST,GET,POST', 'urutan permintaan: ' + asked.join());
   },
 
   // Browser di PC yang juga ada di daftar: ditanya sekali sebelum menyambung, lalu PC itu tidak bisa diremote dari sini.
@@ -1847,11 +1935,10 @@ const SCENARIOS = {
   async 'google: situs hub, dari tombol sampai PC pertama'(ctx) {
     const { page, H, acct, modes, met } = await openGoogle(ctx);
     await must(page, () => visible(page, '#authGoogle'));
-    const order = await page.$$eval('#authForm :is(button, input)', (l) => l.filter((e) => e.checkVisibility()).map((e) => e.id || e.textContent.trim()));
-    expect(order.join() === 'Masuk,Daftar,authGoogle,authEmail,authPw,authShow,authKeep,authGo,authForgot', 'urutan formnya: ' + order.join());
-    await page.click('[data-auth="register"]'); expect(await visible(page, '#authGoogle'), 'tombolnya tidak ada di Daftar');
-    await page.click('[data-auth="login"]'); await page.click('#authForgot'); expect(!(await visible(page, '#authGoogle')), 'tombolnya tampil di Lupa password');
-    await page.click('[data-auth="login"]').catch(() => page.evaluate(() => document.querySelector('[data-auth="login"]').click()));
+    expect((await formOrder(page)) === 'authEmail,authPw,authShow,authKeep,authGo,authForgot,authGoogle,authOtherGo', 'urutan formnya: ' + await formOrder(page));
+    await page.click('#authOtherGo'); expect(await visible(page, '#authGoogle'), 'tombolnya tidak ada di Daftar');
+    await page.click('#authOtherGo'); await page.click('#authForgot'); expect(!(await visible(page, '#authGoogle')), 'tombolnya tampil di Lupa password');
+    await page.click('#authBack'); expect((await page.textContent('#authTitle')) === 'Masuk ke FarGrip', 'Kembali dari Lupa password: ' + await page.textContent('#authTitle'));
     await page.check('#authKeep'); await page.click('#authGoogle');
     await gList(page);
     expect(H.starts.length === 1 && H.starts[0].app === 'web' && !H.starts[0].aim && !H.starts[0].tok, 'permintaannya: ' + JSON.stringify(H.starts));
@@ -1915,7 +2002,7 @@ const SCENARIOS = {
     await must(page, async () => (await toast()).startsWith('Akun dibuat. Kamu sudah masuk sebagai gilang@contoh.id'));
     expect(H.finishes.pop().create === '1' && (await acct()).token === 'gtok-web', 'akunnya tidak dibuat');
     ({ page, H, acct } = await openGoogle(ctx, { step: 'new' }));
-    await must(page, () => visible(page, '#authGoogle')); await page.click('[data-auth="register"]'); await page.click('#authGoogle');
+    await must(page, () => visible(page, '#authGoogle')); await page.click('#authOtherGo'); await page.click('#authGoogle');
     await must(page, async () => (await toast()).startsWith('Akun dibuat'));
     expect(H.finishes.length === 1, 'ditanya lagi walau dari Daftar');
     // emailnya sudah punya akun: password akunnya sekali, dan browser ini langsung memegang kuncinya
@@ -1933,10 +2020,9 @@ const SCENARIOS = {
     await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle');
     await must(page, async () => (await page.textContent('#authTitle')) === 'Sambungkan Google');
     await page.click('#authForgot'); expect((await page.inputValue('#authEmail')) === 'gilang@contoh.id', 'emailnya harus diketik lagi');
-    await page.click('#authGo'); await must(page, () => visible(page, '#authCode'));
-    await page.fill('#authCode', '123456'); await page.fill('#authPw', 'password-baru-uji'); await page.fill('#authPw2', 'password-baru-uji'); await page.click('#authGo');
+    await page.click('#authGo'); await codeStep(page); await newPwStep(page, 'password-baru-uji'); await page.click('#authGo');
     await must(page, async () => (await toast()).startsWith('Password diganti'));
-    expect(H.forgots[1].flow === G_FLOW && H.forgots[1].ticket === G_TICKET && !/Google ikut terputus/.test(await toast()), 'Google tidak ikut tersambung: ' + JSON.stringify(H.forgots));
+    expect(!H.checks[0].flow && !H.checks[0].new && H.forgots[1].reset === 'tiket-uji' && !H.forgots[1].code && H.forgots[1].flow === G_FLOW && H.forgots[1].ticket === G_TICKET && !/Google ikut terputus/.test(await toast()), 'Google tidak ikut tersambung: ' + JSON.stringify(H.forgots));
     // akun itu memakai akun Google lain dan tidak punya password: langsung ke kode email
     ({ page, H, acct } = await openGoogle(ctx, { step: 'link' })); H.other = true;
     await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle');
@@ -1988,7 +2074,8 @@ const SCENARIOS = {
     const { page } = await ctx.open(st);
     const click = async () => { await page.click('#sideAcct'); await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle'); await must(page, async () => (await visible(page, '#authGCode')) && now.step === 'wait'); };
     const acts = () => done.map((b) => b.action).filter((a) => a !== 'google-state').join();
-    await page.click('#sideAcct'); await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle');
+    await page.click('#sideAcct'); await must(page, () => visible(page, '#authGoogle'));
+    expect((await formOrder(page)) === 'Masuk,Daftar,authEmail,authPw,authShow,authGo,Batal,authForgot,authGoogle', 'urutan formnya di aplikasi: ' + await formOrder(page)); await page.click('#authGoogle');
     await must(page, async () => (await page.textContent('#authGCode')) === 'K7F-3QX');
     expect(done[0].lang === 'id' && !done[0].create && (await page.textContent('#authTitle')) === 'Masuk dengan Google' && !(await visible(page, '#authEmail')) && !(await visible(page, '.auth-tabs')), 'layar tunggunya: ' + JSON.stringify(done[0]));
     await page.click('#authGo'); await must(page, async () => (await acts()) === 'google,google-open');
@@ -2354,8 +2441,7 @@ const SCENARIOS = {
       if (body.action === 'login') return json({ error: acctMsg('acctBadLogin') }, 401);
       if (body.action !== 'forgot') return json({ error: acctMsg('acctBadPw') }, 403);
       if (tolak) return json({ error: tolak }, 501);
-      if (!body.code) return json({ sent: true });
-      return json(st.acct = { loggedIn: true, email: body.email, hasKey: true });
+      return json(resetReply(body) || (st.acct = { loggedIn: true, email: body.email, hasKey: true }));
     } };
     const { page } = await ctx.open(st);
     const fits = (modal, err) => page.evaluate(([modal, err]) => {
@@ -2418,13 +2504,12 @@ const SCENARIOS = {
     expect((await page.textContent('#authErr')) === tolak && (await page.textContent('#acctName')) === 'lama', 'server tanpa email: ' + await page.textContent('#authErr') + ', akun: ' + await page.textContent('#acctName'));
     tolak = '';
     await page.click('#authGo');
-    await waitFor(page, () => visible(page, '#authCode'));
-    await page.fill('#authCode', '123456'); await page.fill('#authPw', 'password-baru-1'); await page.fill('#authPw2', 'password-baru-1');
+    await codeStep(page); await newPwStep(page, 'password-baru-1');
     if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'lupa-password-masih-masuk.png') });
     await page.click('#authGo');
     await waitFor(page, async () => !(await visible(page, '#authModal')));
     const sent = st.log.filter((x) => x.url === '/api/local/account').map((x) => x.body);
-    expect(!sent.some((b) => b.action === 'logout') && sent.length === 3 && sent[2].code === '123456' && sent[2].new === 'password-baru-1' && sent[2].email === 'lama@contoh.id', 'permintaan lupa password: ' + JSON.stringify(sent));
+    expect(!sent.some((b) => b.action === 'logout') && sent.length === 4 && sent[2].code === '123456' && !sent[2].new && sent[3].reset === 'tiket-uji' && !sent[3].code && sent[3].new === 'password-baru-1' && sent[3].email === 'lama@contoh.id', 'permintaan lupa password: ' + JSON.stringify(sent));
     expect(!(await visible(page, '#authModal')) && (await page.textContent('#acctSub')) === 'lama@contoh.id' && (await page.textContent('#acctPwBtn')).trim() === 'Ganti password',
       'setelah password baru, akun belum punya kunci: ' + await page.textContent('#acctSub') + ', menu: ' + await page.textContent('#acctPwBtn'));
     expect(!bad.length, 'pesan masuk ditolak sulit dibaca:\n        ' + bad.join('\n        '));
@@ -2441,15 +2526,15 @@ const SCENARIOS = {
     st.routes = { '/api/local/account': (req, res, body, json) => {
       if (req.method !== 'POST') return json(st.acct);
       if (body.action === 'login') return json({ error: acctMsg('acctBadLogin') }, 401);
-      if (body.code === '111111') return json({ error: 'Kode salah atau sudah kedaluwarsa' }, 400);
-      if (body.code) return json(st.acct = { loggedIn: true, email: body.email, hasKey: true });
+      if (body.code === '111111') return json({ error: 'Kode salah atau sudah kedaluwarsa', why: 'code' }, 400);
+      if (body.code || body.new) return json(resetReply(body) || (st.acct = { loggedIn: true, email: body.email, hasKey: true }));
       answer = () => json({ sent: true });
       if (!hold) answer();
     } };
     const { page } = await ctx.open(st);
     // yang terlihat di dialog, urut dari atas: "tulisan kolom: isinya"
     const fields = () => page.$$eval('#authModal input:not([type="checkbox"])', (l) => l.filter((e) => e.offsetWidth).map((e) => e.closest('.fld').querySelector('small').textContent + ': ' + e.value).join(' | '));
-    const SENT = 'Email: lama@contoh.id | Password baru:  | Kode 6 angka dari email:  | Ulangi password: ';
+    const SENT = 'Kode 6 angka dari email: ', FRESH = 'Password baru:  | Ulangi password: ';
     const type = async (sel, text) => { await page.click(sel); await page.keyboard.type(text); }; // seperti orang: menambah isi kolom, tidak menggantinya
     const refused = async () => {
       await page.click('#authModal [data-auth="login"]');
@@ -2464,44 +2549,46 @@ const SCENARIOS = {
     await sendCode();
     expect((await fields()) === SENT, 'kode terkirim setelah password ditolak: ' + await fields());
     if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'lupa-password-kode-terkirim.png') });
-    // kode salah: yang sudah diketik tetap ada, tinggal membetulkan kodenya. Minta kode baru: mulai kosong lagi
-    await type('#authCode', '111111'); await type('#authPw', 'password-baru-1'); await type('#authPw2', 'password-baru-1');
+    // kode salah: yang diketik tetap ada, tinggal dibetulkan. Minta kode baru: mulai kosong lagi
+    await type('#authCode', '111111');
     await page.click('#authGo');
     await waitFor(page, async () => (await page.textContent('#authErr')) !== '');
-    expect((await page.textContent('#authErr')) === 'Kode salah atau sudah kedaluwarsa' && (await page.inputValue('#authPw')) === 'password-baru-1', 'kode salah: ' + await page.textContent('#authErr') + ' / ' + await fields());
-    await refused();
+    expect((await page.textContent('#authErr')) === 'Kode salah atau sudah kedaluwarsa' && (await fields()) === SENT + '111111', 'kode salah: ' + await page.textContent('#authErr') + ' / ' + await fields());
+    await page.click('#authBack'); await refused();
     await page.click('#authForgot');
     await sendCode();
     expect((await fields()) === SENT, 'minta kode sekali lagi: ' + await fields());
-    await refused();
+    await page.click('#authBack'); await refused();
     await page.click('#authModal [data-auth="register"]');
     expect((await fields()) === 'Email: lama@contoh.id | Password:  | Ulangi password: ', 'Daftar setelah password ditolak: ' + await fields());
     // sebaliknya tetap terisi: "Email ini sudah terdaftar. Silakan masuk." tinggal pindah ke Masuk
     await page.fill('#authPw', 'password-lama');
     await page.click('#authModal [data-auth="login"]');
     expect((await fields()) === 'Email: lama@contoh.id | Password: password-lama', 'dari Daftar ke Masuk: ' + await fields());
-    // jawaban "kode terkirim" datang saat orangnya sudah kembali ke Masuk dan mengetik password lamanya
+    // jawaban "kode terkirim" datang saat orangnya sudah kembali ke Masuk dan mengetik password lamanya: formnya tidak berganti sendiri
     await page.click('#authForgot');
     hold = true; answer = null;
     await page.click('#authGo');
     await waitFor(page, () => !!answer);
     await page.click('#authModal [data-auth="login"]');
     await page.fill('#authPw', 'password-lama');
-    hold = false; answer();
-    await waitFor(page, () => visible(page, '#authCode'));
-    expect((await fields()) === SENT, 'kode terkirim saat sudah kembali ke Masuk: ' + await fields());
-    await page.keyboard.type('222222'); // fokusnya sudah di kolom kode
-    await type('#authPw', 'password-baru-1'); await type('#authPw2', 'password-baru-1');
+    hold = false; answer(); await page.waitForTimeout(150);
+    expect((await fields()) === 'Email: lama@contoh.id | Password: password-lama', 'kode terkirim saat sudah kembali ke Masuk: ' + await fields());
+    await page.click('#authForgot'); await sendCode();
+    await page.waitForTimeout(60); await page.keyboard.type('222222'); // fokusnya sudah di kolom kode
+    await page.keyboard.press('Enter'); await waitFor(page, () => visible(page, '#authPw2'));
+    expect((await fields()) === FRESH, 'langkah password barunya: ' + await fields());
+    await page.keyboard.type('password-baru-1'); await type('#authPw2', 'password-baru-1');
     await page.click('#authGo');
     await waitFor(page, async () => !(await visible(page, '#authModal')));
     const last = st.log.filter((x) => x.url === '/api/local/account').pop().body;
-    expect(!(await visible(page, '#authModal')) && last.code === '222222' && last.new === 'password-baru-1' && last.email === 'lama@contoh.id', 'password baru: ' + await page.textContent('#authErr') + ' ' + JSON.stringify(last));
+    expect(!(await visible(page, '#authModal')) && last.reset === 'tiket-uji' && last.new === 'password-baru-1' && last.email === 'lama@contoh.id', 'password baru: ' + await page.textContent('#authErr') + ' ' + JSON.stringify(last));
     // PC yang masih masuk, dari menu akun
     for (const n of ['pertama', 'kedua']) {
       await page.click('#sideAcct'); await page.click('#acctPwBtn'); await page.click('#acpwForgot');
       await sendCode();
       expect((await fields()) === SENT, 'permintaan kode ' + n + ' dari menu akun: ' + await fields());
-      await page.fill('#authCode', '111111'); await page.fill('#authPw', 'password-baru-1');
+      await page.fill('#authCode', '111111');
       await page.click('#authModal [data-close]');
     }
   },
@@ -2603,15 +2690,12 @@ const SCENARIOS = {
   // menghitung, lalu menulis "Menyala" begitu PC itu mendaftar, atau menampilkan daftar cek setelah 3 menit.
   async 'nyalakan PC: hitungan, Menyala, lalu daftar cek'(ctx) {
     const { st, page, sent, ask, pill, go } = await openWake(ctx);
-    await ask();
-    expect((await page.textContent('#cfText')).includes('lewat PC-RUMAH, yang sedang menyala di jaringan yang sama') && (await page.textContent('#cfGo')) === 'Nyalakan',
-      'dialog: ' + await page.textContent('#cfText') + ' [' + await page.textContent('#cfGo') + ']');
-    expect(!(await sent()).length && OFFLINE.test(await pill()), 'sinyal dikirim sebelum disetujui: ' + JSON.stringify(await sent()));
-    await go();
-    await waitFor(page, async () => (await pill()).startsWith('Membangunkan… 0:0') && (await page.textContent('#toast')).includes('dikirim ke')); // hitungannya mulai sebelum hub menjawab
+    await ask(); // penjaganya pasti satu jaringan: tidak ada yang ditanyakan
+    expect(!(await visible(page, '#cfModal')) && (await sent()).length === 1, 'ditanyakan padahal pasti: ' + await page.textContent('#cfText'));
+    await waitFor(page, async () => (await pill()).startsWith('Menyalakan… 0:0') && (await page.textContent('#toast')).includes('dikirim ke')); // hitungannya mulai sebelum hub menjawab
     expect((await sent()).length === 1 && (await page.textContent('#toast')).includes('dikirim ke PC-KANTOR lewat PC-RUMAH'), 'sesudah dikirim: ' + JSON.stringify(await sent()) + ' ' + await page.textContent('#toast'));
     await page.clock.runFor(42000);
-    expect(/^Membangunkan… 0:[45]\d$/.test(await pill()), 'hitungan: ' + await pill());
+    expect(/^Menyalakan… 0:[45]\d$/.test(await pill()), 'hitungan: ' + await pill());
     st.devices[0].online = true; // PC itu mendaftar ke hub
     await page.evaluate(() => window.shell.acctChanged());
     await waitFor(page, async () => { await page.clock.runFor(1000); return (await pill()) === 'Menyala'; });
@@ -2624,9 +2708,9 @@ const SCENARIOS = {
     st.devices[0].online = false;
     await waitFor(page, async () => { await page.clock.runFor(4000); return OFFLINE.test(await pill()); });
     await ask(); await go();
-    await waitFor(page, async () => (await pill()).startsWith('Membangunkan…'));
+    await waitFor(page, async () => (await pill()).startsWith('Menyalakan…'));
     await page.clock.runFor(170000);
-    expect(/^Membangunkan… 2:[45]\d$/.test(await pill()) && !(await visible(page, '#devWake')), 'belum 3 menit: ' + await pill());
+    expect(/^Menyalakan… 2:[45]\d$/.test(await pill()) && !(await visible(page, '#devWake')), 'belum 3 menit: ' + await pill());
     await page.clock.runFor(15000);
     expect(await visible(page, '#devWake') && OFFLINE.test(await pill()), 'daftar cek tidak muncul setelah 3 menit: ' + await pill());
     const tips = await page.$$eval('#devWake li', (l) => l.map((x) => x.textContent));
@@ -2641,10 +2725,7 @@ const SCENARIOS = {
     expect(over <= 0, 'daftar cek melebar keluar ' + over + 'px di jendela kecil');
     expect(!(await visible(page, '#devWakeOld')), 'daftar cek menyebut akun versi lama padahal kunci akunnya ada');
     await page.click('#devWakeRetry');
-    await waitFor(page, () => visible(page, '#cfModal'));
-    expect((await page.textContent('#cfTitle')) === 'Nyalakan PC-KANTOR?', '"Coba lagi" tidak menanyakan PC itu lagi: ' + await page.textContent('#cfTitle'));
-    await go();
-    await waitFor(page, async () => (await pill()).startsWith('Membangunkan… 0:0'));
+    await waitFor(page, async () => (await pill()).startsWith('Menyalakan… 0:0'));
     expect((await sent()).length === 3 && !(await visible(page, '#devWake')), '"Coba lagi" tidak memulai hitungan baru: ' + await pill());
     await page.clock.runFor(185000);
     expect(await visible(page, '#devWake'), 'daftar cek tidak muncul lagi setelah percobaan kedua');
@@ -2654,16 +2735,17 @@ const SCENARIOS = {
 
   // Tidak pernah lagi "Sinyal menyala dikirim" begitu saja saat tidak ada yang bisa meneruskannya
   async 'nyalakan PC: jalannya disebut apa adanya'(ctx) {
-    const { page, wol, sent, ask, go, pill } = await openWake(ctx);
+    const { page, wol, sent, ask, askGo, go, pill } = await openWake(ctx);
     const txt = () => page.textContent('#cfText');
     const cases = [
       ['tanpa penjaga', { net: 'none', relays: [], relayed: 0 }, 'Tidak ada penjaga yang menyala', 'Tetap coba', 'kemungkinan besar tidak sampai'],
       ['jaringan tidak dikenal', { net: 'unknown', relays: ['777888999'], relayed: 1 }, 'Belum diketahui siapa yang satu jaringan', 'Tetap coba', 'Belum pasti'],
       ['tanpa penjaga di akun', { net: 'unknown', relays: [], relayed: 0 }, 'Tidak ada penjaga lain yang bisa membantu sekarang', 'Tetap coba', 'Belum pasti'],
       ['hub versi lama', { net: 'old', relays: [], relayed: 2, local: 0 }, 'PC ini tidak mengirim apa pun', 'Tetap coba', 'PC ini tidak mengirim apa pun'],
-      ['penjaga tidak memastikan', { net: 'same', relays: ['777888999'], relayed: 1 }, 'lewat PC-RUMAH', 'Nyalakan', 'PC-RUMAH tidak memastikan', { relays: [], relayed: 0 }],
+      ['penjaga tidak memastikan', { net: 'same', relays: ['777888999'], relayed: 1 }, '', '', 'PC-RUMAH tidak memastikan', { relays: [], relayed: 0 }],
       ['lewat PC versi lama', { net: 'unknown', relays: ['777888999'], relayed: 1 }, 'dicoba lewat PC-RUMAH', 'Tetap coba', 'lewat 1 PC lain yang masih versi lama. Belum pasti', { relays: [] }],
-      ['satu jaringan', { net: 'none', relays: [], relayed: 0, here: true }, 'PC ini satu jaringan', 'Nyalakan', 'langsung dari PC ini'],
+      ['satu jaringan', { net: 'none', relays: [], relayed: 0, here: true }, '', '', 'langsung dari PC ini'],
+      ['satu jaringan, MAC tanpa tanda tangan', { net: 'none', relays: [], relayed: 0, here: true, macs: ['02:00:00:00:00:01'] }, 'PC ini satu jaringan dengan PC itu, jadi sinyal menyala dikirim langsung dari sini. Alamat kartu jaringannya (02:00:00:00:00:01) hanya menurut server', 'Nyalakan', 'langsung dari PC ini'],
       ['MAC tanpa tanda tangan', { net: 'unknown', relays: [], relayed: 0, macs: ['02:00:00:00:00:01'] }, '(02:00:00:00:00:01) hanya menurut server dan belum bisa diperiksa PC ini: PC itu memakai FarGrip versi lama, atau belum pernah online bersamaan', 'Tetap coba', 'Belum pasti'],
     ];
     // router di sana diganti selagi PC itu mati: hub hanya bisa menebak, dan dialognya mengatakan begitu. guess hanya di pemeriksaan
@@ -2671,15 +2753,15 @@ const SCENARIOS = {
     cases.push(['dugaan', G, 'dulu PC-RUMAH dan Kotak Dapur satu jaringan dengannya. Mungkin routernya diganti selagi PC itu mati. Ini hanya dugaan', 'Tetap coba', 'lewat PC-RUMAH, yang dulu satu jaringan dengannya. Belum pasti sampai', { relays: ['777888999'], relayed: 1, guess: undefined }],
       ['dugaan, tidak memastikan', { ...G, net: 'unknown' }, 'Ini hanya dugaan', 'Tetap coba', 'PC-RUMAH dan Kotak Dapur tidak memastikan', { guess: undefined }],
       ['dugaan dan yang tidak dikenal', { ...G, net: 'unknown', relays: ['888999000'], relayed: 1 }, 'Ini hanya dugaan: sinyal bisa dicoba lewat sana, dan berhasil hanya kalau masih satu jaringan. Sinyal juga dicoba lewat 888 999 000, yang jaringannya belum diketahui', 'Tetap coba', 'lewat PC-RUMAH dan 888 999 000. Belum pasti ada yang satu jaringan', { relays: ['777888999', '888999000'], relayed: 2, guess: undefined }],
-      ['dugaan tidak diperlukan', { ...G, here: true }, 'PC ini satu jaringan', 'Nyalakan', 'langsung dari PC ini', { guess: undefined }]);
+      ['dugaan tidak diperlukan', { ...G, here: true }, '', '', 'langsung dari PC ini', { guess: undefined }]);
     // tidak satu paket pun keluar dari PC ini: tidak pernah ditulis "dikirim dari PC ini"
     const mute = [
-      ['tidak terkirim, satu jaringan', { net: 'none', relays: [], relayed: 0, here: true, local: 0 }, 'PC ini satu jaringan', 'Nyalakan', 'Sinyal menyala tidak terkirim'],
+      ['tidak terkirim, satu jaringan', { net: 'none', relays: [], relayed: 0, here: true, local: 0 }, '', '', 'Sinyal menyala tidak terkirim'],
       ['tidak terkirim, tanpa penjaga', { net: 'none', relays: [], relayed: 0, local: 0 }, 'dengan "Bantu menyalakan PC lain" aktif', 'Tetap coba', 'Sinyal menyala tidak terkirim'],
-      ['tidak terkirim, penjaga tidak memastikan', { net: 'same', relays: ['777888999'], relayed: 1, local: 0 }, 'lewat PC-RUMAH', 'Nyalakan', 'PC-RUMAH tidak memastikan', { relays: [], relayed: 0 }],
+      ['tidak terkirim, penjaga tidak memastikan', { net: 'same', relays: ['777888999'], relayed: 1, local: 0 }, '', '', 'PC-RUMAH tidak memastikan', { relays: [], relayed: 0 }],
       ['hub versi lama, sendirian', { net: 'old', relays: [], relayed: 0, local: 0 }, 'Perbarui server dulu', 'Tetap coba', 'server masih versi lama, dan tidak ada PC lain'],
       ['tidak terkirim, dicoba lewat PC lain', { net: 'unknown', relays: ['777888999'], relayed: 1, local: 0 }, 'Belum diketahui', 'Tetap coba', 'Sinyal dikirim lewat PC-RUMAH. Belum pasti'],
-      ['tidak terkirim, ada penjaga', { net: 'same', relays: ['777888999'], relayed: 1, here: true, local: 0 }, 'dan juga lewat PC-RUMAH', 'Nyalakan', 'dikirim ke PC-KANTOR lewat PC-RUMAH'],
+      ['tidak terkirim, ada penjaga', { net: 'same', relays: ['777888999'], relayed: 1, here: true, local: 0 }, '', '', 'dikirim ke PC-KANTOR lewat PC-RUMAH'],
     ];
     for (const [name, rep, want, btn, after, sentRep] of [...mute, ...cases]) { // sentRep = beda jawaban sesudah mengirim
       wol.rep = { here: false, local: 2, ...rep };
@@ -2687,7 +2769,8 @@ const SCENARIOS = {
       const n = (await sent()).length;
       await ask();
       if (rep.guess && !rep.here) expect(await visible(page, '#cfAdd'), name + ': "Tambah penjaga" hilang');
-      expect((await txt()).includes(want) && (await page.textContent('#cfGo')) === btn, name + ': ' + await txt() + ' [' + await page.textContent('#cfGo') + ']');
+      const asked = await visible(page, '#cfModal'); // want kosong = jalannya pasti, jadi langsung terkirim
+      expect(asked === !!want && (!want || (await txt()).includes(want) && (await page.textContent('#cfGo')) === btn), name + ': ' + (asked ? await txt() + ' [' + await page.textContent('#cfGo') + ']' : 'tanpa dialog'));
       await go();
       await waitFor(page, async () => (await page.textContent('#toast')).includes(after));
       const s = await sent(), b = s[s.length - 1] || {};
@@ -2695,13 +2778,18 @@ const SCENARIOS = {
       expect((await page.textContent('#toast')).includes(after), name + ', sesudahnya: ' + await page.textContent('#toast'));
       expect(rep.net !== 'old' || !(await page.textContent('#toast')).includes('firewall'), name + ': menyalahkan firewall padahal tidak ada yang dikirim');
       const p = await pill(), none = rep.local === 0 && !{ ...rep, ...sentRep }.relayed;
-      expect(none ? OFFLINE.test(p) : p.startsWith('Membangunkan…'), name + ', kartu: ' + p);
+      expect(none ? OFFLINE.test(p) : p.startsWith('Menyalakan…'), name + ', kartu: ' + p);
+      if (!none) await page.click('#devActions [data-act="go"]'); // Batal, lalu yang berikutnya
     }
+    // menu titik tiga: pertanyaan yang sama, dan menyebut bahwa sesinya dibuka sesudahnya
+    wol.rep = { here: false, local: 2, net: 'unknown', relays: [], relayed: 0 };
+    await askGo();
+    expect((await page.textContent('#cfTitle')) === 'Nyalakan PC-KANTOR, lalu sambungkan?' && (await page.textContent('#cfGo')) === 'Tetap coba', 'dari menu: ' + await page.textContent('#cfTitle'));
+    await page.click('#cfModal [data-close]');
     // galat dari hub ditampilkan, tanpa dialog dan tanpa hitungan
     wol.rep = { error: 'PC itu belum mengizinkan dinyalakan dari jauh' };
     await page.evaluate(() => { document.querySelector('#devWakeClose').click(); });
-    await page.click('#devMenuBtn');
-    await page.click('#devMenu button:has-text("Nyalakan PC ini")');
+    await page.click('#devActions [data-act="go"]');
     await waitFor(page, async () => (await page.textContent('#toast')).includes('belum mengizinkan'));
     expect(!(await visible(page, '#cfModal')) && OFFLINE.test((await page.textContent('#devState')).trim()), 'galat pemeriksaan membuka dialog atau hitungan');
   },
@@ -2723,7 +2811,7 @@ const SCENARIOS = {
     expect(txt.includes('dicoba lewat PC-RUMAH') && txt.includes('jadi PC lainnya di akunmu belum bisa membantu'), 'dialog dengan PC versi lama: ' + txt);
     await go();
     // hitungan 3 menit baru mulai saat jawabannya sampai di halaman
-    await waitFor(page, async () => (await pill()).startsWith('Membangunkan…'));
+    await waitFor(page, async () => (await pill()).startsWith('Menyalakan…'));
     await page.clock.runFor(185000);
     await waitFor(page, () => visible(page, '#devWakeOld'));
     expect(await visible(page, '#devWakeOld'), 'daftar cek tidak menyebut akun versi lama');
@@ -2945,7 +3033,7 @@ const SCENARIOS = {
       const st = baseState();
       st.guards = [{ id: '100000000001', name: 'Raspberry Pi', kind: 'guard', online: true, last: 1, again: false }, { id: '100000000002', name: 'HP Gilang', kind: 'phone', online: false, last: 1, again: false }];
       st.routes = { '/api/local/account': (req, res, body, json) => {
-        if (body && body.action === 'forgot' && !body.code) return json({ sent: true });
+        if (body && body.action === 'forgot' && !body.new) return json(resetReply(body));
         if (body && (body.action === 'forgot' || body.action === 'password')) st.guards = st.guards.map((g) => ({ ...g, online: false, again: true }));
         return json(st.acct);
       } };
@@ -2960,8 +3048,7 @@ const SCENARIOS = {
       } else {
         await page.click('#acpwForgot');
         await page.click('#authGo');
-        await waitFor(page, () => visible(page, '#authCode'));
-        await page.fill('#authCode', '123456'); await page.fill('#authPw', 'password-baru-12'); await page.fill('#authPw2', 'password-baru-12');
+        await codeStep(page); await newPwStep(page, 'password-baru-12');
         await page.click('#authGo');
       }
       await waitFor(page, () => visible(page, '#agModal'));
@@ -2972,21 +3059,54 @@ const SCENARIOS = {
     }
   },
 
-  // Tombol utama PC yang mati: dibangunkan, lalu sesinya dibuka sendiri begitu PC itu mendaftar
+  // Tombol utama PC yang mati dan disetel untuk Wake-on-LAN: "Nyalakan" / "Turn on", dan kembali "Sambungkan" begitu PC itu menyala. PC mati
+  // yang tidak disetel tetap "Sambungkan" yang redup
+  async 'nyalakan PC: tombol utamanya'(ctx) {
+    const { st, page, sent, ask, pill, go } = await openWake(ctx);
+    const btn = () => page.$eval('#devActions [data-act="go"]', (b) => [b.textContent.trim(), b.querySelector('use').getAttribute('href'), b.disabled].join());
+    const opened = async () => (await posts(page)).filter((m) => m && m.cmd === 'openSession').length;
+    const on = async (yes) => { st.devices[0].online = yes; await page.evaluate(() => window.shell.acctChanged()); await page.clock.runFor(300); await settled(page); await page.clock.runFor(1100); };
+    expect((await btn()) === 'Nyalakan,#i-power,false' && (await page.textContent('#previewText')) === 'Nyalakan' && (await page.getAttribute('#preview', 'aria-label')) === 'Nyalakan PC-KANTOR', 'PC yang mati: ' + await btn());
+    if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'nyalakan.png') });
+    await ask();
+    expect(!(await visible(page, '#cfModal')) && (await sent()).length === 1, 'tidak langsung menyalakan: ' + await page.textContent('#cfTitle'));
+    await waitFor(page, async () => (await btn()).startsWith('Batal') && (await page.textContent('#toast')).startsWith('Sinyal menyala dikirim ke PC-KANTOR'));
+    const mid = async () => (await page.textContent('#previewText')) + ' / ' + await page.textContent('#previewState');
+    expect((await btn()) === 'Batal,#i-x,false' && await page.isDisabled('#preview') && (await pill()).startsWith('Menyalakan… 0:0') && (await mid()) === 'Menyalakan… / Bisa disambungkan begitu PC itu menyala', 'selagi menunggu: ' + await btn() + ' / ' + await pill() + ' / ' + await mid());
+    if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'menyalakan.png') });
+    await page.click('#devActions [data-act="go"]'); // Batal: bisa dicoba lagi
+    expect((await btn()) === 'Nyalakan,#i-power,false' && (await page.textContent('#toast')) === 'Dibatalkan. PC-KANTOR mungkin tetap menyala.', 'sesudah Batal: ' + await btn() + ' / ' + await page.textContent('#toast'));
+    await jump(page, 20000); await ask(); await go(); await waitFor(page, async () => (await btn()).startsWith('Batal'));
+    await jump(page, 42000); await on(true);
+    expect((await btn()) === 'Sambungkan,#i-remote,false' && (await opened()) === 0, 'sesudah menyala: ' + await btn() + ', sesi ' + await opened());
+    expect((await page.textContent('#toast')).startsWith('PC-KANTOR sudah menyala') && await visible(page, '#toast button'), 'kabarnya: ' + await page.textContent('#toast'));
+    await page.click('#toast button'); expect((await opened()) === 1, 'Sambungkan di kabarnya tidak membuka sesi');
+    // gambarnya sama dengan tombolnya
+    await on(false); await jump(page, 61000);
+    const n = (await sent()).length;
+    await page.click('#preview'); await waitFor(page, async () => (await sent()).length > n && (await btn()).startsWith('Batal'));
+    expect((await sent()).length === n + 1 && (await btn()) === 'Batal,#i-x,false' && (await opened()) === 1, 'dari gambarnya: ' + await btn());
+    await page.click('#devActions [data-act="go"]');
+    // tidak disetel untuk Wake-on-LAN
+    st.devices[0].wake = false; await on(false);
+    expect((await btn()) === 'Sambungkan,#i-remote,true' && await page.isDisabled('#preview'), 'tanpa Wake-on-LAN: ' + await btn());
+    st.devices[0].wake = true; await page.evaluate(() => localStorage.setItem('bd.lang', 'en')); await page.reload(); await waitFor(page, () => page.$('#devList .dev-item[title^="PC-KANTOR"]')); await page.click('#devList .dev-item[title^="PC-KANTOR"]');
+    await waitFor(page, async () => (await btn()).startsWith('Turn on')); expect((await btn()) === 'Turn on,#i-power,false', 'bahasa Inggris: ' + await btn());
+  },
+
+  // Menu ⋮ PC yang mati, "Nyalakan, lalu sambungkan": sesinya dibuka sendiri begitu PC itu mendaftar
   async 'bangunkan dan sambung: sesi terbuka sendiri, Batal, dan 3 menit'(ctx) {
-    const { st, page, sent, pill, go } = await openWake(ctx);
+    const { st, page, sent, pill, go, askGo } = await openWake(ctx);
     const opened = async () => (await posts(page)).filter((m) => m && m.cmd === 'openSession');
     const main = () => page.textContent('#devActions [data-act="go"] span');
     const on = async (yes) => { st.devices[0].online = yes; await page.evaluate(() => window.shell.acctChanged()); await page.clock.runFor(300); await settled(page); await page.clock.runFor(1100); };
-    const start = async (sel) => { await page.click(sel); await waitFor(page, () => visible(page, '#cfModal')); };
-    expect((await main()) === 'Bangunkan dan sambung' && await page.$eval('#devActions [data-act="terminal"]', (e) => e.disabled), 'tombol PC yang mati: ' + await main());
+    expect((await main()) === 'Nyalakan' && await page.$eval('#devActions [data-act="terminal"]', (e) => e.disabled), 'tombol PC yang mati: ' + await main());
     if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'bangunkan.png') });
-    await start('#devActions [data-act="go"]');
-    expect((await page.textContent('#cfTitle')) === 'Bangunkan PC-KANTOR dan sambung?' && (await page.textContent('#cfGo')) === 'Bangunkan dan sambung' && !(await sent()).length, 'dialog: ' + await page.textContent('#cfTitle'));
-    await go();
+    await askGo();
+    expect(!(await visible(page, '#cfModal')) && (await sent()).length === 1, 'ditanyakan padahal pasti: ' + await page.textContent('#cfTitle'));
     await waitFor(page, async () => (await main()) === 'Batal');
     await jump(page, 42000);
-    expect(/^Membangunkan… 0:4\d$/.test(await pill()) && (await main()) === 'Batal' && (await page.textContent('#previewState')) === 'Sesi dibuka begitu PC itu menyala' && !(await opened()).length, 'selagi menunggu: ' + await pill() + ' [' + await main() + ']');
+    expect(/^Menyalakan… 0:4\d$/.test(await pill()) && (await main()) === 'Batal' && (await page.textContent('#previewState')) === 'Sesi dibuka begitu PC itu menyala' && !(await opened()).length, 'selagi menunggu: ' + await pill() + ' [' + await main() + ']');
     if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'membangunkan.png') });
     await on(true);
     let got = await opened();
@@ -2998,43 +3118,43 @@ const SCENARIOS = {
     // Batal: PC-nya boleh menyala, sesinya tidak dibuka
     await on(false);
     await jump(page, 61000);
-    await start('#preview');
+    await askGo();
     await go();
     await waitFor(page, async () => (await main()) === 'Batal');
     await page.click('#devActions [data-act="go"]');
-    expect((await pill()) === 'Offline' && (await main()) === 'Bangunkan dan sambung', 'sesudah Batal: ' + await pill());
+    expect((await pill()) === 'Offline' && (await main()) === 'Nyalakan', 'sesudah Batal: ' + await pill());
     await on(true);
     expect((await opened()).length === 1, 'sesi tetap dibuka sesudah Batal');
 
     // 3 menit: daftar cek, dan yang menyala sesudahnya hanya ditawarkan
     await on(false);
-    await start('#devActions [data-act="go"]');
+    await askGo();
     await go();
     await waitFor(page, async () => (await main()) === 'Batal');
     await jump(page, 181000);
-    expect(await visible(page, '#devWake') && (await pill()) === 'Offline' && (await main()) === 'Bangunkan dan sambung', 'daftar cek tidak muncul: ' + await pill());
+    expect(await visible(page, '#devWake') && (await pill()) === 'Offline' && (await main()) === 'Nyalakan', 'daftar cek tidak muncul: ' + await pill());
     await on(true);
     expect((await opened()).length === 1 && (await page.textContent('#toast')).startsWith('PC-KANTOR sudah menyala'), 'menyala sesudah 3 menit: ' + await page.textContent('#toast'));
     await page.click('#toast button');
     got = await opened();
     expect(got.length === 2 && got[1].id === '444555666', 'tawaran menyambung tidak membuka sesi: ' + JSON.stringify(got));
 
-    // baris di Favorit, dan aplikasi dari Peluncur Cepat ikut dibuka sesudah PC-nya menyala
+    // baris di Favorit hanya menyalakan, seperti tombol utamanya: kemajuannya di halaman PC itu, dan sesinya ditawarkan
     await page.evaluate(() => { document.querySelector('#devMenuBtn').click(); [...document.querySelectorAll('#devMenu button')].find((b) => b.textContent === 'Jadikan favorit').click(); });
     await on(false);
     await page.click('#shell .nav-item[data-view="fav"]');
-    expect((await page.textContent('#allGrid .ri-act')) === 'Bangunkan', 'baris Favorit: ' + await page.textContent('#allGrid'));
-    await start('#allGrid .ri-act');
-    await go();
+    expect((await page.textContent('#allGrid .ri-act')) === 'Nyalakan', 'baris Favorit: ' + await page.textContent('#allGrid'));
+    const n = (await sent()).length;
+    await page.click('#allGrid .ri-act'); await waitFor(page, async () => (await sent()).length > n);
     await waitFor(page, async () => await visible(page, '#vDevice') && (await main()) === 'Batal');
-    expect(await visible(page, '#vDevice') && (await main()) === 'Batal', 'kemajuannya tidak ditampilkan');
+    expect(await visible(page, '#vDevice') && (await main()) === 'Batal' && (await page.textContent('#previewText')) === 'Menyalakan…', 'kemajuannya tidak ditampilkan');
   },
 
   // PC yang butuh password: dialognya muncul begitu PC itu menyala, tapi tidak menimpa dialog lain
   async 'bangunkan dan sambung: aturan sambungan biasa'(ctx) {
-    const { st, page, go } = await openWake(ctx, false); // akun versi lama: tanpa kunci akun
+    const { st, page, go, askGo } = await openWake(ctx, false); // akun versi lama: tanpa kunci akun
     const opened = async () => (await posts(page)).filter((m) => m && m.cmd === 'openSession');
-    const wake = async () => { st.devices[0].online = false; await page.evaluate(() => window.shell.acctChanged()); await page.clock.runFor(300); await settled(page); await page.click('#devActions [data-act="go"]'); await waitFor(page, () => visible(page, '#cfModal')); await go(); await waitFor(page, async () => (await page.textContent('#devState')).includes('Membangunkan')); };
+    const wake = async () => { st.devices[0].online = false; await page.evaluate(() => window.shell.acctChanged()); await page.clock.runFor(300); await settled(page); await askGo(); await go(); await waitFor(page, async () => (await page.textContent('#devState')).includes('Membangunkan')); };
     const up = async () => { st.devices[0].online = true; await page.evaluate(() => window.shell.acctChanged()); await page.clock.runFor(300); await settled(page); await page.clock.runFor(1100); };
     await wake();
     await up();
@@ -3049,12 +3169,12 @@ const SCENARIOS = {
 
   // Jawaban dan daftar yang terlambat, dan klik di antara keduanya: sesinya terbuka tepat sekali, atau tidak sama sekali
   async 'bangunkan dan sambung: jawaban yang terlambat'(ctx) {
-    const { st, page, wol, sent, pill, go } = await openWake(ctx);
+    const { st, page, wol, sent, pill, go, askGo } = await openWake(ctx);
     const opened = async () => (await posts(page)).filter((m) => m && m.cmd === 'openSession').length;
     const main = () => page.textContent('#devActions [data-act="go"] span');
     const list = async () => { await page.evaluate(() => window.shell.acctChanged()); await page.clock.runFor(300); };
     const on = async (yes) => { st.devices[0].online = yes; await list(); await settled(page); };
-    const start = async () => { await waitFor(page, async () => (await main()) === 'Bangunkan dan sambung'); await page.click('#devActions [data-act="go"]'); await waitFor(page, () => visible(page, '#cfModal')); await go(); await waitFor(page, async () => (await main()) === 'Batal'); };
+    const start = async () => { await waitFor(page, async () => (await main()) === 'Nyalakan'); await askGo(); await go(); await waitFor(page, async () => (await main()) === 'Batal'); };
     const hold = []; // jawaban yang ditahan: dilepas oleh skenario ini
 
     // "Batal" diklik saat daftar LAN sudah menyebut PC itu menyala, tapi kartunya belum digambar ulang
@@ -3069,7 +3189,7 @@ const SCENARIOS = {
     st.peers = []; await on(false); await jump(page, 20000);
     st.routes['/api/local/wol'] = (req, res, body, json) => { if (body.check) json(wol.rep); else hold.push((v, code) => json(v || wol.rep, code)); };
     await start();
-    expect((await pill()).startsWith('Membangunkan…') && hold.length === 1, 'belum ditunggu selagi perintahnya dikirim: ' + await pill());
+    expect((await pill()).startsWith('Menyalakan…') && hold.length === 1, 'belum ditunggu selagi perintahnya dikirim: ' + await pill());
     st.devices[0].online = true;
     await page.evaluate(() => window.shell.acctChanged());
     await page.clock.runFor(200);
@@ -3086,7 +3206,7 @@ const SCENARIOS = {
     await start();
     hold.pop()({ error: 'Server FarGrip tidak bisa dihubungi' }, 502);
     await waitFor(page, async () => (await pill()) === 'Offline');
-    expect((await pill()) === 'Offline' && (await main()) === 'Bangunkan dan sambung' && (await page.textContent('#toast')) === 'Server FarGrip tidak bisa dihubungi', 'sesudah galat: ' + await pill() + ' / ' + await page.textContent('#toast'));
+    expect((await pill()) === 'Offline' && (await main()) === 'Nyalakan' && (await page.textContent('#toast')) === 'Server FarGrip tidak bisa dihubungi', 'sesudah galat: ' + await pill() + ' / ' + await page.textContent('#toast'));
     // dibatalkan sebelum dijawab: jawabannya tidak memulai hitungan lagi
     await start();
     await page.click('#devActions [data-act="go"]');
@@ -3118,13 +3238,13 @@ const SCENARIOS = {
 
   // Penjaga menerima satu perintah per 10 detik (429): PC yang baru saja dikirimi sinyal tetap ditunggu
   async 'bangunkan dan sambung: Batal lalu langsung diulang'(ctx) {
-    const { st, page, wol, sent, pill, go } = await openWake(ctx);
+    const { st, page, wol, sent, pill, go, askGo } = await openWake(ctx);
     const main = () => page.textContent('#devActions [data-act="go"] span'), toast = () => page.textContent('#toast');
     const often = 'PC lain di akunmu baru saja diminta mengirim sinyal menyala. Coba lagi 10 detik lagi.';
     let last = 0;
     const now = () => page.evaluate(() => Date.now());
     st.routes['/api/local/wol'] = (req, res, body, json) => (body.check || !last ? json(wol.rep) : json({ error: often }, 429));
-    const start = async () => { await page.click('#devActions [data-act="go"]'); await waitFor(page, () => visible(page, '#cfModal')); await go(); };
+    const start = async () => { await askGo(); await go(); };
     await start();
     last = await now();
     await waitFor(page, async () => (await main()) === 'Batal');
@@ -3133,7 +3253,7 @@ const SCENARIOS = {
     expect((await pill()) === 'Offline', 'sesudah Batal: ' + await pill());
     await start();
     await waitFor(page, async () => (await toast()).startsWith('Sinyal menyala ke PC-KANTOR baru saja dikirim'));
-    expect((await sent()).length === 2 && (await main()) === 'Batal' && /^Membangunkan… 0:(0[6-9]|1\d)$/.test(await pill()) && (await toast()).startsWith('Sinyal menyala ke PC-KANTOR baru saja dikirim'), 'tidak ditunggu sejak sinyal pertama: ' + await pill() + ' / ' + await toast());
+    expect((await sent()).length === 2 && (await main()) === 'Batal' && /^Menyalakan… 0:(0[6-9]|1\d)$/.test(await pill()) && (await toast()).startsWith('Sinyal menyala ke PC-KANTOR baru saja dikirim'), 'tidak ditunggu sejak sinyal pertama: ' + await pill() + ' / ' + await toast());
     st.devices[0].online = true;
     await page.evaluate(() => window.shell.acctChanged()); await page.clock.runFor(300); await settled(page); await page.clock.runFor(1100);
     expect((await posts(page)).filter((m) => m && m.cmd === 'openSession').length === 1, 'sesi tidak dibuka');
@@ -3157,7 +3277,7 @@ const SCENARIOS = {
       await waitFor(page, () => visible(page, '#setLang'));
       await Promise.all([page.waitForNavigation(), page.selectOption('#setLang', v)]);
     };
-    const start = async () => { await page.evaluate(() => document.querySelector('#toolsModal [data-pw="terminal"]').click()); await waitFor(page, () => visible(page, '#cfModal')); await go(); await waitFor(page, async () => (await main()) === 'Batal'); };
+    const start = async () => { await page.evaluate(() => document.querySelector('#toolsModal [data-pw="terminal"]').click()); await waitFor(page, async () => (await main()) === 'Batal'); };
     await start(); // Terminal: pilihan sesinya ikut
     await jump(page, 42000);
     // daftar PC baru datang beberapa detik sesudah dimuat ulang
@@ -3171,7 +3291,7 @@ const SCENARIOS = {
     await settled(page);
     await page.click('#shell .nav-item[data-view="all"]');
     await page.click('#devList .dev-item[title^="PC-KANTOR"]');
-    expect(/^Waking… 0:[45]\d$/.test(await pill()) && (await main()) === 'Cancel', 'sesudah berganti bahasa: ' + await pill() + ' [' + await main() + ']');
+    expect(/^Turning on… 0:[45]\d$/.test(await pill()) && (await main()) === 'Cancel', 'sesudah berganti bahasa: ' + await pill() + ' [' + await main() + ']');
     st.devices[0].online = true;
     await page.evaluate(() => window.shell.acctChanged()); await page.clock.runFor(300); await settled(page); await page.clock.runFor(1100);
     const got = await opened();
@@ -3210,15 +3330,16 @@ const SCENARIOS = {
     wol.rep = { net: 'same', relays: ['100000000002', '777888999'], relayed: 2, here: false, local: 2, guards: [{ id: '100000000002', name: 'NAS' }] };
     await page.click('#shell .nav-item[data-view="all"]');
     await ask();
-    expect((await text()).includes('lewat NAS dan PC-RUMAH,') && !(await visible(page, '#cfAdd')), 'nama penjaga: ' + await text());
-    await page.click('#cfModal [data-close]');
+    await waitFor(page, async () => (await page.textContent('#toast')).includes('lewat NAS dan PC-RUMAH.'));
+    expect(!(await visible(page, '#cfModal')) && (await page.textContent('#toast')) === 'Sinyal menyala dikirim ke PC-KANTOR lewat NAS dan PC-RUMAH.', 'nama penjaga: ' + await page.textContent('#toast'));
+    await page.click('#devActions [data-act="go"]'); // Batal
     // Sleep: "di depan PC-nya" hanya untuk PC yang tidak bisa dinyalakan dari jauh
     const sleep = async (d) => { await page.click(`#devList .dev-item[title^="${d}"]`); await page.click('#devActions [data-act="more"]'); await page.click('#toolsModal [data-pw="sleep"]'); const t = await text(); await page.click('#cfModal [data-close]'); return t; };
     expect((await sleep('PC-RUMAH')).includes('sampai dibangunkan dari depan PC-nya'), 'PC yang tidak bisa dinyalakan dari jauh');
     st.devices[1].wake = true;
     await page.evaluate(() => window.shell.acctChanged()); await page.clock.runFor(300); await settled(page);
     const t = await sleep('PC-RUMAH');
-    expect(t.includes('Dari jauh bisa dengan "Bangunkan dan sambung"') && !t.includes('depan PC-nya'), 'PC yang bisa dinyalakan dari jauh: ' + t);
+    expect(t.includes('Dari jauh bisa dengan tombol Nyalakan') && !t.includes('depan PC-nya'), 'PC yang bisa dinyalakan dari jauh: ' + t);
     // PC yang dikeluarkan dari akun bisa pernah memasangkan salah satunya
     page.on('dialog', (d) => d.accept());
     await page.click('#devMenuBtn');
@@ -4224,18 +4345,18 @@ const SCENARIOS = {
     expect((await page.textContent('#authTitle')) === 'Sign in to FarGrip', '/login tanpa pilihan bahasa: ' + await page.textContent('#authTitle'));
     await go('/');
     await Promise.all([page.waitForNavigation(), page.click('.bahasa [data-lang=id]')]);
-    expect((await page.textContent('h1')) === 'Buka PC-mu dari mana saja.', 'halaman depan: ' + await page.textContent('h1'));
-    expect(JSON.stringify(await page.$$eval('.buka .aksi a', (a) => a.map((x) => x.textContent + ' ' + x.getAttribute('href')))) === '["Unduh untuk Windows /download","Masuk /login"]', 'tombol halaman depan');
+    expect(at() === '/id/' && (await page.textContent('h1')) === 'Buka PC-mu dari mana saja.', 'halaman depan: ' + at() + ' ' + await page.textContent('h1'));
+    expect(JSON.stringify(await page.$$eval('.buka .aksi a', (a) => a.map((x) => x.textContent + ' ' + x.getAttribute('href')))) === '["Unduh untuk Windows /id/download","Masuk /login"]', 'tombol halaman depan');
     // gambarnya satu, sesuai bahasa, tema, dan lebar layarnya; HP tidak melebar
-    const shots = () => page.$$eval('.layar img', (a) => a.filter((x) => x.checkVisibility()).map((x) => x.getAttribute('src').replace(/^situs\/|\.webp$/g, '')).join());
+    const shots = () => page.$$eval('.layar img', (a) => a.filter((x) => x.checkVisibility()).map((x) => x.getAttribute('src').replace(/^\/situs\/|\.webp$/g, '')).join());
     expect((await shots()) === 'perangkat-id-terang,sesi-id-terang,bangun-id-terang', 'gambar: ' + await shots());
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.setViewportSize({ width: 360, height: 780 });
     await waitFor(page, () => page.evaluate(() => document.documentElement.dataset.theme === 'dark'));
     expect((await shots()) === 'hp-id-gelap,sesihp-id-gelap,bangun-id-gelap', 'gambar di HP, gelap: ' + await shots());
-    for (const p of ['/', '/download', '/security', '/help', '/license', '/privacy', '/terms']) {
+    for (const p of SITE) { // alamat biasa mengantar pembaca Indonesia ke halaman Indonesianya
       await go(p);
-      expect((await page.$$eval('.kaki a[href="/license"]', (a) => a.map((x) => x.textContent).join())) === 'Sumber terbuka', 'kaki halaman ' + p);
+      await until(async () => at() === '/id' + p && (await page.$$eval('.kaki a[href="/id/license"]', (a) => a.map((x) => x.textContent).join())) === 'Sumber terbuka', 'kaki halaman ' + p);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'melebar di HP: ' + p);
       for (const theme of ['light', 'dark']) {
         await page.emulateMedia({ colorScheme: theme });
@@ -4250,7 +4371,7 @@ const SCENARIOS = {
     // bahasa: disimpan, dan berlaku juga di halaman lain dan di aplikasinya
     await go('/');
     await Promise.all([page.waitForNavigation(), page.click('.bahasa [data-lang=en]')]);
-    expect((await page.textContent('h1')) === 'Your PC, from anywhere.' && (await page.evaluate(() => document.documentElement.lang)) === 'en' && (await shots()).startsWith('perangkat-en-terang'), 'halaman depan berbahasa Inggris');
+    expect(at() === '/' && (await page.textContent('h1')) === 'Your PC, from anywhere.' && (await page.evaluate(() => document.documentElement.lang)) === 'en' && (await shots()).startsWith('perangkat-en-terang'), 'halaman depan berbahasa Inggris');
     await go('/login');
     await waitFor(page, () => visible(page, '#authModal'));
     expect((await page.textContent('#authTitle')) === 'Sign in to FarGrip', 'bahasa di /login');
@@ -4260,6 +4381,7 @@ const SCENARIOS = {
     await until(async () => at() === '/login#444555666' && visible(page, '#stTarget'), 'tautan ber-ID');
     expect((await page.inputValue('#stTarget')).replace(/\s/g, '') === '444555666', 'ID dari tautan: ' + await page.inputValue('#stTarget'));
     await go('/');
+    await until(async () => at() === '/id/', 'halaman depan dengan pilihan Indonesia');
     await page.evaluate(() => { location.hash = '777888999'; }); // ditempel selagi halaman depan terbuka
     await until(async () => at() === '/login#777888999', 'ID yang ditempel');
     // masuk: /login jadi /app, halaman depan menawarkan dasbornya, dan keluar kembali ke /login
@@ -4274,7 +4396,7 @@ const SCENARIOS = {
     await reload(page);
     expect(at() === '/app' && !(await visible(page, '#authModal')), 'dimuat ulang di /app');
     await page.click('.tb-brand');
-    await until(async () => at() === '/' && (await page.$$eval('[data-masuk]', (a) => a.map((x) => x.textContent + x.getAttribute('href')).join())) === 'Buka dasbor/login,Buka dasbor/login', 'tombol halaman depan sesudah masuk');
+    await until(async () => at() === '/id/' && (await page.$$eval('[data-masuk]', (a) => a.map((x) => x.textContent + x.getAttribute('href')).join())) === 'Buka dasbor/login,Buka dasbor/login', 'tombol halaman depan sesudah masuk');
     await page.click('.buka [data-masuk]');
     await until(async () => at() === '/app', 'Buka dasbor');
     await page.click('#sideAcct');
@@ -4282,6 +4404,398 @@ const SCENARIOS = {
     await until(async () => at() === '/login' && visible(page, '#authModal'), 'sesudah keluar');
     const csp = await page.evaluate(() => window.__csp);
     expect(csp.length === 0, 'pelanggaran CSP: ' + csp.join(', '));
+  },
+
+  // Lupa password: email, lalu kodenya sendiri, lalu password barunya. Yang salah disebut di langkahnya masing-masing
+  async 'lupa password: tiga langkah'(ctx) {
+    const st = baseState(); st.acct = { loggedIn: false, email: '' };
+    let old = false, late = false;
+    st.routes = { '/api/local/account': (req, res, b, json) => {
+      if (req.method !== 'POST') return json(st.acct);
+      if (b.new && late) return json({ error: 'Sudah terlalu lama sejak kodenya dimasukkan. Minta kode baru, lalu coba lagi.', why: 'late' }, 410);
+      if (b.new) return json(st.acct = { loggedIn: true, email: b.email, hasKey: true });
+      if (b.code && old) return json({ later: true });
+      if (b.code && b.code !== '123456') return json({ error: 'Kode salah atau sudah kedaluwarsa', why: 'code' }, 400);
+      return json(resetReply(b));
+    } };
+    const { page } = await ctx.open(st, (pg) => pg.clock.install());
+    const tick = async (ms) => { await page.clock.runFor(ms); await settled(page); };
+    const look = () => page.evaluate(() => { const v = (e) => e.checkVisibility(); return [document.querySelector('#authTitle').textContent, ...[...document.querySelectorAll('#authModal .fld input')].filter(v).map((e) => e.id), ...[...document.querySelectorAll('#authModal .modal-row > *')].filter(v).map((e) => e.textContent)].join(' | '); });
+    const is = async (want, what) => { await waitFor(page, async () => (await look()) === want); expect((await look()) === want, what + ': ' + await look()); };
+    const err = () => page.textContent('#authErr'), sent = () => st.log.filter((x) => x.url === '/api/local/account' && x.body).map((x) => x.body);
+    const MAIL = 'Lupa password | authEmail | Kirim kode | Batal', CODE = 'Masukkan kode dari email | authCode | Lanjut | Batal | Kembali | Kirim lagi', NEW = 'Buat password baru | authPw | authPw2 | Ganti password | Batal | Kembali';
+    await page.click('#sideAcct'); await page.click('#authForgot'); await is(MAIL, 'langkah pertama');
+    await page.mouse.click(6, 400); expect(!(await visible(page, '#authModal')), 'klik di luar dialog di langkah pertama'); await page.click('#sideAcct'); await page.click('#authForgot');
+    await page.click('#authGo'); expect((await err()) === 'Isi email akun kamu', 'tanpa email: ' + await err());
+    await page.fill('#authEmail', 'gilang@contoh.id'); await page.click('#authGo'); await is(CODE + ' (30)', 'langkah kedua');
+    expect(/sudah dikirim ke gilang@contoh\.id, kalau alamat itu terdaftar/.test(await page.textContent('#authSub')) && !(await visible(page, '#authModal .auth-tabs')) && await page.isDisabled('#authAgain'), 'langkah kedua: ' + await page.textContent('#authSub'));
+    await page.mouse.click(6, 400); await is(CODE + ' (30)', 'klik di luar dialog: yang baru kembali dari emailnya bisa mengklik di mana saja');
+    await page.fill('#authCode', '12 45'); await page.click('#authGo'); expect((await err()) === 'Kode terdiri dari 6 angka' && sent().length === 1, 'bukan enam angka: ' + await err());
+    // yang salah langsung disebut di sini; sesudah lima kali, bahwa kodenya sendiri tidak berlaku lagi
+    for (let i = 1; i <= 5; i++) {
+      await page.fill('#authCode', '00000' + i); await page.click('#authGo'); await waitFor(page, () => sent().length === 1 + i); await tick(50);
+      expect((await err()) === (i < 5 ? 'Kode salah atau sudah kedaluwarsa' : 'Sudah 5 kali salah, jadi kode itu tidak berlaku lagi. Pilih "Kirim lagi" untuk kode baru.') && (await look()).startsWith('Masukkan kode'), 'salah ke-' + i + ': ' + await err());
+    }
+    // Kirim lagi: menunggu sebentar, lalu mulai dari kolom kosong
+    await tick(31000); await is(CODE, 'sesudah menunggu'); await page.click('#authAgain'); await is(CODE + ' (30)', 'sesudah Kirim lagi');
+    expect((await err()) === '' && (await page.inputValue('#authCode')) === '' && /^Kode baru sudah dikirim ke gilang@contoh\.id/.test(await page.textContent('#authSub')) && !sent().pop().code, 'kode baru: ' + await page.textContent('#authSub'));
+    await page.fill('#authCode', '123456'); await page.keyboard.press('Enter'); await is(NEW, 'langkah ketiga');
+    const checked = sent().length;
+    expect(!sent().some((b) => b.new) && (await page.inputValue('#authCode')) === '' && /^Untuk akun gilang@contoh\.id/.test(await page.textContent('#authSub')) && await visible(page, '#authNote'), 'langkah ketiga: ' + JSON.stringify(sent().pop()));
+    // tidak sama: disebut begitu ketikannya menyimpang, bukan selagi masih mungkin sama
+    const pair = async () => (await visible(page, '#authPwErr') ? await page.textContent('#authPwErr') : '');
+    await page.fill('#authPw', 'kalimat-rahasia'); await page.click('#authPw2'); await page.keyboard.type('kalimat'); expect((await pair()) === '', 'disebut selagi masih diketik: ' + await pair());
+    await page.keyboard.type('x'); expect((await pair()) === 'Password dan ulangannya tidak sama', 'yang menyimpang tidak disebut');
+    await page.keyboard.press('Backspace'); expect((await pair()) === '', 'sudah dibetulkan'); await page.click('#authShow'); expect((await pair()) !== '', 'ditinggalkan sebelum lengkap');
+    await page.click('#authGo'); expect((await pair()) !== '' && sent().length === checked && await page.evaluate(() => document.activeElement.id) === 'authPw2', 'dikirim walau tidak sama');
+    // Kembali satu langkah, dan maju lagi tanpa memeriksa kode yang sama dua kali (di hub kodenya sudah habis)
+    await page.click('#authBack'); await waitFor(page, async () => (await look()).startsWith('Masukkan kode')); expect((await look()).startsWith('Masukkan kode') && (await page.inputValue('#authCode')) === '123456' && (await page.inputValue('#authPw')) === '', 'Kembali dari password baru: ' + await look());
+    await page.click('#authGo'); await is(NEW, 'maju lagi'); expect(sent().length === checked, 'kode yang sudah benar diperiksa lagi');
+    await page.click('#authBack'); await page.click('#authBack'); await is(MAIL, 'Kembali ke email'); expect((await page.inputValue('#authEmail')) === 'gilang@contoh.id', 'emailnya hilang');
+    // menutup dialognya membuang semuanya
+    await page.click('#authGo'); await waitFor(page, () => visible(page, '#authCode')); await page.fill('#authCode', '123456'); await page.click('#authGo'); await is(NEW, 'sekali lagi'); await newPwStep(page, 'kalimat-rahasia');
+    await page.click('#authModal [data-close]'); expect((await page.evaluate(() => [...document.querySelectorAll('#authCode, #authPw, #authPw2')].map((e) => e.value).join(''))) === '', 'isiannya tertinggal di dialog yang ditutup');
+    await page.click('#sideAcct'); await page.click('#authForgot'); await is(MAIL, 'dibuka lagi');
+    // terlalu lama di langkah terakhir: kembali ke email, dengan sebabnya
+    const through = async () => { await page.fill('#authEmail', 'gilang@contoh.id'); await page.click('#authGo'); await waitFor(page, () => visible(page, '#authCode')); await page.fill('#authCode', '123456'); await page.click('#authGo'); await is(NEW, 'sampai langkah ketiga'); await newPwStep(page, 'kalimat-rahasia'); await page.click('#authGo'); };
+    late = true; await through(); await is(MAIL, 'tiketnya habis'); expect(/^Sudah terlalu lama/.test(await err()) && (await page.inputValue('#authEmail')) === 'gilang@contoh.id', 'sebabnya: ' + await err()); late = false;
+    // hub sebelum 0.3.2: kodenya baru diperiksa bersama password barunya
+    old = true; await through(); await waitFor(page, async () => !(await visible(page, '#authModal')));
+    expect(JSON.stringify(sent().pop()) === JSON.stringify({ action: 'forgot', email: 'gilang@contoh.id', code: '123456', new: 'kalimat-rahasia' }) && (await page.textContent('#acctName')) === 'gilang', 'ke hub lama: ' + JSON.stringify(sent().pop()));
+  },
+
+  // Tiap langkah punya tempat di riwayat browser HP, dan tombol Kembali HP di aplikasi Android berjalan sama. Kode, tiket, dan passwordnya
+  // tidak tertinggal di mana pun sesudah halamannya dimuat ulang
+  async 'lupa password: Kembali dan muat ulang di HP'(ctx) {
+    const title = (page) => page.evaluate(() => (Hello.on ? 'sambutan' : document.querySelector('#authModal').hidden ? 'dasbor' : document.querySelector('#authTitle').textContent));
+    const is = (page, t) => must(page, async () => (await title(page)) === t, 3000, t);
+    const go = async (page) => {
+      await page.fill('#authEmail', 'gilang@contoh.id'); await page.tap('#authGo'); await is(page, 'Masukkan kode dari email');
+      await page.fill('#authCode', '123456'); await page.tap('#authGo'); await is(page, 'Buat password baru'); await newPwStep(page, 'kalimat-rahasia');
+    };
+    const { page, st, H } = await openGoogle(onPhone(ctx));
+    await page.tap('#helloIn'); await page.tap('#authForgot'); await is(page, 'Lupa password'); await go(page);
+    for (const t of ['Masukkan kode dari email', 'Lupa password', 'Masuk ke FarGrip', 'sambutan']) { await page.goBack(); await is(page, t); }
+    await page.tap('#helloIn'); await page.tap('#authForgot'); await go(page);
+    for (const t of ['Masukkan kode dari email', 'Lupa password', 'Masuk ke FarGrip']) { await page.tap('#authBack'); await is(page, t); }
+    expect(!(await visible(page, '#authBack')), '"Kembali" di form masuk'); await page.goBack(); await is(page, 'sambutan');
+    // dimuat ulang di langkah kode, lalu di langkah terakhir dengan password-nya ditampilkan: mulai dari awal, dan Kembali sesudahnya tidak
+    // berhenti di langkah yang sudah tidak ada
+    const clean = async (what) => {
+      await page.reload(); await is(page, 'sambutan'); await must(page, () => page.evaluate(() => history.state === null)); await page.waitForTimeout(100);
+      const left = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href, [...document.querySelectorAll('input')].map((e) => e.value)]));
+      expect(!/654321|123456|tiket-uji|kalimat-rahasia/.test(left), what + ', tertinggal sesudah dimuat ulang: ' + left);
+    };
+    await page.tap('#helloIn'); await page.tap('#authForgot'); await page.fill('#authEmail', 'gilang@contoh.id'); await page.tap('#authGo'); await is(page, 'Masukkan kode dari email'); await page.fill('#authCode', '654321'); await clean('langkah kode');
+    await page.tap('#helloIn'); await page.tap('#authForgot'); await go(page); await page.check('#authShow'); await clean('langkah password');
+    // tiketnya habis: kembali ke email, dan riwayatnya ikut
+    H.late = true; await page.tap('#helloIn'); await page.tap('#authForgot'); await go(page); await page.tap('#authGo'); await is(page, 'Lupa password');
+    expect(/^Sudah terlalu lama/.test(await page.textContent('#authErr')), 'sebabnya: ' + await page.textContent('#authErr')); await page.goBack(); await is(page, 'Masuk ke FarGrip'); H.late = false;
+    // sampai jadi: dasbornya, tanpa sisa langkah di riwayat
+    await page.tap('#authForgot'); await go(page); await page.tap('#authGo'); await gList(page); await must(page, () => page.evaluate(() => history.state === null));
+    expect((await title(page)) === 'dasbor' && H.forgots[H.forgots.length - 1].reset === 'tiket-uji' && !JSON.stringify(H).includes('kalimat-rahasia'), 'password baru: ' + JSON.stringify(H.forgots.pop()));
+    // yang sudah masuk, dari menu akun
+    await page.evaluate(() => { document.querySelector('#toast').hidden = true; }); await page.tap('#sideAcct'); await page.tap('#acctPwBtn'); await page.tap('#acpwForgot'); await is(page, 'Lupa password'); await go(page); expect(await visible(page, '#authBack'), 'tanpa tombol Kembali di layarnya');
+    await page.tap('#authBack'); await is(page, 'Masukkan kode dari email'); await page.goBack(); await is(page, 'Lupa password'); await page.goBack(); await is(page, 'dasbor'); expect((await page.$$('#devList .dev-item')).length === 1, 'keluar dari akun');
+    await page.tap('#sideAcct'); await page.tap('#acctPwBtn'); await page.tap('#acpwForgot'); await go(page); await page.reload(); await gList(page); await must(page, () => page.evaluate(() => history.state === null), 3000, 'riwayat yang dimuat ulang');
+    expect((await title(page)) === 'dasbor', 'dimuat ulang selagi masuk akun: ' + await title(page));
+
+    // server diperbarui selagi kodenya diambil dari aplikasi email: halamannya baru memuat ulang dirinya sesudah langkahnya ditinggalkan
+    await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await page.reload(); await is(page, 'sambutan');
+    const back = () => page.evaluate(() => { window.__lama = 1; document.dispatchEvent(new Event('visibilitychange')); }), still = async (t) => { await back(); await page.waitForTimeout(300); expect((await title(page)) === t && await page.evaluate(() => window.__lama === 1), 'dimuat ulang di langkah "' + t + '": ' + await title(page)); };
+    st.routes['/api/version'] = (req, res, b, json) => json({ hub: '0.3.0', web: 'baru' });
+    await page.tap('#helloIn'); await page.tap('#authForgot'); await page.fill('#authEmail', 'gilang@contoh.id'); await page.tap('#authGo'); await is(page, 'Masukkan kode dari email'); await still('Masukkan kode dari email');
+    await page.fill('#authCode', '123456'); await page.tap('#authGo'); await is(page, 'Buat password baru'); await still('Buat password baru');
+    for (const t of ['Masukkan kode dari email', 'Lupa password', 'Masuk ke FarGrip', 'sambutan']) { await page.goBack(); await is(page, t); }
+    await back(); await must(page, () => page.evaluate(() => !window.__lama).catch(() => false), 3000, 'versi barunya');
+
+    const got = []; let old = false;
+    const { page: p } = await openTouch(ctx, { droid: true, account: false, routes: {
+      '/api/account/forgot': (req, res, b, json) => { got.push(b); json({ sent: true }); },
+      '/api/account/forgot/check': (req, res, b, json) => { if (old) { res.writeHead(404); res.end('404 page not found'); } else json({ reset: 'tiket-uji' }); },
+    } });
+    await is(p, 'sambutan'); await p.tap('#helloIn'); await p.tap('#authForgot'); await go(p);
+    for (const t of ['Masukkan kode dari email', 'Lupa password', 'Masuk ke FarGrip', 'sambutan']) { expect(await p.evaluate(() => bdBack()) === true, 'Kembali Android menuju ' + t); await is(p, t); }
+    expect(await p.evaluate(() => bdBack()) === false, 'Kembali Android di layar sambutan');
+    // aplikasinya bisa lebih baru daripada hubnya: sebelum 0.3.2 kodenya baru diperiksa bersama password barunya
+    old = true; await p.tap('#helloIn'); await p.tap('#authForgot'); await go(p); await p.tap('#authGo'); await must(p, () => !!got[got.length - 1].new);
+    const last = got.pop(); expect(last.code === '123456' && !last.reset && last.new.length > 20 && !JSON.stringify(last).includes('kalimat-rahasia'), 'ke hub lama: ' + JSON.stringify(last));
+    // yang sudah masuk, dari menu akun: tombol Kembali Android tidak menutup semuanya sekaligus
+    const { page: q } = await openTouch(ctx, { droid: true, routes: { '/api/account/forgot': (req, res, b, json) => json({ sent: true }), '/api/account/forgot/check': (req, res, b, json) => json({ reset: 'tiket-uji' }) } });
+    await must(q, async () => (await q.$$('#devList .dev-item')).length === 1); await q.tap('#sideAcct'); await q.tap('#acctPwBtn'); await q.tap('#acpwForgot'); await go(q);
+    for (const t of ['Masukkan kode dari email', 'Lupa password', 'dasbor']) { expect(await q.evaluate(() => bdBack()) === true, 'Kembali Android menuju ' + t); await is(q, t); }
+  },
+
+  async 'lupa password: muat di semua layar HP'(ctx) {
+    const cases = [], out = [];
+    for (const [width, height] of [[360, 600], [320, 568], [800, 360], [820, 1180]]) for (const k of [1, 2]) for (const inside of [false, true]) cases.push({ width, height, k, inside, lang: cases.length % 3 ? 'id' : 'en', theme: cases.length % 4 < 2 ? 'light' : 'dark' });
+    const acct = { email: 'gilang@contoh.id', token: 'gtok-web', key: '00'.repeat(32) };
+    const { page } = await openGoogle(onPhone(ctx), { noPw: false });
+    for (const c of cases) {
+      const look = async (step, q) => {
+        await must(page, () => visible(page, q), 3000, step);
+        const what = `${c.width}x${c.height}, huruf ${c.k}x, ${c.lang}, ${c.inside ? 'sudah masuk' : 'tamu'}, ${step}: `;
+        await page.evaluate((k) => { const l = [...document.querySelectorAll('#authModal *')].filter((e) => !e.dataset.f); for (const [e, f] of l.map((e) => [e, parseFloat(getComputedStyle(e).fontSize)])) { e.dataset.f = 1; e.style.fontSize = f * k + 'px'; } }, c.k); // ukuran huruf dari setelan HP
+        for (const b of await page.evaluate(() => {
+          const l = [], box = document.querySelector('#authModal'), seen = [...box.querySelectorAll('.modal-row > *, .fld input, .check')].filter((e) => e.checkVisibility()), at = seen.map((e) => e.getBoundingClientRect());
+          if (box.scrollWidth > box.clientWidth || document.documentElement.scrollWidth > innerWidth) l.push('melebihi lebar layar');
+          seen.forEach((e, i) => {
+            const r = at[i], n = e.id || e.textContent;
+            if (r.left < 0 || r.right > innerWidth) l.push(n + ' keluar layar');
+            if (e.matches('.modal-row > *, input:not([type="checkbox"])') && r.height < 43.5 || e.matches('button') && e.scrollWidth > e.clientWidth + 1) l.push(n + ' terlalu kecil atau terpotong');
+            for (let j = 0; j < i; j++) if (r.left < at[j].right - 1 && at[j].left < r.right - 1 && r.top < at[j].bottom - 1 && at[j].top < r.bottom - 1) l.push(n + ' menimpa ' + (seen[j].id || seen[j].textContent));
+          });
+          return l;
+        })) out.push(what + b);
+        if (c.k === 1) for (const b of await contrastIssues(page, '#authModal', 4.5)) out.push(what + b);
+      };
+      await page.setViewportSize({ width: c.width, height: c.height });
+      await page.evaluate(({ c, acct }) => { localStorage.setItem('bd.lang', c.lang); localStorage.setItem('bd.theme', c.theme); sessionStorage.clear(); if (c.inside) localStorage.setItem('bd.webacct', JSON.stringify(acct)); else localStorage.removeItem('bd.webacct'); }, { c, acct });
+      await page.reload();
+      if (c.inside) { await gList(page); await page.tap('#sideAcct'); await page.tap('#acctPwBtn'); await page.tap('#acpwForgot'); } else { await must(page, () => visible(page, '#helloIn')); await page.tap('#helloUp'); await look('daftar', '#authPw2'); await page.tap('#authOtherGo'); await look('masuk', '#authForgot'); await page.tap('#authForgot'); }
+      await page.fill('#authEmail', 'nama.yang.panjang.sekali@perusahaan.contoh.id'); await look('email', '#authEmail'); await page.click('#authGo');
+      await must(page, () => visible(page, '#authCode')); await page.fill('#authCode', '000000'); await page.click('#authGo'); await must(page, async () => (await page.textContent('#authErr')) !== ''); await look('kode', '#authCode');
+      await page.fill('#authCode', '123456'); await page.click('#authGo'); await must(page, () => visible(page, '#authPw2')); await page.fill('#authPw', 'kalimat-rahasia'); await page.fill('#authPw2', 'lain'); await look('password', '#authPwErr');
+    }
+    expect(!out.length, out.join('\n      '));
+  },
+
+  async 'sambutan: geseran, tombolnya, dan kembali'(ctx) {
+    const { page, H } = await openGoogle(onPhone(ctx));
+    const is = (t) => must(page, async () => (await slide(page)) === t, 3000, 'geseran "' + t + '"');
+    const seen = async (l) => (await Promise.all(l.map((x) => visible(page, x)))).join();
+    expect(await visible(page, '#hello') && !(await visible(page, '#authModal')) && await seen(['.index', '#sideAcct', '#helloIn', '#helloUp', '#helloId']) === 'false,false,true,true,true', 'layar sambutan: ' + await seen(['#hello', '#authModal', '.index', '#sideAcct']));
+    // tanpa baris atas, dan gambarnya mulai dari tepi layar
+    const bare = async (what) => { for (const q of ['#titlebar', '.tb-brand', '#tbBack', '#mainMenuBtn']) expect(!(await page.isVisible(q)), 'baris atasnya masih ada ' + what + ': ' + q); };
+    await bare('di layar sambutan'); expect(await page.evaluate(() => document.querySelector('.hello-pics').getBoundingClientRect().top) === 0, 'gambarnya tidak mulai dari tepi atas');
+    expect((await page.textContent('.hello-show > p')) === 'Remote mesin Anda' && /di mana pun, kapan pun, dari perangkat apa pun$/.test(await page.textContent('#hello h1')), 'kalimatnya');
+    // berputar ke dua arah, dan yang tidak jadi digeser kembali ke tempatnya
+    await is('di mana pun');
+    for (const t of ['kapan pun', 'dari perangkat apa pun', 'di mana pun']) { await swipe(page, -240); await is(t); }
+    for (const t of ['dari perangkat apa pun', 'kapan pun', 'di mana pun']) { await swipe(page, 240); await is(t); }
+    await swipe(page, -70, { steps: 3 }); await is('kapan pun'); // usapan pendek yang cepat
+    await swipe(page, -120, { rest: 150 }); await is('kapan pun'); // ditahan dulu, belum separuh layar
+    await swipe(page, 6, { dy: -200 }); await is('kapan pun'); // ke atas
+    // selagi jarinya di layar: baris pertamanya diam, baris kedua dan gambarnya ikut jarinya
+    const x = () => page.evaluate(() => ['.hello-show > p', '.hello-lines p:nth-child(2)', '.hello-pics img:nth-child(3)'].map((q) => Math.round(document.querySelector(q).getBoundingClientRect().left)));
+    const before = await x(); await swipe(page, -126, { up: false }); const now = await x();
+    expect(now[0] === before[0] && now[1] < before[1] - 100 && now[2] < 390 - 100, 'letaknya selagi digeser: ' + JSON.stringify([before, now]));
+    await page.waitForTimeout(150); await page.fingers.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await is('kapan pun');
+
+    // Masuk dan Daftar membuka formnya, tanpa papan ketik yang menutupi tombol Google; Kembali di layar dan di browser
+    const form = async () => [await page.textContent('#authTitle'), await page.textContent('#authOther'), await page.evaluate(() => document.activeElement.id)].join(' | ');
+    await page.tap('#helloIn'); await must(page, () => visible(page, '#authGoogle'));
+    await must(page, async () => (await form()) === 'Masuk ke FarGrip | Belum punya akun? Daftar | authTitle', 3000, 'form masuk');
+    expect(!(await visible(page, '#hello')) && await seen(['.auth-tabs', '.auth-side', '#authSub']) === 'false,false,false', 'bagian form di HP: ' + await seen(['.auth-tabs', '.auth-side', '#authSub']));
+    expect((await formOrder(page)) === 'authEmail,authPw,authShow,authKeep,authGo,authForgot,authGoogle,authOtherGo', 'urutan formnya di HP: ' + await formOrder(page));
+    await bare('di form');
+    expect(await page.evaluate(() => { const r = document.querySelector('#authModal').getBoundingClientRect(), at = document.elementFromPoint(20, 20); return r.top === 0 && r.bottom === innerHeight && !!at.closest('#authModal'); }), 'formnya tidak sehalaman penuh');
+    await page.tap('#authOtherGo'); expect((await form()) === 'Buat akun FarGrip | Sudah punya akun? Masuk | authTitle' && await visible(page, '#authPw2') && await visible(page, '#authSub'), await form());
+    await page.goBack(); await must(page, () => visible(page, '#hello')); await is('kapan pun'); await bare('sesudah Kembali');
+    await page.tap('#helloUp'); await must(page, () => visible(page, '#authPw2')); expect((await form()).startsWith('Buat akun FarGrip'), await form());
+    await page.goBack(); await must(page, () => visible(page, '#hello')); expect(!(await visible(page, '#authModal')), 'formnya masih ada');
+    // dimuat ulang selagi formnya terbuka, dan Maju di browser: Kembali sesudahnya tetap ke layar sambutan
+    await page.tap('#helloIn'); await must(page, () => visible(page, '#authModal')); await page.reload(); await must(page, () => visible(page, '#hello'));
+    await page.tap('#helloIn'); await must(page, () => visible(page, '#authModal')); await page.goBack(); await must(page, () => visible(page, '#hello'), 3000, 'sesudah dimuat ulang');
+    await page.goForward(); await page.waitForTimeout(100); await page.tap('#helloUp'); await must(page, () => visible(page, '#authPw2')); await page.goBack(); await must(page, () => visible(page, '#hello'), 3000, 'sesudah Maju');
+    await page.tap('#helloIn'); await page.click('#authForgot'); expect((await page.textContent('#authTitle')) === 'Lupa password' && !(await visible(page, '#authOther')), 'lupa password');
+    await page.tap('#authBack'); await must(page, async () => (await page.textContent('#authTitle')) === 'Masuk ke FarGrip' && !(await visible(page, '#hello')), 3000, 'Kembali dari Lupa password');
+    await page.goBack(); await must(page, () => visible(page, '#hello'));
+    // tamu: ID PC, tanpa akun
+    await page.tap('#helloId'); await must(page, () => visible(page, '#vStart'));
+    expect(await page.evaluate(() => document.activeElement.id) === 'stTarget' && await seen(['.index', '#sideAcct', '#tbBack', '#hello', '#mainMenuBtn']) === 'false,false,true,false,true', 'Mulai Sesi tanpa akun: ' + await seen(['.index', '#sideAcct', '#tbBack', '#hello']));
+    await page.tap('#tbBack'); await must(page, () => visible(page, '#hello'));
+
+    // masuk: dasbornya terbuka, dan langkah tadi tidak tertinggal di riwayat. Keluar: layar sambutan lagi, tombolnya tidak tertutup pemberitahuan
+    await page.tap('#helloIn'); await page.fill('#authEmail', 'gilang@contoh.id'); await page.fill('#authPw', 'password-akun-uji'); await page.tap('#authGo'); await gList(page);
+    await must(page, () => page.evaluate(() => history.state === null));
+    expect(H.logins.length === 1 && !(await visible(page, '#hello')) && await seen(['.index', '#sideAcct', '#tbBack']) === 'true,true,false', 'dasbor sesudah masuk');
+    await page.waitForTimeout(100); expect((await page.$$('#devList .dev-item')).length === 1 && !(await visible(page, '#hello')), 'kembali ke layar sambutan padahal sudah masuk');
+    await must(page, async () => !(await visible(page, '#toast')), 6000);
+    await page.tap('#sideAcct'); await page.tap('#acctLogout'); await must(page, () => visible(page, '#hello'));
+    expect(!(await visible(page, '#toast')) && !(await visible(page, '#authModal')) && await seen(['.index', '#sideAcct']) === 'false,false', 'sesudah keluar');
+    // masuknya berakhir selagi dasbornya terbuka: formnya langsung, dengan sebabnya
+    await page.tap('#helloIn'); await page.fill('#authEmail', 'gilang@contoh.id'); await page.fill('#authPw', 'password-akun-uji'); await page.tap('#authGo'); await gList(page);
+    H.toks.clear(); await must(page, async () => (await page.textContent('#authErr')) === 'Sesi berakhir, silakan masuk lagi', 9000);
+    expect(!(await visible(page, '#hello')) && await visible(page, '#authModal'), 'layar sambutan menutupi sebabnya'); await page.goBack(); await must(page, () => visible(page, '#hello'), 3000, 'Kembali dari form yang terbuka sendiri');
+    // ketukan tepat sesudah usapan tidak hilang: Chromium membuangnya bila usapan ke samping itu dibiarkan jadi urusannya (sambut.js)
+    for (const [b, field] of [['#helloIn', '#authPw'], ['#helloUp', '#authPw2']]) {
+      await swipe(page, -240); await page.tap(b); await must(page, () => visible(page, field), 3000, b + ' tepat sesudah usapan');
+      await page.goBack(); await must(page, () => visible(page, '#hello'));
+    }
+  },
+
+  async 'sambutan: bergeser sendiri sampai disentuh'(ctx) {
+    const open = async (opts) => { const { page } = await openGoogle(onPhone(ctx, opts)); await must(page, async () => (await slide(page)) === 'di mana pun'); return page; };
+    const [auto, tapped, below, calm] = await Promise.all([open(), open(), open(), open({ reducedMotion: 'reduce' })]);
+    await tapped.tap('.hello-pics'); await below.tap('.hello-dots');
+    let mid = 0; for (const t0 = Date.now(); Date.now() - t0 < 7500 && (await slide(auto)) !== 'kapan pun';) { if (/bergeser/.test(await slide(auto))) mid++; await auto.waitForTimeout(40); }
+    expect((await slide(auto)) === 'kapan pun' && mid > 5, 'tidak bergeser sendiri pelan-pelan: ' + await slide(auto) + ', ' + mid + ' gambar di tengah jalan');
+    await auto.waitForTimeout(900);
+    expect([await slide(tapped), await slide(below), await slide(calm)].join('|') === 'di mana pun|di mana pun|di mana pun', 'bergeser padahal disentuh, atau gerak dikurangi: ' + [await slide(tapped), await slide(below), await slide(calm)].join('|'));
+    await swipe(calm, -240); await calm.waitForTimeout(60); expect((await slide(calm)) === 'kapan pun', 'usapan dengan gerak dikurangi: ' + await slide(calm));
+    // tab yang ditinggal tidak menghabiskan baterai, dan jalan lagi sesudah dibuka
+    const away = (on) => auto.evaluate((x) => { Object.defineProperty(document, 'hidden', { value: x, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }, on);
+    await away(true); await auto.waitForTimeout(5200); expect((await slide(auto)) === 'kapan pun', 'bergeser selagi tidak terlihat');
+    await away(false); await must(auto, async () => (await slide(auto)) === 'dari perangkat apa pun', 7000);
+  },
+
+  async 'sambutan: muat di semua layar HP'(ctx) {
+    const cases = [];
+    for (const [width, height] of [[360, 600], [320, 568], [390, 844], [430, 932], [800, 360], [568, 320], [820, 1180], [1180, 820]]) for (const k of [1, 1.15, 2]) cases.push({ width, height, k, lang: cases.length % 2 ? 'en' : 'id', theme: cases.length % 4 < 2 ? 'light' : 'dark' });
+    const out = [];
+    const { page } = await openGoogle(onPhone(ctx));
+    for (const c of cases) {
+      const what = `${c.width}x${c.height}, huruf ${c.k}x, ${c.lang}, ${c.theme}: `;
+      await page.setViewportSize({ width: c.width, height: c.height });
+      await page.evaluate((v) => { localStorage.setItem('bd.lang', v.lang); localStorage.setItem('bd.theme', v.theme); }, c);
+      await page.reload(); await must(page, () => visible(page, '#hello'));
+      await page.evaluate((k) => { const l = [...document.querySelectorAll('#hello, #hello *')].map((e) => [e, parseFloat(getComputedStyle(e).fontSize)]); for (const [e, f] of l) e.style.fontSize = f * k + 'px'; }, c.k); // ukuran huruf dari setelan HP
+      const bad = await page.evaluate((k) => {
+        const l = [], q = (x) => document.querySelector(x), box = q('#hello'), pic = q('.hello-pics').getBoundingClientRect();
+        for (const n of ['#helloIn', '#helloUp', '#helloId']) {
+          const e = q(n), r = e.getBoundingClientRect();
+          if (r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight || !e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) l.push(n + ' tidak utuh di layar');
+          if (r.height < 44 || e.scrollWidth > e.clientWidth + 1) l.push(n + ' terlalu kecil atau terpotong');
+        }
+        if (document.documentElement.scrollWidth > innerWidth || box.scrollWidth > box.clientWidth) l.push('melebihi lebar layar');
+        if (Math.abs(q('#helloIn').offsetWidth - q('#helloUp').offsetWidth) > 1 || k < 2 && q('#helloIn').offsetTop !== q('#helloUp').offsetTop) l.push('dua tombolnya tidak sama lebar atau tidak sebaris');
+        for (const p of [...document.querySelectorAll('.hello-show p')]) if (p.scrollWidth > p.clientWidth + 1 || p.scrollHeight > (p.closest('.hello-lines') || p).clientHeight + parseFloat(getComputedStyle(p).fontSize) / 4) l.push('terpotong: ' + p.textContent); // seperempat huruf: jarak barisnya rapat, jadi kotak hurufnya sedikit keluar
+        if (pic.height < 100 || pic.width < innerWidth / 2 - 1) l.push('gambarnya ' + Math.round(pic.width) + 'x' + Math.round(pic.height));
+        if (k < 2 && box.scrollHeight > box.clientHeight + 1 && innerHeight > 330) l.push('harus digulir: ' + box.scrollHeight + ' di ' + box.clientHeight);
+        return l;
+      }, c.k);
+      for (const b of bad) out.push(what + b);
+      if (c.k !== 1) continue;
+      for (const b of await contrastIssues(page, '#hello', 4.5)) out.push(what + b);
+      await swipe(page, -Math.round((await page.locator('.hello-pics').boundingBox()).width * 0.6), { rest: 120 }); // separuh lebar gambarnya, bukan separuh layar
+      const there = async () => ['kapan pun', 'at any time'].includes(await slide(page)); await waitFor(page, there);
+      if (!(await there())) out.push(what + 'usapannya: ' + await slide(page));
+    }
+    expect(!out.length, out.join('\n      '));
+  },
+
+  // Yang di 127.0.0.1 dianggap PC di jaringan sendiri; hub sungguhan punya nama, dan di sana tidak ada halaman lain yang berkelebat dulu
+  async 'sambutan: lukisan pertama'(ctx) {
+    const { page } = await openGoogle(onPhone(ctx));
+    const at = new URL(page.url()).origin;
+    await page.route('https://hub.contoh.id/**', async (r) => { const u = new URL(r.request().url()); await r.fulfill({ response: await r.fetch({ url: at + (u.pathname === '/login' ? '/' : u.pathname) + u.search }) }); });
+    await page.addInitScript(() => {
+      const l = window.__seen = [], look = () => {
+        const k = ['#home', '#vStart', '#authModal', '.index', '#sideAcct', '#hello'].filter((x) => { const e = document.querySelector(x); return !!e && e.checkVisibility({ visibilityProperty: true }); }).join(' ');
+        if (document.body && l[l.length - 1] !== k) l.push(k);
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
+    const cdp = await page.context().newCDPSession(page); await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+    await page.goto('https://hub.contoh.id/login'); await must(page, () => visible(page, '#hello')); await page.waitForTimeout(500);
+    expect((await page.evaluate(() => window.__seen.filter(Boolean))).join() === '#hello', 'yang terlukis: ' + JSON.stringify(await page.evaluate(() => window.__seen)));
+    // tautan ber-ID langsung ke Mulai Sesi, dan Kembali-nya ke layar sambutan
+    await page.goto('about:blank'); await page.goto('https://hub.contoh.id/login#444555666'); await must(page, async () => await visible(page, '#vStart') && (await page.inputValue('#stTarget')) === '444 555 666');
+    expect(!(await page.evaluate(() => window.__seen)).some((k) => /#hello|#home/.test(k)), 'tautan ber-ID: ' + JSON.stringify(await page.evaluate(() => window.__seen)));
+    await page.tap('#tbBack'); await must(page, () => visible(page, '#hello'));
+  },
+
+  // Di situs untuk komputer ia menemani form masuk di kirinya. Di aplikasi Windows tidak ada: di sana formnya dialog kecil
+  async 'sambutan: di komputer, di samping formnya'(ctx) {
+    const asked = [], listen = async (pg) => { pg.on('request', (r) => { if (/sambut-/.test(r.url())) asked.push(r.url()); }); };
+    const { page } = await openGoogle(ctx, { before: listen }); await must(page, () => visible(page, '#authGoogle'));
+    const seen = async (pg, l) => (await Promise.all(l.map((x) => pg.isVisible(x)))).join();
+    const look = ['.hello-pics', '.hello-lines', '#authOther', '#authById', '.hello-do', '#titlebar', '.auth-tabs', '#authSub'];
+    expect(await seen(page, look) === 'true,true,true,true,false,false,false,false', 'situs di komputer: ' + await seen(page, look));
+    await must(page, async () => new Set(asked).size === 3, 5000, 'tiga gambar');
+    // gambarnya di kiri, formnya di kanan, dan tidak ada yang bertumpuk atau keluar; di jendela yang sempit atau pendek hanya formnya
+    for (const [width, height] of [[1440, 900], [1920, 950], [2560, 1300], [1366, 650], [1024, 600], [960, 620], [940, 700], [700, 620], [1200, 460]]) for (const reg of [false, true]) {
+      const what = width + 'x' + height + (reg ? ', daftar: ' : ', masuk: ');
+      await page.setViewportSize({ width, height });
+      if (((await page.textContent('#authTitle')) === 'Buat akun FarGrip') !== reg) await page.click('#authOtherGo');
+      const v = await page.evaluate(() => { const r = (q) => { const e = document.querySelector(q), b = e.getBoundingClientRect(); return e.checkVisibility({ visibilityProperty: true }) && b.width ? [b.left, b.top, b.right, b.bottom].map(Math.round) : null; };
+        const m = document.querySelector('#authModal'); return { pic: r('.hello-pics'), text: r('.hello-lines'), dots: r('.hello-dots'), form: r('#authForm'), title: r('#authTitle'), wide: document.documentElement.scrollWidth > innerWidth || m.scrollWidth > m.clientWidth, over: m.scrollHeight > m.clientHeight }; });
+      const side = width >= 960 && height >= 480;
+      expect(!!v.pic === side && !v.wide && v.title[1] >= 0 && v.form[2] <= width && v.form[2] - v.form[0] >= Math.min(396, width - 32), what + JSON.stringify(v));
+      if (side) expect(v.pic[0] === 0 && v.pic[1] === 0 && v.pic[2] < v.form[0] && v.pic[3] > height * 0.55 && v.text[2] <= v.pic[2] + 1 && v.dots[3] <= height, what + JSON.stringify(v));
+      if (!v.over) expect(Math.abs((v.title[1]) - (height - v.form[3])) < 90, what + 'formnya tidak di tengah: ' + JSON.stringify(v));
+    }
+    await page.setViewportSize({ width: 1440, height: 900 }); if ((await page.textContent('#authTitle')) !== 'Masuk ke FarGrip') await page.click('#authOtherGo');
+    for (const theme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: theme }); await waitFor(page, () => page.evaluate((x) => document.documentElement.dataset.theme === x && !document.documentElement.classList.contains('theme-swap'), theme));
+      for (const q of ['#hello', '#authModal']) { const bad = await contrastIssues(page, q, 4.5); expect(!bad.length, 'kontras ' + q + ' ' + theme + ': ' + JSON.stringify(bad).slice(0, 300)); }
+    }
+    // kolom emailnya langsung terpilih, dan tetap terpilih selagi gambarnya digeser dengan mouse
+    await page.reload(); await must(page, () => visible(page, '#authGoogle')); await must(page, () => page.evaluate(() => document.activeElement.id === 'authEmail'), 3000, 'kolom email');
+    const drag = async (dx) => { const r = await page.locator('.hello-pics').boundingBox(), x = r.x + r.width / 2, y = r.y + r.height / 2; await page.mouse.move(x - dx / 2, y); await page.mouse.down(); await page.mouse.move(x + dx / 2, y, { steps: 6 }); await page.mouse.up(); };
+    await must(page, async () => (await slide(page)) === 'di mana pun'); await drag(-420); await must(page, async () => (await slide(page)) === 'kapan pun', 3000, 'digeser dengan mouse');
+    expect(await page.evaluate(() => document.activeElement.id) === 'authEmail', 'menggeser gambar melepas kolom yang sedang diketik');
+    // lupa password dan kembali tanpa tab; tanpa akun ke Mulai Sesi, dan dari sana kembali ke form dengan gambarnya
+    await page.click('#authForgot'); expect((await page.textContent('#authTitle')) === 'Lupa password' && await seen(page, ['.hello-pics', '#authBack', '#authOther', '#authById']) === 'true,true,false,false', 'lupa password');
+    await page.click('#authBack'); expect((await page.textContent('#authTitle')) === 'Masuk ke FarGrip', 'Kembali');
+    await page.click('#authById'); await must(page, () => visible(page, '#vStart'));
+    expect(await seen(page, ['#hello', '#authModal', '#titlebar']) === 'false,false,true' && await page.evaluate(() => document.activeElement.id) === 'stTarget', 'Mulai Sesi tanpa akun');
+    await page.click('#sideAcct'); await must(page, () => visible(page, '#authModal')); expect(await seen(page, ['.hello-pics', '#titlebar']) === 'true,false', 'form yang dibuka lagi');
+    // masuk menutup semuanya, dan keluar membukanya lagi
+    await page.fill('#authEmail', 'gilang@contoh.id'); await page.fill('#authPw', 'password-akun-uji'); await page.click('#authGo'); await gList(page);
+    expect(await seen(page, ['#hello', '#authModal', '#titlebar']) === 'false,false,true', 'dasbor sesudah masuk');
+    await page.click('#sideAcct'); await page.click('#acctLogout'); await must(page, () => visible(page, '#authModal')); expect(await seen(page, ['.hello-pics', '#authById']) === 'true,true', 'sesudah keluar');
+
+    const before = asked.length, st = baseState(); st.acct = { loggedIn: false, email: '' };
+    const app = (await ctx.open(st, listen)).page; await app.click('#sideAcct'); await must(app, () => visible(app, '#authModal'));
+    expect(await seen(app, ['#hello', '#tbBack', '#authOther', '#authNoAcct', '.auth-tabs', '#authSub']) === 'false,false,false,false,true,true', 'aplikasi Windows: ' + await seen(app, ['#hello', '#tbBack', '#authOther', '#authNoAcct', '.auth-tabs', '#authSub']));
+    await app.waitForTimeout(300); expect(asked.length === before, 'aplikasi Windows mengunduh gambarnya: ' + asked.slice(before).join());
+    const seenHp = [], hp = (await openGoogle(onPhone(ctx), { before: async (pg) => { pg.on('request', (r) => { if (/sambut-/.test(r.url())) seenHp.push(r.url()); }); } })).page; await must(hp, async () => new Set(seenHp).size === 3, 5000, 'tiga gambar di HP');
+    await must(hp, () => hp.evaluate(() => [...document.querySelectorAll('.hello-pics img')].every((i) => i.complete && i.naturalWidth > 1000)));
+  },
+
+  async 'sambutan: tombol Kembali di aplikasi Android'(ctx) {
+    const guest = await openTouch(ctx, { droid: true, account: false }), page = guest.page, back = () => page.evaluate(() => bdBack());
+    await must(page, () => visible(page, '#hello')); expect(await back() === false, 'Kembali di layar sambutan tidak menutup aplikasinya');
+    // menunya ada di Mulai Sesi: Kembali menutup menu itu dulu, lalu kembali ke layar sambutan
+    await page.tap('#helloId'); await must(page, () => visible(page, '#vStart')); await page.tap('#mainMenuBtn');
+    expect(await back() === true && !(await visible(page, '#mainMenu')) && !(await visible(page, '#hello')), 'Kembali tidak menutup menu'); expect(await back() === true && await visible(page, '#hello'), 'Kembali dari Mulai Sesi');
+    const seen = (x) => page.evaluate((q) => document.querySelector(q).checkVisibility({ visibilityProperty: true }), x); // yang di belakang layar sambutan tetap punya ukuran
+    for (const [b, sel] of [['#helloIn', '#authModal'], ['#helloUp', '#authPw2'], ['#helloId', '#vStart']]) {
+      await page.tap(b); await must(page, () => seen(sel));
+      expect(await back() === true && await seen('#hello') && !(await seen(sel)) && await back() === false, 'Kembali sesudah ' + b);
+    }
+    expect(await page.evaluate(() => history.length) === 2 || await page.evaluate(() => history.state) === null, 'riwayat halaman dipakai di aplikasi');
+    // yang sudah masuk: password baru lewat email ditutup ke dasbornya, dan Kembali di dasbor tidak membuka layar sambutan
+    const mine = await openTouch(ctx, { droid: true }), p = mine.page; await must(p, async () => (await p.$$('#devList .dev-item')).length === 1);
+    await p.tap('#sideAcct'); await p.tap('#acctPwBtn'); await p.tap('#acpwForgot'); await must(p, () => visible(p, '#authModal'));
+    expect(await p.evaluate(() => bdBack()) === true && !(await visible(p, '#authModal')) && !(await visible(p, '#hello')) && await p.evaluate(() => bdBack()) === false, 'Kembali dari password baru');
+  },
+
+  // Yang dibaca mesin pencari dan browser tanpa JavaScript: isinya sudah dalam bahasa alamatnya. Pilihan yang tersimpan hanya memindahkan
+  // pembaca Indonesia dari alamat biasa, tidak pernah sebaliknya.
+  async 'situs hub: bahasa menurut alamatnya'(ctx) {
+    const st = baseState();
+    fakeSite(st);
+    const { page } = await ctx.open(st, cspWatch, 'privacy');
+    const origin = new URL(page.url()).origin, look = (p) => p.evaluate(() => ({ at: location.pathname, lang: document.documentElement.lang, h1: document.querySelector('h1').textContent, saved: localStorage.getItem('bd.lang'), shown: document.querySelector('h1').checkVisibility({ visibilityProperty: true }), on: (document.querySelector('.bahasa [aria-pressed="true"]') || { dataset: {} }).dataset.lang }));
+    const is = async (p, want, what) => { await waitFor(p, async () => JSON.stringify(await look(p).catch(() => 0)) === JSON.stringify(want)); expect(JSON.stringify(await look(p)) === JSON.stringify(want), what + ': ' + JSON.stringify(await look(p))); };
+    const plain = await ctx.browser.newContext({ javaScriptEnabled: false }), p1 = await plain.newPage();
+    try {
+      for (const p of SITE) for (const [pre, lang, menu] of [['', 'en', 'Download,Security,Help,Wake a PC'], ['/id', 'id', 'Unduh,Keamanan,Bantuan,Nyalakan PC']]) {
+        await p1.goto(origin + pre + p);
+        expect(await p1.locator('html').getAttribute('lang') === lang && (await p1.locator('.menu a').allTextContents()).join() === menu && await p1.locator('h1').isVisible(), 'tanpa JavaScript: ' + pre + p);
+        expect((await p1.locator('.layar img').evaluateAll((l) => l.filter((x) => x.checkVisibility()).map((x) => x.className.split(' ')[0]))).every((x) => x === lang), 'gambar tanpa JavaScript: ' + pre + p);
+      }
+    } finally { await plain.close(); }
+    await is(page, { at: '/privacy', lang: 'en', h1: 'Privacy', saved: null, shown: true, on: 'en' }, 'belum memilih');
+    // datang langsung ke halaman Indonesia: aplikasinya ikut berbahasa Indonesia
+    await page.goto(origin + '/id/privacy');
+    await is(page, { at: '/id/privacy', lang: 'id', h1: 'Privasi', saved: 'id', shown: true, on: 'id' }, 'langsung ke /id/');
+    await page.goto(origin + '/terms?a=1#hukum');
+    await waitFor(page, async () => page.url() === origin + '/id/terms?a=1#hukum');
+    expect(page.url() === origin + '/id/terms?a=1#hukum', 'pilihan Indonesia di alamat biasa: ' + page.url());
+    await page.click('.bahasa [data-lang=en]');
+    await is(page, { at: '/terms', lang: 'en', h1: 'Terms of use', saved: 'en', shown: true, on: 'en' }, 'pindah ke Inggris');
+    await page.goto(origin + '/id/help');
+    await is(page, { at: '/id/help', lang: 'id', h1: 'Bantuan', saved: 'en', shown: true, on: 'id' }, 'pilihan Inggris di /id/');
+    // katalog skripnya tidak sampai: halamannya tetap utuh dan dalam bahasanya
+    st.routes['/i18n-en-situs.js'] = (req, res) => { res.writeHead(500); res.end(); };
+    await page.goto(origin + '/help');
+    await is(page, { at: '/help', lang: 'en', h1: 'Help', saved: 'en', shown: true, on: 'en' }, 'tanpa katalog');
+    expect(!(await page.evaluate(() => window.__csp)).length, 'pelanggaran CSP: ' + await page.evaluate(() => window.__csp.join()));
   },
 
   // /download membaca /dl/rilis.json tiap kali dibuka; isinya selalu jadi teks, dan semua tautannya ke /dl/ di alamat yang dibuka.
@@ -4426,7 +4940,7 @@ const SCENARIOS = {
     await page.click('#udAtas button');
     await waitFor(page, async () => (await page.textContent('h1')) === 'Unduh NamaBaru');
     v = await look();
-    expect(v.h1 === 'Unduh NamaBaru', 'judul mengikuti nama di rilis.json: ' + v.h1);
+    expect(v.h1 === 'Unduh NamaBaru' && (await page.title()) === 'Unduh NamaBaru untuk Windows dan Android', 'judul mengikuti nama di rilis.json: ' + v.h1 + ', ' + await page.title());
     expect(v.top === 'Unduh untuk Windows Versi 9.9.9, 23 Desember 2026, 34 MB Unduh versi portable (satu berkas, tanpa dipasang, 34 MB) SHA-256 installer, untuk memastikan berkasnya asli ' + H.toLowerCase(), 'isi atas: ' + v.top);
     expect(v.links.join() === '/dl/Pasang.exe,/dl/x.exe,/dl/linux', 'tautan (semua dari /dl/ alamat yang dibuka; yang di luar /dl/ tidak ada): ' + v.links.join());
     expect(v.folds.join() === 'Untuk Linux,Versi sebelumnya' && v.low.includes('Baru <b>satu</b>') && v.low.includes('Lama <img src=x>') && !v.tags, 'isi bawah: ' + JSON.stringify(v));
@@ -5107,9 +5621,9 @@ const SCENARIOS = {
     await waitFor(page, () => page.evaluate(() => S.peers.length === 0), 6000);
 
     // ubin ini digambar selagi PC-nya keluar dari akun
-    await page.click('#quick .ql-add');
+    await page.click('#quick .ql-add'); await page.click('#qlOwn');
     await page.fill('#qlName', 'Catatan'); await page.fill('#qlTarget', 'notepad');
-    await page.click('#qlForm button[type=submit]');
+    await page.click('#qoForm button[type=submit]');
     await waitFor(page, async () => !!(await page.$('#quick .ql-item')));
 
     // masuk akun lagi di sana: kembali seperti biasa
@@ -5150,7 +5664,7 @@ const SCENARIOS = {
         if (lupa) st.acct = { loggedIn: false, email: '' };
         st.routes = { '/api/local/account': (req, res, body, json) => {
           if (req.method === 'POST' && body.action === 'forgot') {
-            if (!body.code) return json({ sent: true });
+            if (!body.new) return json(resetReply(body));
             st.acct = { loggedIn: true, email: body.email, hasKey: true };
           }
           return json(st.acct);
@@ -5160,8 +5674,7 @@ const SCENARIOS = {
           await waitFor(page, () => visible(page, '#vStart'));
           await page.click('#sideAcct'); await page.click('#authForgot');
           await page.fill('#authEmail', 'gilang@contoh.id'); await page.click('#authGo');
-          await waitFor(page, () => visible(page, '#authCode'));
-          await page.fill('#authCode', '123456'); await page.fill('#authPw', 'password-baru-1'); await page.fill('#authPw2', 'password-baru-1');
+          await codeStep(page); await newPwStep(page, 'password-baru-1');
           await page.click('#authGo');
         } else {
           await waitFor(page, async () => !!(await page.$('#shell .dev-item')));
@@ -5336,7 +5849,7 @@ const SCENARIOS = {
       const st = baseState();
       st.peers = [];
       st.devices = devices;
-      st.routes = { '/api/local/account': (req, res, body, json) => json(body && body.action === 'forgot' ? { sent: true } : st.acct) };
+      st.routes = { '/api/local/account': (req, res, body, json) => json(body && body.action === 'forgot' ? resetReply(body) : st.acct) };
       const { page } = await ctx.open(st);
       const asked = [];
       page.on('dialog', (d) => { asked.push(d.message()); d.accept(); });
@@ -5353,9 +5866,9 @@ const SCENARIOS = {
         if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'pc-versi-lama.png') });
       }
       await page.click('#acpwForgot');
-      expect(!(await visible(page, '#authModal .old-pcs')), what + ': memperingatkan sebelum kodenya dikirim');
-      await page.click('#authGo');
-      await waitFor(page, () => visible(page, '#authCode'));
+      await page.click('#authGo'); await waitFor(page, () => visible(page, '#authCode'));
+      expect(!(await visible(page, '#authModal .old-pcs')), what + ': memperingatkan sebelum password barunya diminta');
+      await codeStep(page);
       await check('#authModal', 'lupa password');
       await page.click('#authModal [data-close]');
       await page.click('#mainMenuBtn'); await page.click('#mainMenu [data-go="set"]');
@@ -5385,7 +5898,7 @@ const SCENARIOS = {
     st.peers = [];
     st.devices = ['A', 'B', 'C', 'D', 'E'].map((n, i) => ({ id: '10000000' + i, name: 'PC-' + n, online: false, out: false }));
     st.devices.push({ id: '200000001', name: 'PC-GANTI', online: false, out: false, keyOld: true }, { id: '200000002', name: 'PC-KELUAR', online: false, out: true });
-    st.routes = { '/api/local/account': (req, res, body, json) => json(body && body.action === 'forgot' ? { sent: true } : st.acct) };
+    st.routes = { '/api/local/account': (req, res, body, json) => json(body && body.action === 'forgot' ? resetReply(body) : st.acct) };
     const { page } = await ctx.open(st);
     await waitFor(page, async () => (await page.$$('#devList .dev-item')).length === 7);
     await page.click('#sideAcct'); await page.click('#acctPwBtn');
@@ -5396,9 +5909,9 @@ const SCENARIOS = {
     await page.click('#sideAcct');
     await page.click('#authForgot');
     await page.fill('#authEmail', 'gilang@contoh.id');
-    expect(!(await visible(page, '#authModal .old-pcs')), 'memperingatkan sebelum kodenya dikirim');
-    await page.click('#authGo');
-    await waitFor(page, () => visible(page, '#authCode'));
+    await page.click('#authGo'); await waitFor(page, () => visible(page, '#authCode'));
+    expect(!(await visible(page, '#authModal .old-pcs')), 'memperingatkan sebelum password barunya diminta');
+    await codeStep(page);
     expect(await visible(page, '#authModal .old-pcs') && /^PC dengan versi lama bisa tidak terjangkau/.test(await page.textContent('#authModal .old-pcs')), 'lupa password tanpa akun: ' + await page.textContent('#authModal .old-pcs'));
   },
 
@@ -5946,7 +6459,7 @@ const SCENARIOS = {
       '/api/local/account/devices': (req, res, body, json) => { asked++; json(st.acct.loggedIn ? { devices: st.devices } : { devices: [], loggedIn: false }); },
       '/api/local/account': (req, res, body, json) => {
         if (req.method !== 'POST') return json(st.acct);
-        if (!body.code) return json({ sent: true });
+        if (!body.new) return json(resetReply(body));
         held = () => json(st.acct = { loggedIn: true, email: body.email, hasKey: true }); // hub belum menjawab
       },
     };
@@ -5955,8 +6468,7 @@ const SCENARIOS = {
     await waitFor(page, () => visible(page, '#vDevice'));
     // password baru sedang dibuat di sini: hub sudah mencabut token lama, tetapi jawabannya belum sampai
     await page.click('#sideAcct'); await page.click('#acctPwBtn'); await page.click('#authGo');
-    await waitFor(page, () => visible(page, '#authCode'));
-    await page.fill('#authCode', '123456'); await page.fill('#authPw', 'password-baru-1'); await page.fill('#authPw2', 'password-baru-1');
+    await codeStep(page); await newPwStep(page, 'password-baru-1');
     await page.click('#authGo');
     await waitFor(page, () => !!held);
     st.acct = out;
@@ -8829,7 +9341,7 @@ const SCENARIOS = {
     let { page, H, acct } = await openGoogle(ctx, { before: bridge });
     const opened = () => page.evaluate(() => window.__droid.opened);
     const arrive = (s, twice) => page.evaluate(([x, n]) => { while (n--) { window.__droid.back = x; bdGoogle(); } }, [s, twice ? 2 : 1]);
-    await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle');
+    await page.click('#helloIn'); await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle');
     await must(page, async () => (await page.textContent('#authGCode')) === 'K7F-3QX');
     expect((await opened()).length === 1 && (await opened())[0].endsWith('/google/' + G_FLOW) && H.starts[0].app === 'droid' && H.starts[0].name === 'Pixel 8', JSON.stringify([await opened(), H.starts]));
     await page.click('#authGo'); await must(page, async () => (await opened()).length === 2);
@@ -8840,22 +9352,22 @@ const SCENARIOS = {
     expect((await acct()).token === 'gtok-web' && await page.evaluate(() => !!localStorage.getItem('bd.webacct')), 'tidak masuk, atau harus masuk lagi tiap dibuka');
     // aplikasinya ditutup HP selagi browsernya di depan
     ({ page, H, acct } = await openGoogle(ctx, { before: bridge }));
-    await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle'); await must(page, () => visible(page, '#authGCode'));
+    await page.click('#helloIn'); await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle'); await must(page, () => visible(page, '#authGCode'));
     await page.evaluate((x) => localStorage.setItem('uji-kembali', x), G_FLOW + '/' + G_TICKET); await page.reload();
     await gList(page);
     // ditutup selagi hub ditanya: dilanjutkan begitu dibuka lagi. Tautannya yang datang dua kali tidak membuang masuknya
     ({ page, H, acct } = await openGoogle(ctx, { before: bridge }));
-    await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle'); await must(page, () => visible(page, '#authGCode'));
+    await page.click('#helloIn'); await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle'); await must(page, () => visible(page, '#authGCode'));
     H.mute = true; await arrive(G_FLOW + '/' + G_TICKET); await must(page, async () => H.finishes.length === 1);
     H.mute = false; await page.reload(); await gList(page);
     ({ page, H, acct } = await openGoogle(ctx, { before: bridge }));
-    await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle'); await must(page, () => visible(page, '#authGCode'));
+    await page.click('#helloIn'); await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle'); await must(page, () => visible(page, '#authGCode'));
     await arrive(G_FLOW + '/' + G_TICKET, true); await gList(page); await arrive(G_FLOW + '/' + G_TICKET); await page.waitForTimeout(200);
     expect(H.finishes.length === 1 && (await acct()).token === 'gtok-web' && !(await visible(page, '#authModal')), 'tautan yang sama dipakai dua kali: ' + H.finishes.length);
     // ditinggalkan: membuka browsernya lagi sesudah 10 menit, atau menunggu setengah jam, mengatakan bahwa permintaannya berakhir
     for (const late of [11, 31]) {
       ({ page, H, acct } = await openGoogle(ctx, { before: bridge }));
-      await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle'); await must(page, () => visible(page, '#authGCode'));
+      await page.click('#helloIn'); await must(page, () => visible(page, '#authGoogle')); await page.click('#authGoogle'); await must(page, () => visible(page, '#authGCode'));
       await page.evaluate((m) => { window.__skew = m * 60000; }, late);
       if (late === 11) { await page.waitForTimeout(1200); expect(await visible(page, '#authGCode'), 'berhenti menunggu selagi orangnya bisa sedang menyetujui'); await page.click('#authGo'); }
       await must(page, async () => /kedaluwarsa/.test(await page.textContent('#authErr')) && await visible(page, '#authEmail'));
@@ -8865,9 +9377,14 @@ const SCENARIOS = {
     await page.click('#authGoogle'); await must(page, () => visible(page, '#authGCode'));
     await page.evaluate(() => document.querySelector('#sideAcct').click()); await page.waitForTimeout(1300);
     expect(await visible(page, '#authEmail') && !(await visible(page, '#authGCode')), 'form masuknya berganti sendiri');
+    // tombol Kembali HP: dari menunggu Google ke formnya, lalu ke layar sambutan, lalu ke latar belakang
+    await page.click('#authGoogle'); await must(page, () => visible(page, '#authGCode'));
+    const back = () => page.evaluate(() => bdBack());
+    expect(await back() === true && await visible(page, '#authEmail') && !(await visible(page, '#authGCode')), 'Kembali selagi menunggu Google');
+    expect(await back() === true && await visible(page, '#hello') && !(await visible(page, '#authModal')) && await back() === false, 'Kembali dari form masuk');
     // APK lama belum bisa menerima kembalinya: tombolnya tidak ditawarkan
     ({ page } = await openGoogle(ctx, { before: async (pg) => { await bridge(pg); await pg.addInitScript(() => { delete window.FarGripAndroid.browse; delete window.FarGripAndroid.google; }); } }));
-    await must(page, () => visible(page, '#authEmail')); await page.waitForTimeout(200);
+    await page.click('#helloIn'); await must(page, () => visible(page, '#authEmail')); await page.waitForTimeout(200);
     expect(!(await visible(page, '#authG')), 'tombolnya tampil di APK lama');
   },
 
@@ -10352,8 +10869,11 @@ const SCENARIOS = {
         __key('keydown', 'ControlLeft'); __key('keydown', 'KeyV');
         if (what === 'file') __pasteFiles([['a.pdf', 'application/pdf', 10]]); else __paste(window.__png);
       }, what);
+      // isi clipboard ditunggu dulu, baru Ctrl+V-nya dilepas dan sebabnya disebut (clip.js)
+      const plain = () => page.evaluate(() => window.__pcs[0].dcs.input.sent.some((m) => m[1] === 'KeyV' && m[2] === 1) && !S.pasteWait);
+      await waitFor(page, async () => (await toast()).includes(what + ' belum bisa ditempel') && await plain());
       expect((await toast()).includes(what + ' belum bisa ditempel') && !/versi lama|update/.test(await toast()), 'tempel ' + what + ': ' + await toast());
-      expect((await begins()).length === n && await page.evaluate(() => window.__pcs[0].dcs.input.sent.some((m) => m[1] === 'KeyV' && m[2] === 1) && !S.pasteWait), 'tempel ' + what + ': harus Ctrl+V biasa');
+      expect((await begins()).length === n && await plain(), 'tempel ' + what + ': harus Ctrl+V biasa');
       await page.evaluate(() => { __key('keyup', 'KeyV'); __key('keyup', 'ControlLeft'); });
     }
     // host SYSTEM versi lama: file-nya diterima seperti dulu
@@ -10799,6 +11319,149 @@ const SCENARIOS = {
     await waitFor(page, async () => (await page.evaluate(() => window.__pcs[0].dcs.ctrl.sent)).some((m) => m.t === 'power'));
     expect(!dialogs.length, 'peringatan muncul padahal layar kunci terjangkau: ' + JSON.stringify(dialogs));
     expect((await page.evaluate(() => window.__pcs[0].dcs.ctrl.sent)).some((m) => m.t === 'power' && m.action === 'lock'), 'tidak dikunci');
+  },
+
+  // Permintaan pemilik 31 Desember 2026: Tambah di Peluncur Cepat menampilkan aplikasi di PC itu untuk dicentang
+  async 'peluncur cepat: memilih dari aplikasi di PC itu'(ctx) {
+    const { page, names, say, add, ready } = await openApps(ctx);
+    await page.evaluate(() => { window.__appsHold = new Promise((ok) => { window.__appsFree = ok; }); });
+    await add();
+    await waitFor(page, async () => (await page.evaluate(() => document.activeElement.id)) === 'qlFind');
+    expect((await page.textContent('#qlModal h2')) === 'Pilih aplikasi untuk Peluncur Cepat' && await page.isDisabled('#qlGo') && (await say()) === 'Mengambil daftar aplikasi dari PC-KANTOR…', 'dialognya: ' + await say());
+    await page.keyboard.type('exc'); await page.keyboard.press('Enter'); // selagi daftarnya dimuat: dipakai begitu daftarnya datang
+    await page.evaluate(() => window.__appsFree());
+    await ready();
+    expect((await names()) === 'Excel' && await visible(page, '#qlModal'), 'diketik selagi dimuat: ' + await names());
+    await page.fill('#qlFind', '');
+    expect((await names()) === 'access,Excel,Google Chrome,Notepad' && (await page.textContent('#qlCount')) === '4 aplikasi bisa ditambahkan' && !(await say()), 'daftarnya: ' + await names() + ' / ' + await say());
+    expect((await page.evaluate(() => window.__asked.join())) === 'apps', 'yang diminta: ' + await page.evaluate(() => window.__asked.join()));
+    await waitFor(page, () => page.$$eval('#qlList img', (l) => l.length === 3 && l.every((x) => x.complete && x.naturalWidth === 48)));
+    expect((await page.$$('#qlList .ql-ic svg')).length === 1, 'Excel tanpa ikon tidak memakai gambar pengganti');
+    if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'pilih-aplikasi.png') });
+
+    // mencari, dan Enter mencentang satu-satunya yang cocok tanpa menutup dialognya
+    await page.fill('#qlFind', 'CHR');
+    expect((await names()) === 'Google Chrome', 'mencari CHR: ' + await names());
+    await page.press('#qlFind', 'Enter');
+    expect(await visible(page, '#qlModal') && await page.isChecked('#qlList .ql-row:not([hidden]) input') && !(await page.isDisabled('#qlGo')), 'Enter di kolom cari');
+    await page.keyboard.press('Control+A'); await page.keyboard.type('exc'); await page.keyboard.press('Enter'); // kursornya masih di kolom cari
+    expect(await visible(page, '#qlModal') && (await names()) === 'Excel' && await page.isChecked('#qlList .ql-row:has-text("Excel") input'), 'mencari yang kedua sesudah Enter: ' + await names());
+    await page.keyboard.press('Enter'); // Enter sekali lagi membatalkannya
+    await page.fill('#qlFind', 'tidak ada ini');
+    expect((await names()) === '' && (await say()) === 'Tidak ada aplikasi yang cocok dengan "tidak ada ini"', 'tanpa hasil: ' + await say());
+    await page.press('#qlFind', 'Enter');
+    await page.fill('#qlFind', '');
+    await page.click('#qlList .ql-row:has-text("access")');
+    await page.click('#qlList .ql-row:has-text("Notepad")'); await page.click('#qlList .ql-row:has-text("Notepad")'); // batal dipilih
+    if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'aplikasi-dipilih.png') });
+    await page.click('#qlGo');
+    const tiles = () => page.$$eval('#quick .ql-item', (l) => l.map((x) => x.querySelector('.ql-nm').textContent + (x.querySelector('.ql-ic img') ? '*' : '')).join());
+    expect(!(await visible(page, '#qlModal')) && (await tiles()) === 'access*,Google Chrome*', 'yang ditambahkan: ' + await tiles());
+    const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('bd.devices'))[0].quick.map((q) => Object.keys(q).join() + ' ' + q.target));
+    expect(kept.length === 2 && kept.every((x) => x.startsWith('name,target,icon shell:AppsFolder')), 'yang disimpan: ' + JSON.stringify(kept));
+    if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'peluncur-berikon.png') });
+
+    // ubinnya membuka aplikasi itu, dan yang sudah ada tidak ditawarkan lagi
+    await page.click('#quick .ql-item:has-text("Google Chrome") .ql-go');
+    const open = (await posts(page)).filter((m) => m && m.cmd === 'openSession');
+    expect(open.length === 1 && open[0].opts.launch === 'shell:AppsFolder\\Chrome', 'yang dibuka: ' + JSON.stringify(open));
+    await add();
+    await ready();
+    expect((await names()) === 'Excel,Notepad' && await page.isDisabled('#qlGo') && (await page.inputValue('#qlFind')) === '', 'dibuka lagi: ' + await names());
+    // daftar yang diperbarui selagi terbuka tidak membuang pilihannya
+    await page.click('#qlList .ql-row:has-text("Excel")');
+    await page.evaluate(async () => { window.__apps.push(['Word', 'shell:x', '']); });
+    await waitFor(page, async () => (await page.evaluate(() => window.__asked.length)) === 2);
+    await page.waitForTimeout(100);
+    expect(await page.isChecked('#qlList .ql-row:has-text("Excel") input') && !(await page.isDisabled('#qlGo')), 'pilihannya hilang');
+
+    // penyimpanan halaman ini hampir penuh: aplikasinya tetap ditambahkan, tanpa ikon
+    await page.click('#qlModal [data-close]');
+    await page.evaluate(() => { let n = 1 << 22; localStorage.setItem('penuh', ''); while (n > 64) { try { localStorage.setItem('penuh', localStorage.getItem('penuh') + 'x'.repeat(n)); } catch { n >>= 1; } } });
+    await add(); await ready();
+    await page.click('#qlList .ql-row:has-text("Notepad")'); await page.click('#qlGo');
+    expect((await tiles()) === 'access,Google Chrome,Notepad' && (await page.evaluate(() => JSON.parse(localStorage.getItem('bd.devices'))[0].quick.length)) === 3, 'penyimpanan penuh: ' + await tiles());
+    await page.evaluate(() => localStorage.removeItem('penuh'));
+    await page.click('#quick .ql-item:has-text("Notepad") .x');
+    await add(); await ready();
+
+    // yang tidak ada di daftar: diketik sendiri
+    await page.click('#qlOwn');
+    expect(!(await visible(page, '#qlModal')) && await visible(page, '#qoModal'), 'formulir ketik sendiri');
+    await page.fill('#qlName', 'Catatan'); await page.fill('#qlTarget', 'D:\\kerja');
+    await page.click('#qoForm button[type=submit]');
+    expect((await tiles()) === 'access,Google Chrome,Catatan', 'sesudah diketik sendiri: ' + await tiles());
+
+    // muat di jendela kecil dan HP, tombolnya selalu terlihat, dan kontrasnya cukup
+    await add(); await ready();
+    for (const [w, h] of [[1200, 800], [640, 480], [390, 844], [320, 568]]) {
+      await page.setViewportSize({ width: w, height: h });
+      const bad = await page.evaluate(() => {
+        const b = document.querySelector('.ql-box'), r = b.getBoundingClientRect(), g = document.querySelector('#qlGo').getBoundingClientRect(), l = document.querySelector('#qlList');
+        return [r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight ? 'dialognya keluar' : '', b.scrollWidth > b.clientWidth || l.scrollWidth > l.clientWidth ? 'melebar' : '', Math.abs(l.querySelector('.ql-row').getBoundingClientRect().right - document.querySelector('#qlFind').getBoundingClientRect().right) > 1 ? 'barisnya tidak sejajar dengan kolom cari' : '',
+          g.bottom > r.bottom || g.height < 32 ? 'tombolnya terpotong' : '', l.clientHeight < 56 ? 'daftarnya hanya ' + l.clientHeight + ' px' : ''].filter(Boolean).join(', ');
+      });
+      expect(!bad, w + ' x ' + h + ': ' + bad);
+      if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'pilih-aplikasi-' + w + '.png') });
+    }
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.click('#qlList .ql-row:has-text("Excel")');
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((x) => { document.documentElement.dataset.theme = x; }, theme);
+      const bad = await contrastIssues(page, '#qlModal', 4.5);
+      expect(!bad.length, theme + ': ' + bad.join(', '));
+      if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'pilih-aplikasi-' + theme + '.png') });
+    }
+  },
+
+  // Yang tidak berhasil selalu menyebut sebabnya, dan mengetik sendiri tetap bisa
+  async 'peluncur cepat: daftar aplikasi yang tidak datang'(ctx) {
+    const { st, page, names, say, add, ready } = await openApps(ctx);
+    const again = async () => { await page.click('#qlModal [data-close]'); await add(); };
+    const deny = async (why, want) => {
+      await page.evaluate((x) => { window.__appsDeny = x; }, why);
+      if (await visible(page, '#qlModal')) await again(); else await add();
+      await waitFor(page, async () => (await say()) === want);
+      expect((await say()) === want && await visible(page, '#qlOwn') && await page.isDisabled('#qlGo'), why + ': ' + await say());
+    };
+    await deny('bad-action', 'FarGrip di PC itu masih versi lama. Perbarui di sana supaya aplikasinya bisa dipilih dari sini.');
+    await deny('need-approval', 'PC itu selalu meminta izin orang di depannya, jadi daftar aplikasinya tidak bisa dibaca dari sini.');
+    await deny('no-user', 'FarGrip belum dibuka di PC itu, atau belum ada yang login di sana, jadi daftar aplikasinya belum bisa dibaca. [Coba lagi]');
+    // jawaban yang diubah di jalan tidak dipakai; "Coba lagi" memintanya lagi
+    await page.evaluate(() => { window.__appsDeny = ''; window.__appsBreak = true; });
+    await page.click('#qlSay button');
+    await waitFor(page, async () => (await say()) === 'Daftar aplikasi dari PC-KANTOR tidak terbaca. [Coba lagi]');
+    expect((await say()) === 'Daftar aplikasi dari PC-KANTOR tidak terbaca. [Coba lagi]' && (await names()) === '', 'jawaban rusak: ' + await say());
+    await page.evaluate(() => { window.__appsBreak = false; window.__appsDeny = 'bad-password'; });
+
+    // password tersimpannya sudah diganti di sana: diminta lagi, lalu daftarnya langsung datang
+    await page.click('#qlSay button');
+    await waitFor(page, async () => (await say()) === 'Password salah, coba lagi. [Masukkan password]');
+    expect((await say()) === 'Password salah, coba lagi. [Masukkan password]', 'password lama: ' + await say());
+    await page.evaluate(() => { window.__appsDeny = ''; });
+    await again();
+    await waitFor(page, async () => (await say()) === 'Masukkan password PC itu untuk melihat aplikasinya. [Masukkan password]');
+    expect((await say()) === 'Masukkan password PC itu untuk melihat aplikasinya. [Masukkan password]', 'tanpa password: ' + await say());
+    await page.click('#qlSay button');
+    await waitFor(page, () => visible(page, '#pwModal'));
+    expect(!(await visible(page, '#qlModal')) && (await page.textContent('#pwTitle')) === 'Aplikasi di PC-KANTOR' && (await page.textContent('#pwForm .primary')) === 'Lanjut', 'dialog password: ' + await page.textContent('#pwTitle'));
+    await page.fill('#pwInput', 'rahasia-baru');
+    await page.click('#pwForm .primary');
+    await ready();
+    expect(await visible(page, '#qlModal') && (await names()) === 'access,Excel,Google Chrome,Notepad', 'sesudah password: ' + await names());
+    await page.click('#qlModal [data-close]');
+
+    // PC yang mati: daftar yang tadi masih ada selama dasbornya terbuka, dan tidak ada yang diminta
+    const n = await page.evaluate(() => window.__asked.length);
+    st.peers = [];
+    await waitFor(page, () => page.evaluate(() => S.peers.length === 0), 6000);
+    await add();
+    expect((await names()) === 'access,Excel,Google Chrome,Notepad', 'PC mati, daftar yang tadi: ' + await names());
+    await page.reload(); await settled(page);
+    await waitFor(page, () => visible(page, '#quick .ql-add'));
+    await add();
+    expect((await say()) === 'PC-KANTOR sedang offline, jadi daftar aplikasinya belum bisa diambil.', 'PC mati: ' + await say());
+    expect((await page.evaluate(() => window.__asked.length)) === 0 && n === 6, 'PC yang mati tetap ditanya, atau yang tadi: ' + n);
   },
 
   async 'kunci: menu perangkat minta konfirmasi kedua bila PC itu tanpa layanan layar kunci'(ctx) {

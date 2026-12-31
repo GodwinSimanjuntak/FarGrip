@@ -302,6 +302,7 @@ async function startSessionWindow() {
   const h = rawID(location.hash.slice(1));
   if (h) { $('#fid').value = fmtID(h); setTimeout(() => $('#fpw').focus(), 50); }
   if (!APP) document.body.classList.add('dash'); // halaman browser memakai tampilan dasbor aplikasi (terang / gelap ikut tema)
+  $('#home').hidden = APP || !LANPAGE; // di hub yang dibuka dasbornya (webhub.js): halaman ini tidak sempat berkelebat dulu
   renderRecent();
   if (APP) { // browser tidak punya token API lokal: tidak ada data PC ini / PC di jaringan untuknya
     setInterval(() => { if (!S.connected) { localQ.tick(); peersQ.tick(); } }, 3000); // yang pertama ditanyakan shell.js

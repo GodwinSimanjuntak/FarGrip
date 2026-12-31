@@ -36,6 +36,7 @@
   --d-scrim: rgba(22, 24, 29, .4);
   --d-track: rgba(22, 24, 29, .12);
   --d-spin: rgba(128, 136, 148, .4);
+  --d-langit: #98C0D9;     /* di belakang gambar layar sambutan sebelum termuat: warna tepi atas gambar pertamanya */
   --d-sh-pop: 0 12px 32px rgba(22, 24, 29, .14);
   --d-sh-modal: 0 24px 60px rgba(22, 24, 29, .24);
   --d-sh-tab: 0 1px 2px rgba(22, 24, 29, .12);
@@ -294,7 +295,8 @@ html, body { overflow-x: clip; }
 :is(.ql-item, .ql-add):hover { background: var(--bg3); }
 :is(.ql-go, .ql-add, .ql-item .x):focus-visible { outline-offset: -2px; }
 .ql-add { color: var(--ink3); }
-.ql-ic { display: grid; place-items: center; }
+.ql-ic { flex: none; display: grid; place-items: center; }
+.ql-ic img { display: block; width: 20px; height: 20px; }
 .ql-nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ql-item .x { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 6px; color: var(--ink3); opacity: 0; }
 .ql-item:is(:hover, :focus-within) .x { opacity: 1; }
@@ -445,6 +447,25 @@ select.dd:disabled { background-color: var(--bg2); border-color: var(--line2); c
 .modal-err, .modal-body .fld-err { color: var(--bad); }
 .modal-err:empty { display: none; }
 .modal-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+/* Peluncur Cepat: memilih dari aplikasi di PC itu. Tingginya tetap, jadi mencari tidak membuat dialognya melompat; bilah
+   gulirnya di tepi dialog, jadi barisnya selebar kolom carinya */
+.ql-box { height: min(600px, 100%); container-type: inline-size; }
+.ql-find { flex: none; position: relative; margin: 16px 24px 0; }
+.ql-find input { width: 100%; padding-right: 40px; }
+.ql-find input::-webkit-search-cancel-button { display: none; }
+.ql-find svg { position: absolute; right: 12px; top: 50%; margin-top: -9px; color: var(--ink3); pointer-events: none; }
+.ql-top { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 48px; padding: 8px 24px; font-size: 13.5px; color: var(--ink2); }
+.ql-top .link { margin-left: auto; font-size: inherit; }
+.ql-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 4px; padding: 0 0 16px 24px; overflow: auto; }
+.ql-row { flex: none; width: calc(100cqw - 48px); box-sizing: border-box; display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 4px 16px 4px 12px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.ql-row:hover { background: var(--bg2); }
+.ql-row:has(:checked) { border-color: var(--aksen); background: var(--aksen-bg); }
+.ql-row .ql-ic { width: 32px; height: 32px; color: var(--ink3); }
+.ql-row .ql-ic img { width: 32px; height: 32px; }
+.ql-row input { flex: none; width: 18px; height: 18px; margin: 0; padding: 0; accent-color: var(--aksen); cursor: inherit; }
+.ql-say { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 0 32px 32px; color: var(--ink2); text-align: center; }
+.ql-foot { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 16px 24px; background: var(--bg2); border-top: 1px solid var(--line); }
+.ql-foot .primary:disabled { background: var(--bg3); }
 .modal-row .link { margin-left: auto; align-self: center; } /* tautan di baris tombol (Lupa password?), di ujung kanan */
 /* memasangkan HP atau penjaga: kode QR selalu hitam di atas putih, juga di tema gelap */
 .fld > select.dd { width: 100%; max-width: none; }
@@ -502,6 +523,9 @@ a.btn { color: inherit; text-decoration: none; }
 /* masuk dengan Google: ukuran, jarak, dan logonya dari pedoman merek Google */
 .g-way { display: grid; gap: 16px; }
 #authSub, #acpwSub { overflow-wrap: anywhere; } /* alamat email yang panjang di HP */
+#authPwErr { margin-top: -10px; }
+#authNote { color: var(--ink2); }
+#authCode { height: 52px; font-size: 22px; letter-spacing: .3em; text-align: center; }
 .g-btn { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 40px; padding: 9px 12px; border: 1px solid var(--d-g-line); border-radius: 8px; background: var(--d-g-bg); color: var(--d-g-ink); font: 500 14px/20px var(--ui); }
 .g-btn:hover { background: var(--d-g-hi); }
 .g-btn:disabled { opacity: .6; }
@@ -610,27 +634,70 @@ body.web :is([data-win], .tb-sep, .nav-item[data-view="me"], #navLive, .upd-bann
 body.web:not(.droid) :is(#mainMenu [data-go="report"], #helpReport) { display: none !important; } /* dari browser belum bisa melapor */
 body.web #helpLog { display: none; }
 body.web .tb-win { padding-right: 8px; }
-/* login: halaman penuh di bawah baris atas; form di kiri, jalan tanpa akun di kanan */
-.modal.page { top: 52px; z-index: 30; place-items: start center; padding: max(24px, 11dvh) 36px 24px; background: var(--bg); overflow: auto; }
-.modal.page .modal-box { width: min(800px, 100%); display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); gap: 72px; max-height: none; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
+/* login: halaman penuh tanpa baris atas. Di PC gambar dan kalimat layar sambutannya di kiri (.hello di bawah), formnya di kanan */
+.modal.page { left: 52%; z-index: 30; place-items: start center; padding: 32px; background: var(--bg); overflow: auto; }
+.modal.page .modal-box { width: min(400px, 100%); margin-block: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-height: none; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
 .modal.page .modal-band { padding: 0; }
-.modal.page .modal-band h2 { font-size: 26px; line-height: 1.25; letter-spacing: -.015em; }
+.modal.page .modal-band h2 { font-size: 30px; line-height: 1.2; letter-spacing: -.02em; }
 .modal.page .modal-body { padding: 20px 0 0; overflow: visible; }
 .modal.page #authGo { flex: 1; }
 .modal.page .fld input { height: 44px; }
 .modal.page .modal-row { align-items: center; gap: 20px; }
 .modal.page .modal-row .primary, .modal.page .g-btn { height: 44px; }
 .modal.page #authBack { height: 44px; }
-.auth-side { align-self: start; margin-top: 53px; border-left: 1px solid var(--line); padding-left: 36px; display: grid; gap: 28px; color: var(--ink2); }
-.auth-side > div { display: grid; gap: 8px; justify-items: start; }
-.auth-side .btn { color: var(--ink); text-decoration: none; }
-/* selama halaman login tampil: bilah judul dan menunya di atas halaman itu, isi di belakangnya tidak ikut dibaca atau
-   difokus, dan tidak ada tab yang tampak aktif */
+/* selama halaman login tampil, isi di belakangnya tidak ikut dibaca atau difokus */
 body.web:has(#authModal.page:not([hidden])) .shell { z-index: 35; background: none; pointer-events: none; }
-body.web:has(#authModal.page:not([hidden])) .shell > .topbar { pointer-events: auto; }
-body.web:has(#authModal.page:not([hidden])) .shell > :not(.topbar) { visibility: hidden; }
-body.web:has(#authModal.page:not([hidden])) .nav-item.sel { color: var(--ink3); }
-body.web:has(#authModal.page:not([hidden])) .nav-item.sel::after { display: none; }
+body.web:has(#authModal.page:not([hidden])) .shell > :not(.hello) { visibility: hidden; }
+/* HP sebelum masuk akun: layar sambutan (sambut.js), lalu form masuk atau Mulai Sesi. Layar sambutan dan formnya tanpa baris atas. Di Mulai
+   Sesi baris itu dengan panah kembali dan menunya, tanpa tab dan tombol akun, yang belum ada isinya */
+.topbar .tb-back { display: none; }
+.tb-back svg { transform: rotate(180deg); }
+.hp .shell.guest :is(.index, .acct-wrap) { display: none; }
+.hp .shell.guest .tb-win { margin-left: auto; }
+.hp .shell.guest .tb-name { display: block; }
+.hp .shell.guest .tb-back { display: grid; }
+.hp .shell.guest .tb-brand { display: flex; padding-left: 0; }
+.hp .modal.page { left: 0; padding: max(24px, 11dvh) 36px 24px; }
+.hp .modal.page .modal-box { width: min(440px, 100%); margin-block: 0; } /* juga di tablet: satu kolom di tengah */
+.hp .modal.page .modal-band h2 { font-size: 26px; line-height: 1.25; letter-spacing: -.015em; }
+.hp .modal.page .modal-row .link { min-height: 44px; }
+.auth-other { color: var(--ink2); }
+.auth-other .link { min-height: 44px; padding: 0 4px; }
+#authNoAcct .link { padding: 0; }
+/* Gambarnya mengambil tinggi yang tersisa; kalimat dan tombolnya selalu utuh, dan tombolnya tetap di bawah bila hurufnya besar */
+.hello { --side: max(20px, 50% - 280px); position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; padding-right: env(safe-area-inset-right); overflow-y: auto; background: var(--bg); }
+.shell:has(#hello:not([hidden])) > :not(.hello) { visibility: hidden; }
+.hello > h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* kalimat utuhnya, untuk pembaca layar */
+.hello-show { flex: 1 0 auto; display: flex; flex-direction: column; overflow: hidden; }
+.hello-show, .hello-show * { touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.hello-pics { position: relative; isolation: isolate; flex: 1 1 0; min-height: 104px; margin-bottom: 20px; overflow: hidden; background: var(--d-langit); }
+.hello-pics img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; will-change: transform; box-shadow: 0 0 28px var(--d-scrim); }
+.hello-pics img:nth-child(1) { object-position: 0 20%; }
+.hello-pics img:nth-child(2) { object-position: 50% 12%; }
+.hello-show p { padding: 0 var(--side) 2px; font-size: clamp(26px, 7.8vw, 34px); line-height: 1.16; font-weight: 600; letter-spacing: -.022em; }
+.hello-lines { display: grid; overflow: hidden; }
+.hello-lines p { grid-area: 1 / 1; will-change: transform; }
+.hello-dots { display: flex; gap: 6px; padding: 14px var(--side) 0; }
+.hello-dots i { position: relative; width: calc(6px + 16px * var(--on, 0)); height: 6px; border-radius: 3px; background: var(--line2); overflow: hidden; }
+.hello-dots i::after { content: ""; position: absolute; inset: 0; background: var(--aksen); opacity: var(--on, 0); }
+.hello-do { position: sticky; bottom: 0; flex: none; display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 20px var(--side) max(8px, env(safe-area-inset-bottom)); background: var(--bg); }
+.shell .hello-do :is(.primary, .btn) { flex: 1 0 calc(50% - 6px); min-width: max-content; height: auto; min-height: 52px; border-color: var(--edge); font-size: 16px; } /* huruf yang besar: satu tombol per baris */
+.hello-do .link { flex: 1 0 100%; min-height: 44px; }
+:root:has(.hp #hello:not([hidden])) .toast { top: 16px; bottom: auto; } /* tidak menutupi tombolnya */
+/* di PC ia menemani form masuk di kirinya, tanpa tombolnya sendiri. Di jendela yang sempit atau pendek hanya formnya */
+body:not(.hp) .hello { --side: clamp(32px, 3.6vw, 64px); right: 48%; padding: 0 0 clamp(28px, 4.4vh, 48px); overflow: hidden; background: var(--bg2); pointer-events: auto; }
+body:not(.hp) .hello-pics { margin-bottom: clamp(24px, 4vh, 40px); }
+/* taskbar di bawah gambarnya terpotong habis, tidak menyisakan garis tipis; di gambar ketiga HP-nya tetap utuh */
+body:not(.hp) .hello-pics img:nth-child(1) { object-position: 0 10%; }
+body:not(.hp) .hello-pics img:nth-child(3) { object-position: 50% 64%; }
+@media (max-aspect-ratio: 172/100) { body:not(.hp) .hello-pics img:nth-child(3) { object-position: 50% 25%; } }
+body:not(.hp) .hello-show p { font-size: clamp(30px, 3vw, 46px); }
+body:not(.hp) .hello-dots { padding-top: 18px; }
+body:not(.hp) .hello-do { display: none; }
+@media (max-width: 959px), (max-height: 479px) {
+  body:not(.hp) .hello { display: none; }
+  .modal.page { left: 0; }
+}
 
 /* ---------- lebar jendela ---------- */
 /* tab Dikendalikan dan tombol Update tampil bersamaan: teks tombolnya disembunyikan lebih awal */
@@ -691,12 +758,23 @@ body.web:has(#authModal.page:not([hidden])) .nav-item.sel::after { display: none
   .recents { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .me-body { grid-template-columns: minmax(0, 1fr); }
   .modal.page { padding: 24px 16px; }
-  .modal.page .modal-box { width: min(440px, 100%); grid-template-columns: minmax(0, 1fr); gap: 32px; }
-  .auth-side { margin-top: 0; border-left: 0; border-top: 1px solid var(--line); padding: 24px 0 0; }
+  .hp .modal.page { padding: 40px 16px 24px; }
   body.web .tb-brand { padding: 0 4px 0 12px; }
   body.web .tb-win { padding-right: 0; }
   body.web .topbar .tb-btn { width: 44px; }
   body.web .main { padding: 20px 16px 32px; }
+}
+/* layar sambutan di HP dan tablet yang dimiringkan: gambarnya di kiri, sisanya di kanan */
+@media (orientation: landscape) {
+  .hp .hello { --side: clamp(24px, 4vw, 56px); display: grid; grid-template: 1fr repeat(4, max-content) 1fr / minmax(0, 1fr) minmax(0, 1fr); }
+  .hp .hello-show { display: contents; }
+  .hp .hello-pics { grid-area: 1 / 1 / -1 / 2; min-height: 0; margin: 0; }
+  .hp .hello-pics img:nth-child(3) { object-position: 50% 66%; }
+  .hp .hello-show p { font-size: clamp(28px, 3.4vw, 40px); }
+  .hp .hello-show > p { grid-area: 2 / 2; }
+  .hp .hello-lines { grid-area: 3 / 2; }
+  .hp .hello-dots { grid-area: 4 / 2; }
+  .hp .hello-do { grid-area: 5 / 2; }
 }
 /* situs hub di HP: tab Inggris lebih panjang daripada yang Indonesia, dan semuanya harus muat di kiri tombol akun */
 @media (max-width: 400px) {

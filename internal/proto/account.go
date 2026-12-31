@@ -16,7 +16,8 @@ type AcctRep struct {
 	Email string `json:"email"`
 	Token string `json:"token"`
 	Error string `json:"error"`
-	Why   string `json:"why"` // sebab tokennya tidak berlaku (AcctExpired, AcctEnded); hub versi lama tidak menyebutnya
+	Why   string `json:"why"`   // sebab tokennya tidak berlaku (AcctExpired, AcctEnded), atau lupa passwordnya ditolak; hub versi lama tidak menyebutnya
+	Reset string `json:"reset"` // forgot/check: tiket untuk menyimpan password barunya
 
 	Google bool `json:"google"` // me, forgot: tersambung ke Google
 	NoPw   bool `json:"noPw"`   // me: belum punya password akun

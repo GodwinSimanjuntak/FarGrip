@@ -101,7 +101,7 @@ The log says at the start whether it is on, and which redirect address it uses. 
 |---|---|
 | `-smtp`, or `BD_SMTP` in the environment | sends the code when someone forgets their password: `smtp.example.com:465\|user\|password\|FarGrip <noreply@example.com>`. An address to reply to can follow as a fifth part. Prefer the environment, because options are visible in the list of processes |
 | `-admin`, or `BD_ADMIN` | the email address of the account that may open `/admin`, with bug reports and diagnostics. Create that account with "Forgot password?": the code is written to the server's log |
-| `-site`, or `BD_SITE` in the environment | the public address of your server, needed for sign-in with Google. If apps also reach it under other addresses, such as an old one, add them after a comma |
+| `-site`, or `BD_SITE` in the environment | the public address of your server, needed for sign-in with Google and for search engines: with it the server has a `robots.txt` and a sitemap, and its pages name that address as the original. A server you built yourself without it asks search engines not to list it. If apps also reach the server under other addresses, such as an old one, add them after a comma |
 | `-relay off` | no relay |
 | `-relay-mbps 300` | the most traffic through the relay, all sessions together |
 | `-dist` | a folder with releases, offered on `/download` and to installed apps |

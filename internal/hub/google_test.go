@@ -663,6 +663,11 @@ func TestGoogleOnlyAccountProof(t *testing.T) {
 // Kode lupa password membuktikan pemegang email itu sekarang: akun Google yang lama terputus, kecuali yang baru saja dipastikan bersama
 // kode itu.
 func TestGoogleReset(t *testing.T) {
+	t.Run("sekaligus", func(t *testing.T) { googleReset(t, false) }) // aplikasi sebelum 0.3.2
+	t.Run("bertahap", func(t *testing.T) { googleReset(t, true) })
+}
+
+func googleReset(t *testing.T, steps bool) {
 	h := newGHub(t)
 	mail, msgs := fakeSMTP(t)
 	h.st.Mail = mail
@@ -672,7 +677,11 @@ func TestGoogleReset(t *testing.T) {
 		h.ok("forgot", "", map[string]string{"email": testkit.GMail})
 		m := <-msgs
 		i := strings.Index(m, "account password: ")
-		return h.ok("forgot", "", testkit.With(in, "email", testkit.GMail, "code", m[i+18:i+24], "new", auth))
+		in = testkit.With(in, "email", testkit.GMail, "code", m[i+18:i+24])
+		if steps {
+			in["reset"] = h.ok("forgot/check", "", in)["reset"].(string)
+		}
+		return h.ok("forgot", "", testkit.With(in, "new", auth))
 	}
 	old := h.signedIn(testkit.GSub, testkit.GMail)
 	out := reset(map[string]string{"id": testkit.AcctPC})

@@ -101,7 +101,7 @@ func TestFailedSaveKeepsAccount(t *testing.T) {
 				t.Fatal("HP tidak bisa dipakai sebelum diuji")
 			}
 			st.Mu.Lock()
-			st.Resets[wakerMail] = acctReset{Hash: st.codeHash(wakerMail, "123456"), Exp: st.Now().Add(15 * time.Minute).Unix()}
+			st.Resets[wakerMail] = acctReset{Code: "123456", Exp: st.Now().Add(15 * time.Minute).Unix()}
 			st.save()
 			signed := st.Devs[wakerMail][0].Net != "" && st.Devs[wakerMail][0].Sig != ""
 			st.Mu.Unlock()
@@ -247,12 +247,12 @@ func TestFailedSaveIsRetried(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(again.Users) != 1 || !again.CheckPw(mail, pw) || again.Who(tok1) != mail || again.Who(tok2) != "" || again.Owns(mail, id) || again.Resets[mail].Tries != 1 {
+	if len(again.Users) != 1 || !again.CheckPw(mail, pw) || again.Who(tok1) != mail || again.Who(tok2) != "" || again.Owns(mail, id) || len(again.Resets) != 0 {
 		t.Fatalf("sesudah hub dimulai ulang: %s", memory(t, again))
 	}
-	// berkasnya saja tidak cukup untuk memeriksa kodenya (codeHash), jadi hub yang dimulai ulang membatalkannya
+	// kodenya tidak pernah sampai ke berkas akun, jadi hub yang dimulai ulang membatalkannya
 	if _, e := again.finishReset(mail, sent, "password-lebih-kuat"); e == nil {
-		t.Fatal("kode dari email bisa dihitung dari berkas akun")
+		t.Fatal("kode dari email masih berlaku sesudah hub dimulai ulang")
 	}
 	if _, e := st.finishReset(mail, sent, "password-lebih-kuat"); e != nil {
 		t.Fatalf("kode dari email: %s", e.Msg)

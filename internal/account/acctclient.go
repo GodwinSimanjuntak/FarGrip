@@ -45,7 +45,8 @@ type acctBody struct {
 	Password acctAuth `json:"password,omitempty"`
 	New      acctAuth `json:"new,omitempty"`
 	Code     string   `json:"code,omitempty"`
-	ID       string   `json:"id,omitempty"` // PC ini, pemilik token yang diminta (forPC di accttoken.go); hub lama mengabaikannya
+	Reset    string   `json:"reset,omitempty"` // forgot: tiket dari forgot/check, pengganti kodenya
+	ID       string   `json:"id,omitempty"`    // PC ini, pemilik token yang diminta (forPC di accttoken.go); hub lama mengabaikannya
 
 	// masuk dengan Google (googleapp.go)
 	Flow   string `json:"flow,omitempty"`
@@ -162,7 +163,7 @@ func (a AcctLocal) Serve(w http.ResponseWriter, r *http.Request) {
 		common.WriteJSON(w, out)
 		return
 	}
-	var in struct{ Action, Email, Password, New, Code, ID, Kind, Name, Create, Aim, Lang string }
+	var in struct{ Action, Email, Password, New, Code, Reset, ID, Kind, Name, Create, Aim, Lang string }
 	if json.NewDecoder(io.LimitReader(r.Body, 1<<14)).Decode(&in) != nil {
 		fail(400, "Data tidak terbaca")
 		return
@@ -293,15 +294,35 @@ func (a AcctLocal) Serve(w http.ResponseWriter, r *http.Request) {
 			a.Set(proto.AcctSess{Email: cur.Email, Token: out.Token, Key: newKey})
 		}
 		common.WriteJSON(w, a.state())
-	case "forgot": // lupa password: {email} = kirim kode; {email, code, new} = password baru (lalu langsung masuk)
+	case "forgot": // lupa password: {email} = kirim kode; {email, code} = periksa kodenya; {email, reset, new} = password baru (lalu langsung masuk)
 		hub, msg := a.Hub()
 		if msg != "" {
 			fail(400, msg)
 			return
 		}
-		body := acctBody{Email: in.Email, Code: in.Code}
+		no := func(code int, out proto.AcctRep) {
+			w.WriteHeader(code)
+			common.WriteJSON(w, map[string]string{"error": out.Reason(code, "Server di alamat itu belum mendukung lupa password"), "why": out.Why})
+		}
+		if in.Code != "" && in.New == "" {
+			out, code, err := acctCall(hub, "forgot/check", acctBody{Email: in.Email, Code: in.Code}, "")
+			switch {
+			case err != nil:
+				fail(502, acctNoHub)
+			case code == http.StatusNotFound || code == http.StatusMethodNotAllowed: // hub sebelum 0.3.2: kodenya diperiksa nanti, bersama password barunya
+				common.WriteJSON(w, map[string]bool{"later": true})
+			case code != http.StatusOK:
+				no(code, out)
+			case out.Reset == "":
+				fail(502, "Jawaban server tidak sah")
+			default:
+				common.WriteJSON(w, map[string]string{"reset": out.Reset})
+			}
+			return
+		}
+		body := acctBody{Email: in.Email, Code: in.Code, Reset: in.Reset}
 		var newKey string
-		if in.Code != "" {
+		if in.Code != "" || in.Reset != "" {
 			if e := proto.AcctPwRule(in.New); e != "" {
 				fail(400, e)
 				return
@@ -319,7 +340,7 @@ func (a AcctLocal) Serve(w http.ResponseWriter, r *http.Request) {
 		case err != nil:
 			fail(502, acctNoHub)
 		case code != http.StatusOK:
-			fail(code, out.Reason(code, "Server di alamat itu belum mendukung lupa password"))
+			no(code, out)
 		case out.Token != "":
 			a.G.drop()
 			a.G.learn(out.Token, out.Google, false)

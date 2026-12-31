@@ -1026,6 +1026,7 @@ func (h *Hub) EnableReports(dir string, admins []string) error {
 			http.NotFound(w, r)
 			return
 		}
+		noindex(w)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", adminCSP)
 		w.Header().Set("Cache-Control", "no-cache")

@@ -241,8 +241,16 @@
   // bukti pengontrol yang menyambung ulang: kunci sesi lama atas konfirmasi verifikasi yang baru (backMAC di pake.go)
   const backMac = (key, conf) => toHex(hmac(key, utf8('bebasdesk-kembali-v1\n' + conf)));
 
+  // unseal membuka jawaban yang disegel dengan kunci sesi pembuktian (Sealer di wakekey.go): AES-GCM, nonce 12 byte di depannya. Gagal =
+  // bukan dari PC itu, diubah di jalan, atau halaman http biasa yang tidak punya crypto.subtle.
+  async function unseal(key, label, text) {
+    const raw = Uint8Array.from(atob(text), (c) => c.charCodeAt(0)), sub = root.crypto.subtle;
+    const k = await sub.importKey('raw', hkdf32(key, utf8(label)), 'AES-GCM', false, ['decrypt']);
+    return new Uint8Array(await sub.decrypt({ name: 'AES-GCM', iv: raw.subarray(0, 12) }, k, raw.subarray(12)));
+  }
+
   const api = {
-    client, backMac, sdpMac, sdpMacOK, fingerprint,
+    client, backMac, sdpMac, sdpMacOK, fingerprint, unseal,
     w: (mode, hostID, secret) => toHex(be32(pakeW(mode, hostID, secret))),
     _t: { sha256, hmac, hkdf32, toHex, fromHex },
   };
