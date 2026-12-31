@@ -33,9 +33,9 @@ Sessions are encrypted end to end, and the password of your PC is never sent, no
 
 ## Get FarGrip
 
-[Download it for Windows](https://fargrip.com/download) and install it on the PC you want to open. The device you control it from only needs a browser.
+[Download it for Windows](https://fargrip.com/download) and install it on the PC you want to open. The device you control it from only needs a browser. For Android phones there is also an app, still a test version. The same files are in the [latest release](https://github.com/GodwinSimanjuntak/FarGrip/releases/latest) here.
 
-The installer is not signed for Windows yet, so Windows may warn you about it. Download it only from fargrip.com.
+The installer is not signed for Windows yet, so Windows may warn you about it. Download it only from fargrip.com or from the releases of this repository.
 
 ## Build it yourself
 
