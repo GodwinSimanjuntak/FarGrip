@@ -78,10 +78,11 @@ func TestVPNHold(t *testing.T) {
 	r := newGateRig(testIfaces(), true)
 	feed(r)
 	r.want(t, "selama ditahan", direct...)
-	if len(r.after) != 1 || r.after[0] != 2*time.Second {
+	if !slices.Equal(r.after, []time.Duration{2 * time.Second, relayLater}) {
 		t.Fatalf("waktu tahan: %v", r.after)
 	}
 	r.up = true
+	r.timer[1]()
 	r.timer[0]()
 	r.local("host", "fd7a:115c:a1e0::2")
 	r.RemoteCand(candOf("host", "fd7a:115c:a1e0::9"))
@@ -90,6 +91,7 @@ func TestVPNHold(t *testing.T) {
 	// tidak ada yang tersambung: dilepas sekali, dan yang datang belakangan langsung diteruskan
 	r = newGateRig(testIfaces(), true)
 	feed(r)
+	r.timer[1]()
 	r.timer[0]()
 	r.release("lagi")
 	r.local("host", "fd7a:115c:a1e0::2")
@@ -115,6 +117,163 @@ func TestVPNHold(t *testing.T) {
 	r.local("host", "192.168.1.5")
 	r.local("host", "100.101.1.2")
 	r.want(t, "tanpa daftar kartu", ">192.168.1.5")
+}
+
+// VPN yang membawa semua lalu lintas PC ini dan menutup kartu fisiknya: kandidat di kartunya dan relay pengontrol dipakai sejak itu ketahuan.
+// Tailscale tetap ditahan, dan kabel yang masih terbuka tidak mengubah apa pun.
+func TestVPNHoldShut(t *testing.T) {
+	const srflx = webrtc.ICECandidateTypeSrflx
+	rig := func() (*gateRig, *int) {
+		r, sooner := newGateRig(testIfaces(), true), new(int)
+		r.defRoute = func() netip.Addr { return netip.MustParseAddr("10.147.17.5") } // ZeroTier, dengan internet lewat sana
+		if _, custom := r.SessionSettings(); !custom {
+			t.Fatal("sesi ini harus memakai setelan ICE sendiri")
+		}
+		r.sooner = func() { *sooner++ }
+		r.local("host", "192.168.1.5")
+		r.local("host", "100.101.1.2")
+		r.local("host", "10.147.17.5")
+		return r, sooner
+	}
+	r, sooner := rig()
+	r.Answered()
+	r.RemoteCand(candOf("relay", "203.0.113.7"))
+	r.want(t, "selama ditahan", ">192.168.1.5")
+	if !slices.Equal(r.after, []time.Duration{ShutWait, VpnHoldFor, relayLater}) {
+		t.Fatalf("waktu tahan: %v", r.after)
+	}
+	free := make(chan bool, 1)
+	go func() { free <- r.waitFree("ZeroTier") }() // soketnya di kartu itu
+	r.timer[0]()
+	r.want(t, "ditutup", ">192.168.1.5", ">10.147.17.5", "<203.0.113.7")
+	select {
+	case ok := <-free:
+		if !ok || !r.Direct("10.147.17.5") || r.Direct("100.101.1.2") || *sooner != 1 {
+			t.Errorf("soket kartunya dibuka: %v, jalur langsung lewat ZeroTier %v dan Tailscale %v, relay dipercepat %d kali", ok, r.Direct("10.147.17.5"), r.Direct("100.101.1.2"), *sooner)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("soket di kartu VPN itu masih menunggu")
+	}
+	r.public(srflx, "198.51.100.77", "10.147.17.5") // yang ditemukan sesudahnya langsung dikirim, begitu juga relay pengontrol yang terlambat
+	r.RemoteCand(candOf("relay", "203.0.113.8"))
+	r.timer[2]()
+	r.want(t, "sesudah ditutup", ">192.168.1.5", ">10.147.17.5", "<203.0.113.7", ">198.51.100.77", "<203.0.113.8")
+	r.timer[1]()
+	r.want(t, "waktu habis", ">192.168.1.5", ">10.147.17.5", "<203.0.113.7", ">198.51.100.77", "<203.0.113.8", ">100.101.1.2")
+
+	// Jalur baru: VPN itu sudah menyala di jalur sebelumnya, yang lewat kabel, jadi ditahan. Ternyata kabelnya sekarang ditutup.
+	r, _ = rig()
+	n := r.Again(testIfaces(), true)
+	n.Send, n.Add, n.Done, r.out, r.after, r.timer = r.Send, r.Add, r.Done, nil, nil, nil
+	r.VpnGate = n
+	r.local("host", "192.168.1.5")
+	r.local("host", "10.147.17.5")
+	r.Answered()
+	if !slices.Equal(r.after, []time.Duration{ShutWait, againHold}) {
+		t.Fatalf("waktu tahan di jalur baru: %v", r.after)
+	}
+	r.timer[0]()
+	r.want(t, "ditutup di jalur baru", ">192.168.1.5", ">10.147.17.5")
+	// dan VPN yang baru menyala memang tidak ditahan: tidak ada yang perlu diperiksa
+	r, _ = rig()
+	n = r.Again(testIfaces(), false)
+	n.Send, n.Add, n.Done, r.after = r.Send, r.Add, r.Done, nil
+	r.VpnGate = n
+	if r.Answered(); !slices.Equal(r.after, []time.Duration{againHold}) {
+		t.Errorf("waktu tahan VPN yang baru menyala: %v", r.after)
+	}
+
+	r, sooner = rig()
+	r.public(srflx, "36.86.1.5", "192.168.1.5") // server STUN menjawab lewat kabelnya
+	r.Answered()
+	r.timer[0]()
+	if r.want(t, "kabelnya terbuka", ">192.168.1.5", ">36.86.1.5"); *sooner != 0 || r.Direct("10.147.17.5") {
+		t.Error("kabelnya terbuka, tetapi VPN-nya tidak ditahan lagi")
+	}
+	r, sooner = rig()
+	r.Answered()
+	r.up = true
+	r.timer[0]()
+	if r.want(t, "sudah tersambung", ">192.168.1.5"); *sooner != 0 {
+		t.Error("sudah tersambung, tetapi relay dipercepat")
+	}
+}
+
+// Yang jarang berguna menyusul, supaya Chromium lebih dulu mencoba jalan langsungnya: alamat publik dan relay kedua PC ini lewat kartu yang sama,
+// dan relay pengontrolnya. Di jalur baru gambarnya jalan lewat relay selama menunggu, jadi yang pertama langsung dipakai.
+func TestVPNSpareLater(t *testing.T) {
+	const srflx, relay = webrtc.ICECandidateTypeSrflx, webrtc.ICECandidateTypeRelay
+	feed := func(r *gateRig) {
+		r.local("host", "192.168.1.5")
+		r.public(srflx, "36.86.1.5", "192.168.1.5")
+		r.public(srflx, "36.86.1.5", "192.168.1.5")
+		r.public(relay, "203.0.113.5", "192.168.1.5")
+		r.public(relay, "203.0.113.5", "192.168.1.5")
+		r.RemoteCand(candOf("srflx", "36.86.9.9"))
+		r.RemoteCand(candOf("relay", "203.0.113.7"))
+		r.RemoteCand(candOf("relay", "203.0.113.8"))
+	}
+	own := []string{">192.168.1.5", ">36.86.1.5", ">203.0.113.5", "<36.86.9.9"}
+	for name, x := range map[string]struct {
+		rig         *gateRig
+		first, rest []string
+	}{
+		"sesi baru": {newGateRig(testIfaces(), true), own, []string{">36.86.1.5", ">203.0.113.5", "<203.0.113.7", "<203.0.113.8"}},
+		"tanpa VPN": {newGateRig(testIfaces()[:1], true), own, []string{">36.86.1.5", ">203.0.113.5", "<203.0.113.7", "<203.0.113.8"}},
+		"jalur baru": {func() *gateRig {
+			r := newGateRig(testIfaces(), true)
+			n := r.Again(testIfaces(), true)
+			n.Send, n.Add, n.Done = r.Send, r.Add, r.Done
+			r.VpnGate = n
+			return r
+		}(), append(slices.Clone(own), "<203.0.113.7"), []string{">36.86.1.5", ">203.0.113.5", "<203.0.113.8"}},
+		"relay saja": {newGateRig(testIfaces(), false), append(slices.Clone(own), "<203.0.113.7", "<203.0.113.8"), []string{">36.86.1.5", ">203.0.113.5"}},
+	} {
+		feed(x.rig)
+		x.rig.want(t, name, x.first...)
+		for _, d := range x.rig.after {
+			if d != spareAfter && d != relayLater {
+				t.Errorf("%s: menunggu %v", name, x.rig.after)
+			}
+		}
+		for _, f := range x.rig.timer {
+			f()
+		}
+		x.rig.want(t, name+", sesudahnya", append(slices.Clone(x.first), x.rest...)...)
+		x.rig.up, x.rig.out = true, nil
+		feed(x.rig)
+		n := len(x.rig.out)
+		for _, f := range x.rig.timer {
+			f()
+		}
+		if len(x.rig.out) != n {
+			t.Errorf("%s: sudah tersambung, tetapi masih menyusul %v", name, x.rig.out[n:])
+		}
+	}
+	for n, ifs := range [][]NetIface{testIfaces()[:1], testIfaces()} {
+		se, custom := NewVPNGate("uji", ifs, true, nil, nil, nil).SessionSettings()
+		if custom != (n == 1) {
+			t.Errorf("%d kartu: setelan sendiri %v", len(ifs), custom)
+		}
+		pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(se)).NewPeerConnection(webrtc.Configuration{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pc.Close()
+		if _, err = pc.CreateDataChannel("x", nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = pc.CreateOffer(nil); err != nil {
+			t.Fatal(err)
+		}
+		a, err := iceAgent(pc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := inside[uint16](a, "maxBindingRequests"); err != nil || *n != pairTries {
+			t.Errorf("pasangan dianggap mati sesudah %d pemeriksaan (%v)", *n, err)
+		}
+	}
 }
 
 // VPN yang membawa semua lalu lintas PC ini: alamat publik dan relay yang ditemukan lewat kartunya ikut ditahan, yang lewat kabel tidak
@@ -313,7 +472,9 @@ func (d *dialCount) DialTCP(string, *net.TCPAddr, *net.TCPAddr) (transport.TCPCo
 // Relay TCP dibuka sekali per sambungan, bukan sekali per kartu.
 func TestVPNHoldOneTCPRelay(t *testing.T) {
 	d := &dialCount{}
-	n := cableFirst{d, newGateRig(testIfaces(), true).VpnGate}
+	now := &gateNow{}
+	now.Store(newGateRig(testIfaces(), true).VpnGate)
+	n := cableFirst{d, now}
 	hub, other := &net.TCPAddr{IP: net.IPv4(203, 0, 113, 5), Port: 3478}, &net.TCPAddr{IP: net.IPv4(203, 0, 113, 6), Port: 3478}
 	for i, r := range []*net.TCPAddr{hub, hub, other, hub} {
 		if _, err := n.DialTCP("tcp4", nil, r); (err != nil) != (i == 1 || i == 3) {

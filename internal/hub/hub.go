@@ -710,7 +710,7 @@ func (h *Hub) serveClient(w http.ResponseWriter, r *http.Request) {
 				Action: in.Action, Acct: own, Caller: common.NormID(in.Caller), ICE: h.relayICE("h-" + s.sid)})
 		case "answer", "ice", "pake-ok":
 			if cur != nil {
-				cur.host.ws.Send(proto.Msg{T: in.T, SID: cur.sid, SDP: in.SDP, Candidate: in.Candidate, Conf: in.Conf, Mac: in.Mac})
+				cur.host.ws.Send(proto.Msg{T: in.T, SID: cur.sid, SDP: in.SDP, Candidate: in.Candidate, Conf: in.Conf, Mac: in.Mac, Resume: in.Resume})
 			}
 		case "bye":
 			endCur("")

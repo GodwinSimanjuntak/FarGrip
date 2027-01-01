@@ -285,7 +285,7 @@ func TestServiceStaleStuck(t *testing.T) {
 	conf := access.AuthConf{ID: testkit.HostIDForTest, Password: "rahasia1"}
 	h := &Host{Cfg: &config.Config{ID: conf.ID, Password: conf.Password, Key: strings.Repeat("k", 32)}, Sessions: map[string]*Session{}, Asking: map[string]bool{}}
 	h.Gate = access.NewAuthGate(func() access.AuthConf { return conf }, func(ws access.Sender, m proto.Msg, ke []byte) { h.afterAuth(ws.(*proto.WsConn), m, ke) })
-	go h.runHubOnce(base+"/ws/host", false)
+	go h.runHubOnce(base+"/ws/host", false, false)
 	for i := 0; ; i++ {
 		hub.Mu.Lock()
 		on := hub.Hosts[testkit.HostIDForTest] != nil

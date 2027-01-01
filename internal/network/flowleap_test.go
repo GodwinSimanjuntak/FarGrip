@@ -2,6 +2,8 @@ package network
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -130,6 +132,45 @@ func TestFlowMemory(t *testing.T) {
 	} {
 		if got := y.p.Known(); got != y.want {
 			t.Errorf("%+v: %q, harusnya %q", y.p, got, y.want)
+		}
+	}
+}
+
+// VPN-nya berganti di tengah sesi: semuanya hilang selama satu dua detik, dan jalur yang baru lebih jauh. Yang hilang itu tidak bercerita tentang
+// jalur yang baru, jadi gambarnya tetap setajam tadi. Kalau yang baru memang sempit, turunnya tetap cepat.
+func TestFlowMoved(t *testing.T) {
+	far := func(s float64) time.Duration {
+		if s < 20 {
+			return 20 * simMs
+		}
+		return 110 * simMs
+	}
+	for _, x := range []struct {
+		down   float64
+		before int // yang diingat tentang jalur yang baru; 0 = belum pernah
+		limit  float64
+	}{{0.6, 0, 1e5}, {1.5, 0, 1e5}, {3, 0, 1e5}, {1.5, 20000, 1e5}, {1.5, 0, 2000}} {
+		for _, want := range []float64{2000, 3800, 9000} {
+			t.Run(fmt.Sprintf("mati %.1f detik, lalu %.0f kbps, gambarnya %.0f", x.down, x.limit, want), func(t *testing.T) {
+				t.Parallel()
+				n := flowNet{secs: 60, queue: 100 * simMs, want: constant(want), vbv: true, delay: far, dead: 20, deadFor: x.down, known: x.before, kbps: func(s float64) float64 {
+					if s < 20 {
+						return 1e5
+					}
+					return x.limit
+				}}
+				var log []string
+				n.log = func(s string) { log = append(log, s) }
+				r := n.run()
+				low := slices.Min(r.limits[20:40])
+				if x.limit < want*1.1 {
+					if r.limits[32] > int(x.limit) {
+						t.Errorf("jalurnya sempit, tetapi batasnya masih %d kbps\n%s", r.limits[32], strings.Join(log, "\n"))
+					}
+				} else if was := min(r.limits[19], 4000); low < was {
+					t.Errorf("batasnya jatuh dari %d ke %d kbps\n%s", was, low, strings.Join(log, "\n"))
+				}
+			})
 		}
 	}
 }

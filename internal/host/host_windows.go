@@ -68,7 +68,7 @@ type Host struct {
 	Cfg     *config.Config
 	hubURLs []string
 	ice     []webrtc.ICEServer
-	Api     *webrtc.API
+	Api     *webrtc.API // tes: jaringan tiruan untuk sesi tanpa kartu VPN; nil = setelan sesinya sendiri (sessionPC)
 	media   *mediapkg.Media
 	audio   *mediapkg.Audio
 	boot    config.Config // nilai config saat mulai: pembanding "perlu mulai ulang"
@@ -100,6 +100,7 @@ type Host struct {
 	ShowHook    atomic.Value                 // func(): jendela aplikasi ke depan
 	AcctNow     chan struct{}                // periksa token akun ke hub sekarang (acctCheckNow)
 	hubDoubt    chan struct{}                // koneksi ke hub mungkin mati: tanyakan sekarang (doubtHub)
+	hubAddrs    addrBook                     // alamat IP hub yang terakhir berhasil
 	Headless    bool                         // tanpa jendela: config.json milik aplikasi, bukan proses ini (lihat acctEdit)
 	Disk        config.ConfigDisk            // config.json seperti yang terakhir diketahui proses ini (saveCfg); dijaga h.mu
 	saveSoon    chan struct{}                // penyimpanan config.json yang gagal diteruskan sekarang (syncLoop)
@@ -144,6 +145,7 @@ type Host struct {
 func NewAPI(se webrtc.SettingEngine) (*webrtc.API, error) {
 	se.LoggerFactory = common.PionLogs()
 	se.SetICETimeouts(3*time.Second, 27*time.Second, 2*time.Second) // "disconnected" (doubtHub), "failed" 30 detik sesudah putus, dan jarak pemeriksaannya
+	se.SetSCTPRTOMax(time.Second)                                   // sesudah jalurnya putus, pesan ke pengontrol dikirim lagi tiap detik, bukan 2, 4, 8 detik kemudian
 	se.BufferFactory = network.ReportBuffer                         // laporan tentang aliran kiriman ulang
 	m := &webrtc.MediaEngine{}
 	fb := []webrtc.RTCPFeedback{{Type: "goog-remb"}, {Type: "ccm", Parameter: "fir"},
@@ -264,11 +266,7 @@ func StartHost(o *HostOptions) (*Running, error) {
 	disk.Save(cfg)
 
 	iceList := hubpkg.ParseICE(cfg.Turn)
-	api, err := NewAPI(webrtc.SettingEngine{})
-	if err != nil {
-		return nil, err
-	}
-	h := &Host{Cfg: cfg, Disk: disk, ice: toPionICE(iceList), Api: api, boot: *cfg,
+	h := &Host{Cfg: cfg, Disk: disk, ice: toPionICE(iceList), boot: *cfg,
 		Sessions: map[string]*Session{}, Asking: map[string]bool{}, ffmpegFlag: o.FFmpeg, encoderFlag: o.Encoder, noAudio: o.NoAudio,
 		relayOnly: o.RelayOnly, Priv: privacy.NewPrivOwners(privacy.WinScreen{}), AcctNow: make(chan struct{}, 1), hubDoubt: make(chan struct{}, 1), saveSoon: make(chan struct{}, 1), Headless: o.Headless, owner: owner}
 	h.Gate = access.NewAuthGate(h.AuthConf, func(ws access.Sender, m proto.Msg, ke []byte) { h.afterAuth(ws.(*proto.WsConn), m, ke) })
@@ -978,6 +976,7 @@ func (h *Host) runHubLoop() {
 		h.appHere.Store(config.AppRunning())
 		go h.watchApp()
 	}
+	var lost time.Time // koneksi yang tadinya jalan putus sejak ini
 	for {
 		// sebelum alamat dibaca, juga bila belum ada hub: kalau tetap menyala, hubWait tidak pernah menunggu dan
 		// putaran ini menghabiskan satu inti CPU
@@ -988,13 +987,19 @@ func (h *Host) runHubLoop() {
 			continue
 		}
 		way, start := routeTo(anywhere), time.Now()
-		err := h.runHubOnce(u, true)
+		err, on := h.runHubOnce(u, true, h.hurry(lost))
+		if on {
+			lost = time.Now()
+		}
 		if h.hubNow.Load() {
 			continue
 		}
 		wait := 3 * time.Second
 		if time.Since(start) > 5*time.Second { // tadinya jalan. Diacak: hub yang dimulai ulang tidak diserbu semua PC sekaligus
 			wait = time.Duration(300+rand.IntN(700)) * time.Millisecond
+		}
+		if h.hurry(lost) {
+			wait = hubAgain
 		}
 		if errors.Is(err, errHubFull) {
 			wait = time.Minute
@@ -1031,7 +1036,7 @@ func (h *Host) hubWait(d time.Duration) {
 // runLocalHub mendaftarkan PC ini ke hub lokalnya sendiri (tanpa akun, tanpa laporan status).
 func (h *Host) runLocalHub(u string) {
 	for {
-		err := h.runHubOnce(u, false)
+		err, _ := h.runHubOnce(u, false, false)
 		log.Printf("koneksi hub lokal putus: %v (coba lagi 3 detik)", err)
 		time.Sleep(3 * time.Second)
 	}
@@ -1058,11 +1063,12 @@ func (h *Host) reportStatus() {
 	}
 }
 
-// remote=true: hub publik / server akun (pakai token akun, laporkan status); false: hub lokal PC ini.
-func (h *Host) runHubOnce(u string, remote bool) error {
-	c, err := dialHub(u, func() string { return routeTo(anywhere) })
+// remote=true: hub publik / server akun (pakai token akun, laporkan status); false: hub lokal PC ini. hurry: lihat dialHub.
+// on = PC ini sempat terdaftar di sana.
+func (h *Host) runHubOnce(u string, remote, hurry bool) (err error, on bool) {
+	c, err := h.dialHub(u, func() string { return routeTo(anywhere) }, hurry)
 	if err != nil {
-		return err
+		return err, false
 	}
 	ws := proto.NewWS(c)
 	defer ws.Close()
@@ -1079,24 +1085,25 @@ func (h *Host) runHubOnce(u string, remote bool) error {
 		}
 	}
 	if err := ws.Send(reg); err != nil {
-		return err
+		return err, false
 	}
 	if remote {
 		h.HubWS.Store(ws)
 		defer h.HubWS.CompareAndSwap(ws, nil)
 		if h.hubNow.Load() { // diminta selagi menyambung (mis. tokennya ternyata dicabut): hubReconnect belum melihat ws ini
-			return errors.New("akun atau alamat hub berubah selagi menyambung")
+			return errors.New("akun atau alamat hub berubah selagi menyambung"), false
 		}
 		at := c.RemoteAddr().String()
-		go ws.Watch(func() string { return routeTo(at) }, h.hubDoubt, func() { h.hubDead(ws) })
+		go ws.Watch(func() string { return routeTo(at) }, func() bool { return h.SessionCount() > 0 }, h.hubDoubt, func() { h.hubDead(ws) })
 	}
 	for {
 		var m proto.Msg
 		if err := c.ReadJSON(&m); err != nil {
-			return err
+			return err, on
 		}
 		switch m.T {
 		case "registered":
+			on = true
 			log.Printf("terdaftar di %s sebagai %s", u, common.FormatID(m.ID))
 			if remote {
 				h.reportStatus()
@@ -1109,9 +1116,9 @@ func (h *Host) runHubOnce(u string, remote bool) error {
 			}
 		case "error":
 			if m.Reason == hubpkg.HubFull {
-				return errHubFull
+				return errHubFull, on
 			}
-			return fmt.Errorf("hub menolak: %s", m.Reason)
+			return fmt.Errorf("hub menolak: %s", m.Reason), on
 		case "connect":
 			h.handleConnect(ws, m)
 		case "pake-ok":
@@ -1131,10 +1138,8 @@ func (h *Host) runHubOnce(u string, remote bool) error {
 			if m.T == "bye" {
 				h.Gate.Drop(ws, m.SID) // client pergi sebelum verifikasi selesai (mis. password salah)
 			}
-			h.Mu.Lock()
-			s := h.Sessions[m.SID]
-			h.Mu.Unlock()
-			if s == nil || s.Sig != ws {
+			s := h.linked(ws, m.SID)
+			if s == nil {
 				continue
 			}
 			switch m.T {
@@ -1143,12 +1148,12 @@ func (h *Host) runHubOnce(u string, remote bool) error {
 			case "ice":
 				s.addICE(m.Candidate)
 			case "bye":
-				// "client-lost" = koneksi pengontrol ke hub putus tanpa pamit. Selama jalur langsung (WebRTC) masih
-				// hidup, sesi diteruskan: pamit yang sebenarnya datang lewat kanal ctrl, dan pengontrol yang benar-benar
-				// hilang terdeteksi oleh WebRTC sendiri (status failed).
+				// "client-lost" = koneksi pengontrol ke hub putus tanpa pamit. Selama jalur langsung (WebRTC) masih hidup, atau
+				// pengontrolnya masih bisa meneruskannya di jalur baru, sesinya dibiarkan: pamit yang sebenarnya datang lewat kanal
+				// ctrl, dan pengontrol yang benar-benar hilang terdeteksi oleh WebRTC sendiri (status failed).
 				if m.Reason == "client-lost" {
-					if s.Pc.ConnectionState() == webrtc.PeerConnectionStateConnected {
-						log.Printf("sesi %s: pengontrol lepas dari hub, sesi langsung tetap jalan", s.Sid[:6])
+					if s.alive() {
+						log.Printf("sesi %s: pengontrol lepas dari hub, sesi langsung dibiarkan", s.Sid[:6])
 					} else {
 						closeSoon(s, proto.ByeLost, false)
 					}
@@ -1183,7 +1188,7 @@ func (h *Host) handleConnect(ws *proto.WsConn, m proto.Msg) {
 	h.Mu.Lock()
 	used := h.Sessions[m.SID] != nil
 	h.Mu.Unlock()
-	if used || !sessionID.MatchString(m.SID) {
+	if used || h.linked(ws, m.SID) != nil || !sessionID.MatchString(m.SID) {
 		log.Printf("permintaan dari %s ditolak: ID sesinya tidak wajar", access.ConnName(m))
 		access.Reject(ws, m.SID, "bad-request")
 		return
@@ -1262,6 +1267,9 @@ func (h *Host) afterAuth(ws *proto.WsConn, m proto.Msg, ke []byte) {
 			time.Sleep(400 * time.Millisecond)
 			h.power(a)
 		}()
+		return
+	}
+	if m.Resume && h.resume(ws, m, ke) { // jaringannya yang berganti: sesinya sama, jadi tidak ada yang ditanyakan lagi
 		return
 	}
 	h.Mu.Lock()
@@ -1396,13 +1404,21 @@ type Session struct {
 	View     Viewer // sesi ini dihitung sebagai penonton media dan audio
 	keys     mediapkg.KeyGate
 	viewSlow atomic.Bool    // pengontrolnya mengabarkan tidak sanggup mengikuti gambarnya
-	Ke       []byte         // kunci sesi PAKE (nil = mode "ask" tanpa rahasia)
+	Ke       []byte         // kunci sesi PAKE (nil = mode "ask" tanpa rahasia); berganti bila sesinya diteruskan (resume)
+	sigSid   string         // nomor sesi ini di hub sekarang; "" = Sid. Berganti bersama Sig dan Ke, dijaga mu (link)
+	asked    time.Time      // jalur barunya diminta saat ini, dan belum jadi (resume); dijaga mu
+	keyed    bool           // ... dan gambar utuhnya sudah diminta (nudge)
 	Cred     proto.SessCred // dengan apa sesi ini lolos verifikasi (acctrevoke.go)
 	ssrc     uint32         // SSRC video sesi ini
 	rtx      uint32         // ... dan aliran kiriman ulangnya
 	fec      uint32         // ... dan aliran paket cadangannya (sendfec.go)
 	net      netSignal      // sinyal jaringan dari RTCP penerima
 	netOn    bool           // rateLoop sudah jalan
+	near     atomic.Bool    // jalur yang terakhir dipakai itu jalur dekat (path.Near, untuk selain rateLoop) ...
+	cable    atomic.Bool    // ... dan lewat kartu selain VPN
+	fresh    atomic.Bool    // jalurnya baru saja diganti (resume): yang diingat rateLoop tentang jalur lama tidak berlaku
+	settled  atomic.Int64   // ... dan sampai saat ini (unix nano) laporan RTCP masih bercerita tentang yang hilang bersamanya
+	look     chan struct{}  // rateLoop menilai jalurnya sekarang, tanpa menunggu detik berikutnya
 	gone     atomic.Bool    // Close sudah dipanggil: abaikan input yang masih datang sebelum koneksi benar-benar ditutup
 	why      string         // alasan Close; ditulis sebelum gone, jadi dibaca hanya setelah gone
 	noClip   atomic.Bool    // pengontrol versi lama mematikan "Sinkronkan clipboard": clipboard PC ini tidak dikirim ke sesi ini
@@ -1429,7 +1445,8 @@ func (h *Host) newSession(sig *proto.WsConn, media *mediapkg.Media, audio *media
 	if err != nil {
 		return err
 	}
-	s := &Session{H: h, Sig: sig, Media: media, audio: audio, Sid: sid, from: from, caller: caller, Pc: pc, gate: gate, Ke: ke, Cred: cred, since: time.Now()}
+	s := &Session{H: h, Sig: sig, Media: media, audio: audio, Sid: sid, from: from, caller: caller, Pc: pc, gate: gate, Ke: ke, Cred: cred, since: time.Now(),
+		look: make(chan struct{}, 1)}
 	s.Input = input.NewInput(media, s.onClipText)
 	s.Input.ViewOnly.Store(viewOnly)
 	s.Input.OnUse = func() { power.Awake.Input(sid) }
@@ -1530,7 +1547,7 @@ func (h *Host) newSession(sig *proto.WsConn, media *mediapkg.Media, audio *media
 			h.Ends().Connected(sid)
 			h.Lock.Link(sid, true)
 			s.onConnected() // jalur dicatat dulu, supaya restart untuk keyframe di bawah langsung memakai bitrate-nya
-			media.RequestKeyframe(true)
+			media.RequestKeyframe(!s.onResumed())
 			s.send(map[string]any{"t": "deaf", "on": false})
 		case webrtc.PeerConnectionStateDisconnected: // tidak ada yang datang dari pengontrolnya, tetapi gambarnya bisa masih sampai ke sana
 			s.send(map[string]any{"t": "deaf", "on": true})
@@ -1591,7 +1608,7 @@ func (h *Host) sessionPC(relay []proto.ICEServer) (*webrtc.PeerConnection, *netw
 		conf.ICETransportPolicy = webrtc.ICETransportPolicyRelay
 	}
 	gate, api := network.NewVPNGate("", network.FreshIfaces(), !h.relayOnly, nil, nil, nil), h.Api
-	if se, custom := gate.Settings(); custom { // saringan alamatnya milik satu sesi, jadi API-nya juga
+	if se, custom := gate.SessionSettings(); custom || api == nil { // saringan alamat dan prioritasnya milik satu sesi, jadi API-nya juga
 		var err error
 		if api, err = NewAPI(se); err != nil {
 			return nil, nil, err
@@ -1603,11 +1620,8 @@ func (h *Host) sessionPC(relay []proto.ICEServer) (*webrtc.PeerConnection, *netw
 
 // sendOffer mengirim offer lalu kandidat ICE lewat hub (StartOffer), dan menutup sesi yang tidak pernah tersambung dalam ConnectWait.
 func (s *Session) sendOffer() error {
-	pc, sig, sid := s.Pc, s.Sig, s.Sid
-	err := network.StartOffer(pc, s.bindGate(), func(sdp string) {
-		// MAC atas fingerprint DTLS: client tahu offer ini benar dari PC yang lolos verifikasi, bukan sisipan hub
-		sig.Send(proto.Msg{T: "offer", SID: sid, SDP: sdp, Mac: proto.SdpMAC(s.Ke, "offer", sdp)})
-	})
+	pc := s.Pc
+	err := network.StartOffer(pc, s.bindGate(s.gate), s.offerTo())
 	if err != nil {
 		if s.gone.Load() { // ditutup selagi dibuat; pengontrolnya sudah dikabari
 			return nil
@@ -1617,6 +1631,15 @@ func (s *Session) sendOffer() error {
 	}
 	s.Up.Limit(access.ConnectWait, pc.ConnectionState, func() { s.Close("timeout menyambung", true) })
 	return nil
+}
+
+// offerTo mengirim offer lewat sambungan hub yang sekarang. MAC atas fingerprint DTLS: client tahu offer ini benar dari PC yang lolos
+// verifikasi, bukan sisipan hub.
+func (s *Session) offerTo() func(sdp string) {
+	ws, sid, ke := s.link()
+	return func(sdp string) {
+		ws.Send(proto.Msg{T: "offer", SID: sid, SDP: sdp, Mac: proto.SdpMAC(ke, "offer", sdp)})
+	}
 }
 
 // sessionICE = server ICE untuk sesi baru. TURN dari Pengaturan lebih diutamakan; kalau kosong dan PC ini
@@ -1738,6 +1761,7 @@ func (s *Session) onConnected() {
 	s.mu.Unlock()
 	s.path.Reports = true // sampai terbukti sebaliknya (wire.silent)
 	s.readPath()
+	s.near.Store(s.path.Near())
 	v := &network.StreamCtl{Wire: network.NewWire(), Pace: network.NewPacer()} // gambarnya langsung tampil, sampai rateLoop menilainya
 	videoStreams.Store(s.ssrc, v)
 	network.RtxWires.Store(s.rtx, v.Wire)
@@ -1989,6 +2013,12 @@ func (s *Session) rateLoop(ctl *network.RateCtl, v *network.StreamCtl) {
 			}
 			continue
 		case now = <-t.C:
+		case <-s.look:
+			now = time.Now()
+			if d := 200*time.Millisecond - now.Sub(lastAt); d > 0 { // lajunya dihitung dari selisih waktunya
+				time.Sleep(d)
+				now = time.Now()
+			}
 		}
 		s.mu.Lock()
 		closed := s.closed
@@ -2022,6 +2052,9 @@ func (s *Session) rateLoop(ctl *network.RateCtl, v *network.StreamCtl) {
 		idle = sent < network.RateIdleKbps
 		// mode Mulus: buffer penerima mengikuti paket yang hilang dan RTT
 		loss := float64(s.net.loss.Load()) / 256
+		if now.UnixNano() < s.settled.Load() { // laporannya masih memuat yang hilang bersama jalur yang lama (resume)
+			win, loss = network.LossWindow{}, 0
+		}
 		smooth := win.Observe(now, s.net.seq.Load(), s.net.lost.Load())
 		rtt := s.pathRTT()
 		covered, hold := fec.On > 0, cover(idle)
@@ -2068,9 +2101,9 @@ func (s *Session) rateLoop(ctl *network.RateCtl, v *network.StreamCtl) {
 		}
 		loss, full := s.path.QueueLoss(ctl, rtt, sent, loss)
 		lower := ctl.CanLower(sent, s.path.Judge.Full)
-		l, r := s.path.L, s.path.R
-		if repathed, treat := s.judgePath(now, network.PathLoss(smooth, idle, ctl.Smooth && dup.On), lower); repathed {
-			ctl, flow = s.repath(ctl, flow, v, set, able, l != s.path.L || r != s.path.R, now)
+		l, r, fresh := s.path.L, s.path.R, s.fresh.Swap(false)
+		if repathed, treat := s.judgePath(now, network.PathLoss(smooth, idle, ctl.Smooth && dup.On), lower); repathed || fresh {
+			ctl, flow = s.repath(ctl, flow, v, set, able, fresh || l != s.path.L || r != s.path.R, now)
 			if treat {
 				win = network.LossWindow{} // kehilangan dari perlakuan sebelumnya bukan bukti untuk yang baru
 				if !ctl.Smooth {
@@ -2142,12 +2175,13 @@ func (s *Session) rateLoop(ctl *network.RateCtl, v *network.StreamCtl) {
 }
 
 func (s *Session) setAnswer(sdp, mac string) {
-	if s.Ke != nil && !proto.SdpMACOK(s.Ke, "answer", sdp, mac) {
+	if _, _, ke := s.link(); ke != nil && !proto.SdpMACOK(ke, "answer", sdp, mac) {
 		// fingerprint DTLS diganti di tengah jalan: ada pihak (hub) yang mencoba menyelipkan diri
 		log.Printf("sesi %s: MAC answer tidak cocok", s.Sid[:6])
 		closeSoon(s, "tampered", true)
 		return
 	}
+	s.holder().Answering(sdp)
 	if err := s.Pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: sdp}); err != nil {
 		log.Printf("answer ditolak: %s", common.LogText(err.Error())) // pion mengutip baris kandidat pengontrol apa adanya
 		closeSoon(s, "answer tidak valid", true)
@@ -2155,12 +2189,12 @@ func (s *Session) setAnswer(sdp, mac string) {
 	}
 	s.mu.Lock()
 	s.remote = true
-	q := s.queued
+	q, gate := s.queued, s.gate
 	s.queued = nil
 	s.mu.Unlock()
-	s.gate.Answered()
+	gate.Answered()
 	for _, c := range q {
-		s.gate.RemoteCand(c)
+		gate.RemoteCand(c)
 	}
 }
 
@@ -2175,8 +2209,9 @@ func (s *Session) addICE(raw json.RawMessage) {
 		s.mu.Unlock()
 		return
 	}
+	gate := s.gate
 	s.mu.Unlock()
-	s.gate.RemoteCand(c)
+	gate.RemoteCand(c)
 }
 
 // Close mengakhiri sesi; aman dipanggil dua kali. Koneksinya mulai ditutup paling lama byeFlush sejak dipanggil, apa pun yang
@@ -2248,7 +2283,10 @@ func (s *Session) Close(reason string, notify bool) {
 		},
 	}
 	if notify {
-		end.tellHub = func() { s.Sig.Send(proto.Msg{T: "bye", SID: s.Sid, Reason: reason}) }
+		end.tellHub = func() {
+			ws, sid, _ := s.link()
+			ws.Send(proto.Msg{T: "bye", SID: sid, Reason: reason})
+		}
 	}
 	if s.File != nil {
 		end.discard = func() {
@@ -2455,9 +2493,9 @@ func (h *Host) selfID() string {
 // SYSTEM tetap paling tinggi 100 (AgentPicks).
 func hostCaps() []string {
 	if config.SystemMode {
-		return []string{"secure", "early", "jam", "inputlock"}
+		return []string{"secure", "early", "jam", "inputlock", "resume"}
 	}
-	return []string{"privacy", "privkeep", "privtouch", "privown", "hostmute", "lockafter", "secure", "fetch", "clipimg", "cliptext", "dropto", "pastefiles", "fs", "laju500", "mickam", "early", "jam", "inputlock"}
+	return []string{"privacy", "privkeep", "privtouch", "privown", "hostmute", "lockafter", "secure", "fetch", "clipimg", "cliptext", "dropto", "pastefiles", "fs", "laju500", "mickam", "early", "jam", "inputlock", "resume"}
 }
 
 // clock menjawab "jam" dari pengontrol, yang dikirimnya tiap detik selagi statistiknya terbuka. Dari jawabannya ia tahu selisih kedua jam

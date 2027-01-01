@@ -484,7 +484,7 @@ function attach(ws, id, auth, base) {
       if (S.ws === ws && !S.connected) fail(REASONS.setup);
     });
   };
-  ws.onclose = () => { if (S.ws === ws && !S.connected) fail(REASONS[S.viaHub ? 'no-hub' : 'no-peer']); };
+  ws.onclose = () => { if (S.ws !== ws) return; if (S.connected) moved(); else fail(REASONS[S.viaHub ? 'no-hub' : 'no-peer']); };
 }
 
 // Tahap menyambung dan batas waktunya:
@@ -562,7 +562,7 @@ async function onSignal(m) {
       // hub kehilangan PC itu (internet PC itu ke hub sempat putus, atau akunnya baru masuk/keluar), tapi jalur
       // langsung masih hidup: sesi diteruskan. Kalau PC itu benar-benar mati, jalur langsung ikut putus dan
       // sambung ulang otomatis yang menangani.
-      if (m.reason === 'host-offline' && S.connected) { console.info('hub: PC itu lepas dari hub; sesi langsung tetap jalan'); return; } // i18n-ok: catatan konsol
+      if (m.reason === 'host-offline' && S.connected) { console.info('hub: PC itu lepas dari hub; sesi langsung tetap jalan'); hint(); return; } // i18n-ok: catatan konsol
       return hostBye(m.reason);
   }
 }
@@ -599,18 +599,54 @@ function audioBuffer() {
 
 async function addCand(pc, c) { try { await pc.addIceCandidate(c); } catch { /* abaikan */ } }
 
+// ---------- soket ke hub lewat aplikasi ----------
+// Di Windows, Chromium menahan semua permintaannya dua detik sesudah alamat PC ini berganti, juga yang ke aplikasi sendiri: ia menunggu sebelum
+// mencari proxy otomatis lagi. Selama itu gambar sebuah sesi berhenti. Aplikasinya tidak ikut menunggu (internal/host/hubdoor.go), dan
+// jembatannya tidak memakai jaringan. AppSocket dipakai seperti WebSocket; bases = alamat hub, yang lebih dulu menjawab yang dipakai (base).
+const bridged = new Map(); // yang menunggu kabar aplikasi, menurut nomornya
+const bridge = (x) => { const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 10); bridged.set(id, x); return id; };
+class AppSocket {
+  constructor(bases) {
+    this.readyState = 0; this.base = ''; this.onopen = this.onmessage = this.onclose = null;
+    this.id = bridge(this);
+    post({ cmd: 'hub', id: this.id, args: bases });
+  }
+  send(text) { if (this.readyState === 1) post({ cmd: 'hubSend', id: this.id, text }); }
+  close() { if (bridged.delete(this.id)) { this.readyState = 3; post({ cmd: 'hubClose', id: this.id }); } }
+  heard(what, data) {
+    if (what === 'open') { this.readyState = 1; this.base = data; if (this.onopen) this.onopen(); }
+    else if (what === 'message') { if (this.onmessage) this.onmessage({ data }); }
+    else if (what === 'close' && bridged.delete(this.id)) { this.readyState = 3; if (this.onclose) this.onclose(); }
+  }
+}
+window.bdHub = (id, what, data) => { const x = bridged.get(id); if (x) x.heard(what, data); };
+// askWay: pertanyaan ke jalan kabel (cableway.go), null = tidak ada. again = jaringannya berganti di tengah sesi: juga ditanyakan lewat
+// jembatan, dan yang lebih dulu dijawab yang dipakai.
+function askWay(keys, again) {
+  const web = localFetch('/api/local/jalan', { signal: AbortSignal.timeout(WAY_ASK),
+    ...(keys ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(keys) } : { cache: 'no-store' }) })
+    .then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
+  const app = again && new Promise((ok, no) => {
+    const id = bridge({ heard(_, data) { bridged.delete(id); ok(JSON.parse(data)); } });
+    post({ cmd: 'way', id, args: keys });
+    setTimeout(() => { if (bridged.delete(id)) no(); }, WAY_ASK);
+  });
+  return Promise.any(app ? [web, app] : [web]).catch(() => null);
+}
+
 // ---------- jalan kabel ----------
+const WAY_ASK = 2500; // ms: aplikasinya menjawab dalam ±1,5 detik, juga bila kabelnya ditutup
 // Semua lalu lintas PC ini lewat VPN (Proton VPN, ExpressVPN, …): Chromium hanya memakai jalan itu, jadi sesinya memutar lewat server VPN-nya.
 // Aplikasi menyediakan relay kecil di PC ini sendiri yang keluar lewat kabel atau Wi-Fi-nya (cableway.go). null = tidak perlu, tidak bisa, atau
 // bukan aplikasi. Dicari begitu mulai menyambung, supaya siap sebelum offer datang.
 // Jawaban tanpa pintu tetapi dengan nama VPN: VPN itu menutup jalan kabelnya (S.wayShut, dipakai vpnNote).
-async function findWay() {
+async function findWay(again) {
   S.wayShut = '';
   if (!APP || WEB) return null;
   // Izin mikrofon atau kamera yang tersimpan membuat Chromium memakai tiap kartu jaringan sendiri: jalan langsungnya sudah ada tanpa ini,
   // dan soket yang terikat ke sebuah kartu tidak sampai ke 127.0.0.1. Aplikasi tidak pernah menyimpan izin itu (mediaperm_windows.go).
   if (S.mediaAll = await mediaAllowed()) return null;
-  const r = await localGet('/api/local/jalan', 2500).catch(() => null), w = r && r.ok && r.body;
+  const w = await askWay(null, again);
   if (w && Array.isArray(w.ice)) return w;
   if (w && typeof w.vpn === 'string') S.wayShut = w.vpn;
   return null;
@@ -623,6 +659,8 @@ async function mediaAllowed() {
 }
 // alamat IP server relay di daftar ICE
 const relayHosts = (list) => list.flatMap((x) => x.urls).map((u) => (/^turns?:\[?([0-9a-f.:]+?)\]?:\d+(\?|$)/i.exec(u) || [])[1]).filter(Boolean);
+// STUN di server relay hub itu sendiri, menurut alamat IP-nya: sesaat sesudah VPN berganti, nama server STUN yang biasa sering belum ditemukan
+const stunOf = (list) => [...new Set(list.flatMap((x) => x.urls).map((u) => (/^turn:(\[?[0-9a-f.:]+?\]?:\d+)(\?|$)/i.exec(u) || [])[1]).filter(Boolean))].map((at) => ({ urls: ['stun:' + at] }));
 // Kandidat relay dari pintu jalan kabel: 'host' (alamat kartunya), 'srflx' (alamat publik lewat kartu itu), 'any' (pintu yang ikut rute
 // Windows), atau 'hub' (relay hub lewat kartu itu). '' = bukan dari pintunya. Chromium menyebut server asal tiap kandidat (url); tanpa itu
 // alamatnya yang dilihat: operator bisa memberi alamat publik lain untuk tiap soket, jadi yang bukan alamat relay hub dianggap 'srflx'.
@@ -678,19 +716,24 @@ function plainRetry() {
   return true;
 }
 
+// iceConf = server ICE dan aturan jalurnya: lewat jalan kabel (way) atau seperti biasa, ditambah relay hub untuk sesi ini. Relay hub yang dicapai
+// sendiri lewat VPN tidak ikut bila yang lewat pintunya ada: lebih sedikit pasangan untuk dicoba, dan yang lewat VPN tidak bisa menang dari
+// yang lewat kabel.
+function iceConf(way, hub) {
+  if (!way) return { iceServers: [...S.ice, ...hub] };
+  return { iceServers: [...way.ice, ...(way.ice.length > DOORS.indexOf('hub') ? [] : hub)], iceTransportPolicy: 'relay' };
+}
+
 async function onOffer(sdp, relay) {
   const ws = S.ws, hub = relayICE(relay);
   let way = await S.way;
-  if (way) way = await localPost('/api/local/jalan', { id: way.id, hub }).catch(() => null); // relay hub-nya juga lewat kabel
+  if (way) way = await askWay({ id: way.id, hub }); // relay hub-nya juga lewat kabel
   if (way && !Array.isArray(way.ice)) way = null;
   if (S.ws !== ws) return;
   S.cable = way || null;
   if (way) { way.hubs = relayHosts(hub); phase('ice'); }
   const early = S.early.splice(0);
-  // relay hub yang dicapai sendiri lewat VPN tidak ikut bila yang lewat pintunya ada: lebih sedikit pasangan untuk dicoba, dan yang lewat
-  // VPN tidak bisa menang dari yang lewat kabel
-  const own = way && way.ice.length > DOORS.indexOf('hub') ? [] : hub;
-  const pc = new RTCPeerConnection(way ? { iceServers: [...way.ice, ...own], iceTransportPolicy: 'relay' } : { iceServers: [...S.ice, ...hub] });
+  const pc = new RTCPeerConnection(iceConf(way, hub));
   S.pc = pc;
   pc.ontrack = (e) => {
     if (e.track.kind === 'video') {
@@ -803,105 +846,369 @@ window.addEventListener('online', () => { if (S.reconnecting && !S.opened) dialA
 // ---------------- jaringan berganti di tengah sesi ----------------
 // VPN yang dimatikan, dinyalakan, atau pindah lokasi mematikan jalur langsungnya tanpa kabar, dan browser baru menyebutnya "disconnected" ±7
 // detik kemudian. Jalurnya dianggap mati bila:
-//   - tidak ada satu byte pun yang datang selama QUIET. Browser bisa tetap menyebutnya "connected": PC itu masih menjawab pemeriksaannya dari
-//     alamat yang baru, sementara gambarnya dikirim ke alamat yang lama;
+//   - tidak ada satu byte pun yang datang, juga bukan jawaban atas pertanyaan kecil dari sini (probe). Browser bisa tetap menyebutnya
+//     "connected": PC itu masih menjawab pemeriksaannya dari alamat yang baru, sementara gambarnya dikirim ke alamat yang lama;
 //   - yang dikirim dari sini tidak sampai, sementara gambarnya terus datang: VPN yang baru menyala hanya mengubah jalan keluarnya. PC itu
 //     yang mengabarkannya ("deaf"), atau browser ("disconnected").
-// PC itu lalu diketuk lewat hub, dan sesi yang lama dibiarkan. Bila ia menjawab padahal jalurnya masih mati, sesinya pindah ke sambungan yang
-// baru (moveTo). Bila jalurnya hidup lagi, jaringannya hanya tersendat: ketukannya dibatalkan, dan tidak ada yang terlihat.
-const QUIET = 1500, QUIET_NOTE = 4000; // ms: sebelum PC itu diketuk, dan sebelum orangnya diberi tahu
+// PC itu lalu diketuk lewat hub, dan sesi yang lama dibiarkan. Bila ia menjawab padahal jalurnya masih mati, sesinya diteruskan di jalur yang
+// baru (resume), atau untuk PC versi lama pindah ke sambungan yang baru (moveTo). Bila jalurnya hidup lagi, jaringannya hanya tersendat:
+// ketukannya dibatalkan, dan tidak ada yang terlihat.
+const PULSE = 250, PULSE_SOON = 100; // ms antarpemeriksaan, dan selama jawaban PC itu ditunggu
+const ASK_MAX = 4; // pertanyaan selama satu diam
+const ASK_AT = 400, ASK_WAIT = 450; // ms tanpa data sebelum PC itu ditanya, lalu paling sedikit selama ini jawabannya ditunggu
+const HINT_FOR = 6000, HINT_ASK = 100, HINT_WAIT = 150, HINT_STILL = 250, ECHO_WAIT = 500, ECHO_EACH = 400; // ... bila ada tanda jaringannya berganti (hint)
+const QUIET = 1500, QUIET_NOTE = 4000; // ms: PC versi lama, yang tidak menjawab pertanyaannya; dan sebelum orangnya diberi tahu
 const BEATS = 10; // sesi yang belum pernah teratur mengirim data tidak bisa dinilai diam
 const KNOCK_OPEN = 4000, KNOCK_REPLY = 8000; // ms menunggu hub terbuka, lalu jawaban PC itu
 const KNOCK_MAX = 4; // per menit: ketukan yang dibatalkan dihitung PC itu sebagai password yang salah, dan sesudah lima ia menolak
 const REFUSED_FOR = 15000; // ms: ketukannya ditolak, mis. passwordnya diganti selagi sesi ini jalan. Jalur yang lama masih boleh hidup lagi
+const RESUME_WAIT = 8000, RESUME_MAX = 2; // ms sampai jalur barunya harus jalan, dan berapa kali boleh gagal sebelum sesinya dibuka ulang
+const FIRST_CAND = 150; // ms: alamat pertama PC itu biasanya datang 10 sampai 40 ms sesudah offer-nya
 // watched: sesi ini dipulihkan oleh pulse. Bukan yang disetujui tanpa password: menyambung ulang berarti bertanya lagi ke orang di sana.
 const watched = () => S.connected && !!S.pulse && S.pulse.beats >= BEATS && S.auth.mode !== 'ask';
 
 async function received(pc) {
-  let n = 0;
-  try { (await pc.getStats()).forEach((s) => { if (s.type === 'transport') n += s.bytesReceived || 0; }); } catch { /* */ }
-  return n;
+  let n = 0, rtt = 0, pair = '';
+  try {
+    const r = await pc.getStats();
+    r.forEach((s) => {
+      if (s.type !== 'transport') return;
+      n += s.bytesReceived || 0;
+      const p = r.get(pair = s.selectedCandidatePairId);
+      if (p && p.currentRoundTripTime) rtt = p.currentRoundTripTime * 1000;
+    });
+  } catch { /* */ }
+  return { n, rtt, pair };
 }
-// yang dikirim dari sini tidak sampai ke PC itu
-const unheard = (pc, p) => p.deaf || pc.connectionState === 'disconnected' || pc.connectionState === 'failed';
+// yang dikirim dari sini tidak sampai ke PC itu. Kabar PC itu bisa baru tiba sesudah jalurnya hidup lagi, tepat sebelum pencabutannya
+const unheard = (pc, p) => (p.deaf && Date.now() - p.deaf > 200) || pc.connectionState === 'disconnected' || pc.connectionState === 'failed';
+// tanda dari luar bahwa jaringan salah satu ujungnya baru berganti: PC itu mendaftar lagi ke hub, koneksi kita ke hub putus, atau browsernya
+// mengabarkan jaringan lain. Sesinya belum tentu ikut mati, jadi PC itu hanya ditanya lebih cepat. here = jaringan di sini yang berganti: gambarnya
+// bisa masih datang lewat jalan yang lama sementara tidak satu pun yang dikirim dari sini sampai, jadi jawabannya sendiri yang ditunggu.
+function hint(here) {
+  const p = S.pulse;
+  if (!p || !S.connected) return;
+  p.hint = Date.now();
+  if (here) {
+    if (hostHas('jam')) {
+      p.here = p.echoAt = p.hint; p.echo = performance.now(); p.probes = 0;
+      S.hush = true; // sampai jawabannya datang
+    }
+    if (p.door && !p.door.ws) p.door.retry(); // soket yang sedang dibuka masih lewat jaringan yang lama
+  }
+  pulse();
+}
+const moved = () => hint(true);
+window.addEventListener('online', moved);
+window.bdMoved = moved; // aplikasi Windows: rute PC ini berganti (watchRoute)
+// Kabar ini juga datang bila yang berganti hanya taksiran kecepatannya. Jenis jaringannya (Wi-Fi, seluler) hanya disebut di HP
+if (navigator.connection && navigator.connection.addEventListener) {
+  let type = navigator.connection.type;
+  navigator.connection.addEventListener('change', () => { const was = type; type = navigator.connection.type; if (type !== was) moved(); });
+}
+
+// probe: pertanyaan yang selalu dijawab PC itu (host.clock). Diulang selama belum ada apa pun yang datang: satu paket yang hilang bukan jalur mati.
+function probe() {
+  const c = S.ch.ctrl;
+  if (!c || c.readyState !== 'open' || !hostHas('jam')) return false;
+  try { c.send(JSON.stringify({ t: 'jam', c: performance.now() })); } catch { return false; }
+  return true;
+}
+// ask: ditanyakan lagi bila belum dijawab, tetapi tidak terus-menerus: lihat hush
+function ask(p, now) {
+  if (!hostHas('jam')) return false;
+  if (p.probes < ASK_MAX && now - p.probed >= 1.5 * PULSE_SOON) { probe(); p.probed = now; p.probes++; }
+  return true;
+}
+// mute: jaringan di sini berganti, dan pertanyaan sesudahnya tidak dijawab. Koneksi ke hub sering putus sedikit lebih dulu daripada jalurnya, jadi
+// sesudah dijawab pun PC itu masih ditanya lagi tiap ECHO_EACH, sampai HINT_FOR sesudah tandanya.
+function mute(p, now) {
+  if (now - p.here > HINT_FOR) { p.echo = 0; return false; }
+  if (!p.echo) {
+    if (now - p.echoed < ECHO_EACH) return false;
+    p.echo = performance.now(); p.echoAt = now; p.probes = 0;
+  }
+  return ask(p, now) && now - p.echoAt >= Math.max(ECHO_WAIT, 2 * p.rtt + 100);
+}
+// silent: jalurnya sudah diam terlalu lama (ms still)
+function silent(p, now) {
+  const still = now - p.at, soon = now - p.hint < HINT_FOR;
+  if (still < (soon ? HINT_ASK : ASK_AT)) { p.asked = 0; return false; }
+  if (soon && p.gap <= 1.5 * PULSE && still >= HINT_STILL) return true; // gambarnya tadi deras, dan berhenti persis saat jaringannya berganti
+  if (!ask(p, now)) return still >= Math.max(QUIET, 2 * p.gap);
+  p.asked = p.asked || now;
+  return now - p.asked >= Math.max(soon ? HINT_WAIT : ASK_WAIT, 1.5 * p.rtt + 50) * (soon ? 1 : p.care);
+}
 async function pulse() {
   const pc = S.pc, p = S.pulse;
   if (!pc || !p || p.busy) return;
   p.busy = true;
-  const bytes = await received(pc);
+  const { n: bytes, rtt, pair } = await received(pc);
   p.busy = false;
   if (S.pulse !== p) return;
   const now = Date.now(), slept = now - p.seen > 5000; // perangkat ini baru bangun: diamnya dihitung dari sekarang
   p.seen = now;
+  if (rtt) p.rtt = rtt;
   if (bytes > p.bytes) {
-    if (!p.since) p.gap = Math.max(p.gap * 0.9, Math.min(now - p.at, QUIET)); // jarak yang biasa: layar yang diam bisa hanya mengirim sedetik sekali
-    p.bytes = bytes; p.at = S.aliveAt = now; p.beats++;
-  } else if (slept) p.at = Math.max(p.at, now - 2 * p.gap - QUIET);
+    if (!p.since) p.gap = Math.max(p.gap * 0.95, Math.min(now - p.at, QUIET)); // jarak yang biasa: layar yang diam bisa hanya mengirim sedetik sekali
+    p.bytes = bytes; p.at = S.aliveAt = now; p.beats++; p.asked = 0;
+    if (!p.echo) p.probes = 0;
+  } else if (slept) { p.at = Math.max(p.at, now - ASK_AT); p.asked = 0; }
   if (!watched()) return;
-  if (!unheard(pc, p) && now - p.at < Math.max(QUIET, 2 * p.gap)) {
-    p.since = 0; p.refused = '';
-    knockStop();
-    if (p.note) { p.note = false; waitDone(); }
+  if (p.again) { // jalur barunya dipakai begitu browser memilihnya: pasangan itu sudah terbukti dua arah. Yang lama bisa masih mengirim gambar
+    if (!p.again.ready || !pair || pair === p.pair) { clearTimeout(p.soon); p.soon = setTimeout(pulse, PULSE_SOON); } else if (now === p.at) resumed(p.again);
+  } else p.pair = pair;
+  const dead = !!p.again || unheard(pc, p) || mute(p, now) || silent(p, now);
+  if (!dead) {
+    if (now === p.at && (!p.echo || now - p.echoAt < p.rtt + 150 && p.echoed > p.here)) { // datanya jalan, dan yang dikirim dari sini sampai
+      if (p.since && p.knocked) p.care = Math.min(3, p.care * 1.5); // hanya tersendat, dan PC itu sudah terlanjur diketuk: lain kali lebih sabar
+      p.since = p.knocked = 0; p.refused = '';
+      if (S.hush) unhush();
+      knockStop();
+      if (p.note) { p.note = false; waitDone(); }
+    } else if (p.asked || p.echo) { // jawabannya ditunggu. Yang terlambat, atau tepat sesudah tandanya: soket ke hub sudah dibuka, tanpa meminta apa pun
+      if (now - p.hint < PULSE || now - (p.asked || p.echoAt) >= PULSE_SOON + p.rtt) { door(p); S.hush = S.hush || now > p.at; }
+      clearTimeout(p.soon);
+      p.soon = setTimeout(pulse, PULSE_SOON);
+    }
     return;
   }
   if (turnedOff()) { endSession(REASONS['pc dimatikan']); return; }
-  p.since = p.since || (unheard(pc, p) ? now : p.at);
+  p.since = p.since || (unheard(pc, p) || p.echo ? now : p.at);
+  S.hush = true;
   const gone = now - p.since;
   if (gone >= RC_FOR) { const why = REASONS['koneksi failed']; diagEvent({ t: 'fail', reason: reasonCode(why), phase: 'putus' }); endSession(why); return; }
   if (p.refused && gone >= REFUSED_FOR) { endSession(refusedAgain(p.refused)); return; }
   if (gone >= QUIET_NOTE && !p.note) { p.note = true; waitNote(tr('Koneksi putus. Menyambung ulang…')); }
   p.knocks = p.knocks.filter((t) => now - t < 60000);
-  if (!S.knock && !p.refused && p.knocks.length < KNOCK_MAX) knock(p);
+  if (!S.knock && !p.again && !p.refused && p.knocks.length < KNOCK_MAX) knock(p);
+}
+
+// door = soket ke hub untuk ketukan berikutnya, dengan bukti kita yang sudah disiapkan. Membukanya butuh 2 sampai 4 kali bolak-balik, jadi
+// dimulai selagi belum pasti. Paket pertamanya bisa hilang selagi jaringannya berganti, dan baru dikirim lagi 1 sampai 3 detik kemudian: yang
+// belum terbuka dalam DOOR_TRIES ditutup dan dibuka lagi. Bersamaan tidak bisa: browser membuka WebSocket ke satu alamat satu per satu.
+const DOOR_TRIES = [400, 700, 1200, 2000, 4000]; // ms
+function door(p) {
+  if (p.door && !p.door.gone) return p.door;
+  const c = S.conn, d = p.door = { ws: null, base: '', gone: false, tries: 0, auth: authStart(c.id, c.password, c.acct) };
+  d.open = new Promise((ok) => {
+    d.ok = ok;
+    const add = () => {
+      if (d.gone || d.ws) return;
+      const n = d.tries++, other = n % 2 ? wayRound(S.base, c.id, !!c.base) : ''; // alamatnya di jaringan bisa ikut mati
+      const base = other || S.base, ws = d.now = new WebSocket(base + '/ws/client');
+      // jaringan di sini tidak berganti: yang lambat hanya jauh
+      const t = setTimeout(next, Math.max(DOOR_TRIES[Math.min(n, DOOR_TRIES.length - 1)], p.here && Date.now() - p.here < HINT_FOR ? 0 : 6 * p.rtt + 200));
+      function next() { clearTimeout(t); if (d.now !== ws) return; ws.onopen = ws.onclose = null; try { ws.close(); } catch { /* */ } d.now = null; add(); }
+      d.retry = next;
+      ws.onopen = () => { clearTimeout(t); dropApp(d); d.ws = ws; d.base = base; ok(d); };
+      ws.onclose = () => { clearTimeout(t); if (d.ws === ws) shutDoor(d); else if (d.now === ws) { d.now = null; setTimeout(add, 100); } }; // gagal seketika
+    };
+    add();
+    if (APP && !WEB) { // keduanya dicoba: hub yang hanya terjangkau lewat proxy Windows tetap dibuka Chromium
+      const app = d.app = new AppSocket([S.base, wayRound(S.base, c.id, !!c.base)].filter(Boolean));
+      app.onopen = () => {
+        const ws = d.now;
+        d.now = null; d.ws = app; d.base = app.base;
+        if (ws) { ws.onopen = ws.onclose = null; try { ws.close(); } catch { /* */ } }
+        ok(d);
+      };
+      app.onclose = () => { d.app = null; if (d.ws === app) shutDoor(d); };
+    }
+  });
+  return d;
+}
+function dropApp(d) { const a = d.app; d.app = null; if (a && a !== S.ws) { a.onclose = null; a.close(); } }
+function shutDoor(d) {
+  const ws = d.ws || d.now;
+  dropApp(d);
+  d.gone = true; d.now = null;
+  if (ws && ws !== S.ws) { ws.onopen = ws.onclose = ws.onmessage = null; try { ws.close(); } catch { /* */ } }
+  if (S.pulse && S.pulse.door === d) S.pulse.door = null;
+  d.ok(null);
+}
+// hush: jalurnya mati. Kanal datanya hanya boleh menitipkan satu paket sampai yang terakhir dijawab, dan yang tidak dijawab diulang browser dengan
+// jeda 0,4, 0,8, 1,6, lalu 3 detik: yang dititipkan sekarang bisa baru sampai beberapa detik sesudah gambarnya kembali. Karena itu klik dan
+// ketikan disimpan di sini (S.quiet), dan gerak mouse tidak dikirim.
+// unhush: jalurnya hidup lagi. Yang dikirim tepat sebelum jalurnya diketahui mati disalin lagi lewat kanal "move" (copyIn, yang dijalankan PC itu
+// tepat sekali), lalu yang disimpan dikirim berurutan, masing-masing didahului posisi mouse saat itu, dan terakhir posisinya sekarang. Beberapa
+// pertanyaan kecil sesudahnya membuat browser langsung mengulang yang hilang.
+function unhush() {
+  const mv = S.mv, c = S.ch.input, move = S.ch.move, kept = S.quiet.splice(0), lost = Date.now() - 300 - Math.max(0, Date.now() - S.pulse.since);
+  S.hush = false;
+  if (mv && c && c.readyState === 'open' && !S.viewOnly) {
+    const fast = move && move.readyState === 'open', now = mv.wait;
+    if (fast) {
+      mv.copy = mv.log.filter((e) => e.t >= lost).slice(-24).map((e) => ({ n: e.n, a: e.a, at: e.at, left: COPIES }));
+      copySend(mv);
+    }
+    mv.wait = null;
+    for (const [at, a] of kept) {
+      if (at) { c.send(JSON.stringify(at)); mv.last = at; }
+      putIn(a);
+    }
+    if (now) {
+      mv.wait = mv.last = now;
+      if (fast) move.send(JSON.stringify([...now, mv.acts]));
+      settleSoon(mv);
+    }
+  }
+  for (let i = 0; i < 5; i++) setTimeout(probe, 15 * i);
 }
 
 async function knock(p) {
-  const c = S.conn, k = S.knock = { ws: null, timer: 0 }, on = () => S.knock === k;
+  const k = S.knock = { ws: null, timer: 0, n: 0 }, on = () => S.knock === k, d = k.door = door(p);
   // selesai: yang berikutnya dimulai pulse sesudah ms, bila datanya masih diam
   const again = (ms) => { if (on()) { knockStop(); S.knock = k; k.timer = setTimeout(() => { if (on()) S.knock = null; }, ms); } };
-  const auth = k.auth = await authStart(c.id, c.password, c.acct);
-  if (!on()) return;
-  if (auth.err) return again(5000);
-  k.base = (p.tries = (p.tries || 0) + 1) % 2 ? S.base : wayRound(S.base, c.id, !!c.base) || S.base; // alamatnya di jaringan bisa ikut mati
-  const ws = k.ws = new WebSocket(k.base + '/ws/client');
   k.timer = setTimeout(again, KNOCK_OPEN, 0);
-  ws.onopen = () => {
-    if (!on()) return;
+  const open = await d.open;
+  if (!on()) return;
+  if (!open) return again(300);
+  const ws = k.ws = d.ws;
+  k.base = d.base; k.way = findWay(true); // VPN di sini sendiri bisa baru dinyalakan atau dimatikan: jalan kabelnya dicari lagi
+  // satu permintaan; buktinya sekali pakai
+  const ask = async (auth) => {
+    auth = await auth;
+    if (!on() || ws.readyState !== 1) return;
+    if (auth.err) return again(5000);
     clearTimeout(k.timer);
     k.timer = setTimeout(again, KNOCK_REPLY, 0);
-    p.knocks.push(k.at = Date.now());
+    k.auth = auth; p.knocked = k.at = Date.now();
+    p.knocks.push(k.at);
     ws.send(JSON.stringify(auth.msg));
   };
-  ws.onclose = () => { if (k.ws === ws) again(1000); };
+  const fresh = () => authStart(S.conn.id, S.conn.password, S.conn.acct);
+  ws.onclose = () => { if (k.ws === ws) again(300); };
   ws.onmessage = async (ev) => {
     const m = JSON.parse(ev.data);
     if (!on() || k.ws !== ws) return;
     if (m.t === 'pake') {
-      const n = await received(S.pc); // bisa baru saja hidup lagi: pulse yang membatalkan ketukannya
-      if (on() && k.ws === ws && (n <= p.bytes || unheard(S.pc, p))) moveTo(k, m);
+      const { n } = await received(S.pc); // bisa baru saja hidup lagi: pulse yang membatalkan ketukannya
+      if (!on() || k.ws !== ws || (n > p.bytes && !p.echo && !unheard(S.pc, p))) return;
+      p.knocks = p.knocks.filter((t) => t !== k.at); // dijawab dengan benar, jadi tidak dihitung salah
+      if (hostHas('resume') && S.ke && p.failed < RESUME_MAX) resume(k, m); else moveTo(k, m);
     } else if (m.t === 'bye' || m.t === 'error' || m.t === 'reject') {
       if (!RC_REASONS.has(m.reason)) { p.refused = m.reason || 'bad-request'; knockStop(); return; }
       if (m.reason !== 'rate-limit') p.knocks = p.knocks.filter((t) => t !== k.at); // tidak sampai ke PC itu, jadi tidak dihitungnya
-      again(m.reason === 'host-offline' ? 300 : RC_PAUSE); // host-offline: PC itu baru saja terdaftar lagi
+      if (m.reason === 'rate-limit' || ++k.n > 12) return again(RC_PAUSE); // hub menerima 20 permintaan semenit
+      clearTimeout(k.timer);
+      if (m.reason === 'host-offline') return ask(fresh()); // PC itu baru saja terdaftar lagi
+      k.timer = setTimeout(() => ask(fresh()), Math.min(RC_PAUSE, 300 * 1.4 ** k.n)); // belum terdaftar lagi
     }
   };
+  ask(d.auth);
 }
 function knockStop() {
   const k = S.knock;
   S.knock = null;
-  if (!k) return;
-  clearTimeout(k.timer);
-  if (k.ws) { const w = k.ws; k.ws = null; try { w.close(); } catch { /* */ } }
+  if (k) clearTimeout(k.timer);
+  const d = (k && k.door) || (S.pulse && S.pulse.door);
+  if (d) shutDoor(d);
+}
+
+// resume meneruskan sesi ini lewat sambungan k, yang sudah dijawab PC itu dengan m. Yang diganti hanya jalurnya (resume_windows.go): gambarnya
+// berlanjut di video yang sama, dan kanalnya tetap terbuka. PC itu boleh membuka sesi baru saja, mis. karena sesi ini sudah ditutupnya;
+// itu dikenali dari sidik jari enkripsinya (onResume).
+function resume(k, m) {
+  const p = S.pulse, r = authFinish(k.auth, m);
+  if (r.err) { p.refused = r.err; knockStop(); return; }
+  S.knock = null; clearTimeout(k.timer);
+  p.door = null; // soketnya sekarang milik sesi ini
+  const ws = k.ws, a = p.again = { k, ke: r.key, old: S.ws, early: [], came: null, ready: false, chain: Promise.resolve() };
+  S.ws = ws; S.auth = k.auth; S.base = k.base;
+  ws.onopen = null;
+  ws.onclose = () => { if (S.ws === ws) { if (p.again === a) giveUp(a); else moved(); } };
+  ws.onmessage = (ev) => {
+    if (S.ws !== ws) return;
+    const n = JSON.parse(ev.data);
+    if (n.t === 'ice' && p.again === a && !a.ready) { if (n.candidate) { a.early.push(n.candidate); if (a.came) a.came(); } return; }
+    a.chain = a.chain.then(() => (S.ws !== ws ? null : S.pulse && S.pulse.again === a ? onResume(a, n) : onSignal(n))).catch((e) => { console.error(e); giveUp(a, true); });
+  };
+  a.timer = setTimeout(giveUp, RESUME_WAIT, a, true);
+  wsSend({ t: 'pake-ok', conf: r.conf, mac: BDPake.backMac(S.ke, r.conf), resume: true });
+}
+const fingerprintOf = (sdp) => (/^a=fingerprint:(.+)$/m.exec(sdp || '') || [])[1];
+async function onResume(a, m) {
+  if (m.t === 'ice') { if (m.candidate) await addCand(S.pc, m.candidate); return; }
+  if (m.t === 'pending') return;
+  if (m.t !== 'offer') return giveUp(a, false, m.reason);
+  if (!BDPake.sdpMacOK(a.ke, 'offer', m.sdp, m.mac)) { wsSend({ t: 'bye' }); return giveUp(a, true); }
+  const pc = S.pc, hub = relayICE(m.ice);
+  S.ke = a.ke; // bukti berikutnya memakai kunci ini
+  if (a.old) { const w = a.old; a.old = null; w.onclose = null; try { w.close(); } catch { /* */ } } // baru sekarang: PC itu sudah melepas sambungan lamanya
+  if (fingerprintOf(m.sdp) !== fingerprintOf(pc.remoteDescription && pc.remoteDescription.sdp)) return startOver(a, m);
+  let way = await a.k.way;
+  if (way) way = await askWay({ id: way.id, hub }, true);
+  if (way && !Array.isArray(way.ice)) way = null;
+  if (S.pulse.again !== a) return;
+  if (way) way.hubs = relayHosts(hub);
+  S.wayUp = way;
+  const conf = iceConf(way, hub);
+  if (!way) conf.iceServers.push(...stunOf(hub));
+  pc.setConfiguration({ ...pc.getConfiguration(), iceTransportPolicy: 'all', ...conf });
+  pc.onicecandidate = (e) => offerCand(way, e.candidate, (c) => wsSend({ t: 'ice', candidate: c }), () => S.pulse && S.pulse.again === a);
+  await pc.setRemoteDescription({ type: 'offer', sdp: m.sdp });
+  const answer = await pc.createAnswer();
+  if (!S.pulse || S.pulse.again !== a) return;
+  wsSend({ t: 'answer', sdp: answer.sdp, mac: BDPake.sdpMac(S.ke, 'answer', answer.sdp) });
+  // Soket barunya dipasangkan Chromium dengan semua alamat PC itu yang dikenalnya, dan yang lama baru dilupakannya begitu alamat pertama untuk
+  // jalur yang baru datang. Yang lama sudah mati, dan mencobanya satu per satu butuh setengah detik lebih: alamat baru itu ditunggu dulu
+  if (!a.early.length) await new Promise((ok) => { a.came = ok; setTimeout(ok, FIRST_CAND); });
+  for (const c of a.early.splice(0)) await addCand(pc, c);
+  await pc.setLocalDescription(answer);
+  a.ready = true;
+  for (const c of a.early.splice(0)) await addCand(pc, c);
+  const ice = pc.sctp && pc.sctp.transport && pc.sctp.transport.iceTransport;
+  if (ice) ice.onselectedcandidatepairchange = () => pulse();
+}
+// resumed: datanya datang lagi lewat jalur yang baru
+function resumed(a) {
+  const p = S.pulse;
+  clearTimeout(a.timer);
+  p.again = null; p.failed = p.echo = p.here = p.deaf = p.asked = p.probes = p.knocked = p.hint = 0;
+  bdLend.moved();
+}
+// giveUp: percobaan meneruskan ini gagal, dan pulse mengetuk lagi. tired = jalurnya tidak jadi walau PC itu menjawab: sesudah RESUME_MAX kali
+// sesinya dibuka ulang (moveTo). why = PC itu atau hub yang menolaknya.
+function giveUp(a, tired, why) {
+  const p = S.pulse;
+  if (!p || p.again !== a) return;
+  clearTimeout(a.timer);
+  p.again = null;
+  if (tired) p.failed++;
+  if (why && !RC_REASONS.has(why) && why !== 'timeout menyambung') p.refused = why;
+  const w = S.ws;
+  S.ws = a.old; // yang lama belum ditutup bila PC itu belum menjawab
+  if (w) { w.onclose = w.onmessage = null; try { w.close(); } catch { /* */ } }
+  pulse();
+}
+// startOver: PC itu tidak bisa meneruskan, dan membuka sesi baru di sambungan ini dengan offer m
+function startOver(a, m) {
+  const ws = S.ws, k = a.k;
+  clearTimeout(a.timer); S.pulse.again = null;
+  comeBack();
+  S.ws = null; // tidak ikut ditutup
+  cleanup(true);
+  S.rc = 1;
+  S.reconnecting = S.opened = S.reached = true; S.round = ''; S.blocked = false;
+  waitNote(tr('Koneksi putus. Menyambung ulang…'));
+  S.way = k.way; S.cable = null;
+  attach(ws, S.conn.id, k.auth, k.base);
+  S.ke = a.ke; S.proved = true; S.early = a.early;
+  phase('ice');
+  return onOffer(m.sdp, m.ice);
 }
 
 // moveTo memindahkan sesi ini ke sambungan k, yang sudah dijawab PC itu dengan m
 function moveTo(k, m) {
   S.knock = null; clearTimeout(k.timer);
+  S.pulse.door = null; // soketnya dipakai sambungan yang baru
   comeBack();
   cleanup(true);
   S.rc = 1;
   S.reconnecting = S.opened = true; S.round = ''; S.blocked = false;
   waitNote(tr('Koneksi putus. Menyambung ulang…'));
-  S.way = findWay(); S.cable = null; // VPN yang baru dinyalakan atau dimatikan, atau kartu yang berganti: jalan kabelnya dicari lagi
+  S.way = k.way; S.cable = null;
   attach(k.ws, S.conn.id, k.auth, k.base);
   k.ws.onopen = null;
   k.ws.onmessage({ data: JSON.stringify(m) });
@@ -969,7 +1276,9 @@ function sessionSnap() {
 
 function cleanup(again) {
   S.seq++;
-  clearInterval(S.pulseTimer); S.pulse = null; knockStop();
+  clearInterval(S.pulseTimer); knockStop();
+  if (S.pulse && S.pulse.again) clearTimeout(S.pulse.again.timer);
+  S.pulse = null;
   if (S.connected) { sessionDiag(); if (again) holdPicture(); }
   Kilat.close();
   if (!again) { dropPicture(); $('#waiting').classList.remove('over'); }
@@ -1046,8 +1355,10 @@ function onConnected() {
   postCapture(); // Pengaturan › Keyboard
   saveRecent(S.id, '');
   S.statsTimer = setInterval(updateStats, 1000);
-  S.pulse = { bytes: 0, at: Date.now(), seen: Date.now(), since: 0, gap: 0, beats: 0, deaf: false, note: false, refused: '', knocks: [] };
-  S.pulseTimer = setInterval(pulse, 500);
+  S.pulse = { bytes: 0, at: Date.now(), seen: Date.now(), since: 0, gap: 0, beats: 0, deaf: 0, note: false, refused: '', knocks: [],
+    rtt: 0, asked: 0, probes: 0, probed: 0, hint: 0, here: 0, echo: 0, echoAt: 0, echoed: 0, care: 1, knocked: 0, door: null, again: null, failed: 0 };
+  S.hush = false; S.quiet = [];
+  S.pulseTimer = setInterval(pulse, PULSE);
   S.lastIn = Date.now();
   S.idleTimer = setInterval(idleCheck, 10000);
   if (!S.clipInit) { S.hostMute = false; S.priv = ''; S.privKeep = pcGet().keep || false; } // selain itu info PC itu sudah mengisinya (pcStart)
@@ -1076,7 +1387,7 @@ function dropPicture() {
 function setupChannel(dc) {
   if (dc.label === 'term') return termChannel(dc);
   S.ch[dc.label] = dc;
-  if (dc.label === 'input') S.mv = { kind: '', seq: 0, acts: 0, clips: 0, x: 0, y: 0, last: null, wait: null, timer: 0, copy: [], copyT: 0 }; // hitungan sendMove dan copyIn, dari nol untuk tiap sambungan
+  if (dc.label === 'input') S.mv = { kind: '', seq: 0, acts: 0, clips: 0, x: 0, y: 0, last: null, wait: null, timer: 0, copy: [], copyT: 0, log: [] }; // hitungan sendMove dan copyIn, dari nol untuk tiap sambungan
   if (dc.label === 'ctrl') {
     const opened = S.term ? termSize : applyHostOpts;
     dc.onmessage = (e) => onCtrl(JSON.parse(e.data));
@@ -1096,6 +1407,15 @@ function sendIn(...a) {
   rawSend(); // gerakan yang masih menunggu gilirannya mendahului klik dan tombol
   const c = S.ch.input, mv = S.mv;
   if (!c || c.readyState !== 'open') return;
+  if (S.hush) { // jalurnya mati: disimpan dengan posisi mouse saat itu, dan dikirim begitu jalurnya hidup (unhush)
+    if (a[0] === 'k' && a[3] === 1) return; // ulangan tombol yang ditahan
+    S.quiet.push([a[0] === 'm' ? null : mv.wait, a]); mv.wait = null;
+    return;
+  }
+  putIn(a);
+}
+function putIn(a) {
+  const c = S.ch.input, mv = S.mv;
   // Ulangan tombol yang ditahan (±30 kali per detik) dan isi clipboard tidak dihitung di acts: urutannya terhadap gerakan tidak
   // penting, dan satu yang hilang atau besar akan menahan semua gerakan sesudahnya.
   const clip = a[0] === 'c', again = a[0] === 'k' && a[3] === 1, fast = S.ch.move && S.ch.move.readyState === 'open';
@@ -1116,6 +1436,8 @@ function copyIn(mv, a) {
   if (JSON.stringify(a).length > 500) { mv.copy = []; return; } // teks panjang: cukup kanal andalnya
   if (!mv.copy.some((e) => e.left === COPIES)) queueMicrotask(() => copySend(mv));
   mv.copy.push({ n: mv.acts, a, at: mv.last, left: COPIES });
+  mv.log.push({ n: mv.acts, a, at: mv.last, t: Date.now() });
+  if (mv.log.length > 40) mv.log.splice(0, 16);
 }
 function copySend(mv) {
   const c = S.ch.move, q = mv.copy.splice(0).slice(-24);
@@ -1139,12 +1461,17 @@ function sendMove(op, a, b) {
   const c = S.ch.move, inp = S.ch.input, mv = S.mv;
   if (S.viewOnly || !c || c.readyState !== 'open' || !inp || inp.readyState !== 'open') { sendIn(op, a, b); return; }
   S.lastIn = Date.now();
+  if (S.hush && op === 'r') return; // kamera game tidak melompat sejauh gerakan yang dibuat tanpa gambar
   moveKind(op);
   if (op === 'r') { op = 'R'; a = mv.x += a; b = mv.y += b; }
   mv.wait = mv.last = [op, a, b, ++mv.seq];
+  if (S.hush) return; // posisi terakhirnya menyusul (unhush)
+  settleSoon(mv);
+  c.send(JSON.stringify([...mv.wait, mv.acts]));
+}
+function settleSoon(mv) {
   clearTimeout(mv.timer);
   mv.timer = setTimeout(() => { if (S.mv === mv) settleMove(); }, MOVE_SETTLE);
-  c.send(JSON.stringify([...mv.wait, mv.acts]));
 }
 // Gerakan terakhir yang belum pasti sampai, lewat kanal andal: sebelum klik, tombol, atau roda, dan begitu mouse berhenti.
 function settleMove() {
@@ -1235,8 +1562,8 @@ function onCtrl(m) {
     case 'bye': return hostBye(m.reason);
     case 'wall': return onWall(m);
     case 'mickam': return bdLend.msg(m);
-    case 'jam': return Kilat.jam(m);
-    case 'deaf': if (S.pulse) { S.pulse.deaf = !!m.on; pulse(); } return; // tidak satu pun yang dikirim dari sini sampai ke PC itu
+    case 'jam': if (S.pulse && S.pulse.echo && m.c >= S.pulse.echo) { S.pulse.echo = 0; S.pulse.echoed = Date.now(); pulse(); } return Kilat.jam(m);
+    case 'deaf': if (S.pulse) { S.pulse.deaf = m.on ? S.pulse.deaf || Date.now() : 0; pulse(); } return; // tidak satu pun yang dikirim dari sini sampai ke PC itu
     case 'privacy': return onPrivacy(m);
     case 'inputlock': return onBlock(m);
     case 'privmon': return onPrivMon(m);

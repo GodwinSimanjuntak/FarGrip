@@ -47,6 +47,11 @@ type afterSess struct {
 	try  bool     // terbuka, tetapi baru percobaan sambung ulang: jalurnya belum tersambung
 }
 
+func (e *afterSess) addKey(ke []byte) {
+	e.keys = append(e.keys[:len(e.keys):len(e.keys)], ke)
+	e.keys = e.keys[max(0, len(e.keys)-backKeys):]
+}
+
 type SessAfter struct {
 	live  func() int            // jumlah sesi yang terbuka
 	pass  func() string         // password yang akan diganti sesudah sesi terakhir; "" = tidak diganti
@@ -105,8 +110,7 @@ func (a *SessAfter) Opened(sid, back string, ref any, ke []byte, enter func()) (
 		a.locked = false
 	}
 	if len(ke) > 0 {
-		e.keys = append(e.keys[:len(e.keys):len(e.keys)], ke)
-		e.keys = e.keys[max(0, len(e.keys)-backKeys):]
+		e.addKey(ke)
 	}
 	a.own[sid] = e
 	enter()
@@ -121,6 +125,16 @@ func (a *SessAfter) Whose(sid string) string {
 		return e.who
 	}
 	return sid
+}
+
+// Renewed: sesi sid diteruskan lewat permintaan sambung baru, yang kunci verifikasinya ke. Bukti berikutnya memakai kunci itu; yang lama masih
+// berlaku bila jawabannya tidak sampai ke pengontrolnya.
+func (a *SessAfter) Renewed(sid string, ke []byte) {
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	if e := a.own[sid]; e != nil && len(ke) > 0 {
+		e.addKey(ke)
+	}
 }
 
 // Asks: sambungan lama sesi sid, yang baru diketahui putus, minta PC dikunci sesudahnya.

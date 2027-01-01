@@ -999,6 +999,37 @@ func TestWireMeter(t *testing.T) {
 	}
 }
 
+// Jalur yang mati di tengah sesi: yang hilang bersamanya tidak dihitung siapa pun, walau laporannya baru datang lewat jalur yang baru.
+func TestWireSkip(t *testing.T) {
+	x := newWireTest()
+	lost := make([]bool, 300)
+	x.send(300, 1000)
+	x.w.torn, x.w.tears = true, []time.Duration{x.now, x.now}
+	x.w.skip()
+	x.now += 2 * wireSlot
+	x.send(100, 1000)
+	x.w.Feedback(report(1, 1, simMs, append(lost, slices.Repeat([]bool{true}, 100)...)...))
+	x.now += 4 * time.Second
+	s, own := x.w.take(), 0
+	for _, s := range s {
+		if own += s.known; s.lost != 0 {
+			t.Errorf("yang hilang bersama jalur yang lama dihitung: %+v", s)
+		}
+	}
+	if own != 100 {
+		t.Errorf("%d paket di jalur yang baru dihitung, harusnya 100", own)
+	}
+	if x.p.Learn(x.w); x.p.Fate().Lost != 0 || x.p.Fate().Sent == 0 || x.p.Peak.part != 0 {
+		t.Errorf("pacer: %+v, %.2f", x.p.Fate(), x.p.Peak.part)
+	}
+	if x.w.Broken() || x.w.tearing() {
+		t.Error("kerusakan gambar di jalur yang lama masih diingat")
+	}
+	x.w.Stop()
+	x.w.skip()
+	(*StreamCtl)(nil).Skip()
+}
+
 // Kiriman ulang dan salinan tidak melebihi jatahnya, berapa pun yang diminta pengontrolnya, dan yang sudah digantikan keyframe
 // tidak dikirim lagi, juga sesudah nomornya berputar.
 func TestWireBudgets(t *testing.T) {

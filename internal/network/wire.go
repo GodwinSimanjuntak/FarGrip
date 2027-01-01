@@ -144,7 +144,7 @@ type wire struct {
 	seen  time.Duration // waktu kirim terbaru yang sudah dilaporkan
 	heard bool          // pernah ada laporan sejak dinyalakan (since, dari paket first)
 	since time.Duration
-	first int64
+	first int64 // paket sampai nomor ini tidak dihitung: dikirim sebelum dinyalakan, atau lewat jalur yang sudah mati (skip)
 	ref   int64 // waktu acuan laporan terakhir (64 ms), dibuka dari 24 bit
 
 	limit  int  // kbps; 0 = belum diketahui, jadi belum ada jatah
@@ -301,6 +301,19 @@ func (w *wire) Start(probe bool) {
 	w.torn, w.tornAt, w.tornGap, w.tears = false, w.Now()-time.Hour, tornRest, nil
 	w.taken, w.seen, w.heard, w.quiz = int64(w.Now()/wireSlot)-1, 0, false, nil
 	w.since, w.first = w.Now(), w.seq
+}
+
+// skip: jalur yang lama mati, dan sekarang ada jalur yang baru. Yang sudah dikirim hilang karena itu, dan laporannya baru datang lewat jalur yang
+// baru: tidak dihitung, supaya tidak dikira penuh. Lebar, jarak, dan kerusakan gambar yang lama juga tidak berlaku lagi.
+func (w *wire) skip() {
+	w.Mu.Lock()
+	defer w.Mu.Unlock()
+	if !w.On {
+		return
+	}
+	w.first, w.taken = w.seq, max(w.taken, int64(w.Now()/wireSlot))
+	w.nearAt, w.near, w.train, w.jam, w.quiz = 0, [2]time.Duration{}, trainMeter{}, jamMeter{}, nil
+	w.torn, w.tears = false, nil
 }
 
 func (w *wire) Stop() {
@@ -846,7 +859,7 @@ func (w *wire) Feedback(p *rtcp.TransportLayerCC) {
 		}
 		q := seq
 		seq++
-		if q <= 0 || q > w.seq {
+		if q <= w.first || q > w.seq {
 			return
 		}
 		k := &w.ring[q%wireRing]

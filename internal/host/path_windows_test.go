@@ -45,7 +45,7 @@ func TestPionLogInHost(t *testing.T) {
 
 // Penahan kandidat VPN benar-benar terpasang di sesi: alamat kartu VPN tidak dikirim ke pengontrol dan tidak dipakai ICE
 // sampai kandidatnya dilepas, lalu sesi tersambung lewat VPN dan rateLoop mengabarkan jalurnya. Alamat mesin uji dianggap
-// kartu VPN; kartu kabelnya tidak menjangkau siapa pun.
+// kartu VPN; kartu kabelnya tidak menjangkau siapa pun, seperti yang ditutup VPN-nya, jadi dilepasnya jauh sebelum VpnHoldFor.
 func TestSessionHoldsVPN(t *testing.T) {
 	var own []netip.Prefix // setiap alamat IPv4 mesin ini, juga yang di kartu Hyper-V
 	addrs, _ := net.InterfaceAddrs()
@@ -186,9 +186,9 @@ func TestSessionHoldsVPN(t *testing.T) {
 			t.Fatalf("tidak tersambung lewat VPN: kandidat dikirim %v, tersambung %v", !sent.IsZero(), !connected.IsZero())
 		}
 	}
-	const early = network.VpnHoldFor - 100*time.Millisecond
-	if answered.IsZero() || sent.Sub(answered) < early {
-		t.Errorf("kandidat VPN dikirim %v setelah answer, harusnya ditahan %v", sent.Sub(answered), network.VpnHoldFor)
+	const early, late = network.ShutWait - 50*time.Millisecond, network.VpnHoldFor - 500*time.Millisecond
+	if held := sent.Sub(answered); answered.IsZero() || held < early || held > late {
+		t.Errorf("kandidat VPN dikirim %v setelah answer, harusnya sesudah %v", held, network.ShutWait)
 	}
 	if connected.Sub(answered) < early {
 		t.Errorf("tersambung lewat VPN %v setelah answer, selagi kandidatnya ditahan", connected.Sub(answered))

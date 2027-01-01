@@ -429,6 +429,8 @@
     msg,
     on: () => KINDS.some(lit), // sedang dipinjamkan: orangnya ada di sini, walau tidak menyentuh apa pun
     path() { if (link) link.limits(); },
+    // sesinya diteruskan di jalur yang baru. Sambungan ini masih di jalur yang lama, dan browser baru menyebutnya gagal belasan detik kemudian
+    moved() { if (link) { unlink(); tries = 0; sync(); } },
     // pesan info: kemampuan PC itu diketahui, juga sesudah menyambung ulang
     info() {
       const back = waiting;

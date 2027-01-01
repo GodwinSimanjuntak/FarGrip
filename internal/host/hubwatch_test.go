@@ -109,23 +109,32 @@ func echoHub(t *testing.T) string {
 // Koneksi ke hub yang mati tanpa kabar, mis. karena VPN PC ini berganti, langsung ketahuan: begitu jalannya berganti, begitu jalur sebuah
 // sesi terputus, atau paling lambat di pertanyaan berkalanya. Yang masih hidup dibiarkan walau jalannya berganti.
 func TestHubWatch(t *testing.T) {
-	look, reply, slow, ask := proto.HubLook, proto.HubReply, proto.HubSlow, proto.HubAsk
-	defer func() { proto.HubLook, proto.HubReply, proto.HubSlow, proto.HubAsk = look, reply, slow, ask }()
-	proto.HubLook, proto.HubReply, proto.HubSlow, proto.HubAsk = 20*time.Millisecond, 250*time.Millisecond, 250*time.Millisecond, time.Second
+	look, reply, slow, ask, soon := proto.HubLook, proto.HubReply, proto.HubSlow, proto.HubAsk, proto.HubSoon
+	defer func() {
+		proto.HubLook, proto.HubReply, proto.HubSlow, proto.HubAsk, proto.HubSoon = look, reply, slow, ask, soon
+	}()
+	proto.HubLook, proto.HubReply, proto.HubSlow, proto.HubAsk, proto.HubSoon = 20*time.Millisecond, 250*time.Millisecond, 250*time.Millisecond, time.Second, 250*time.Millisecond
 	for _, x := range []struct {
 		name         string
 		cut          bool
 		route, doubt bool
 		dead         bool
 		within       time.Duration
+		busy         bool // ada sesi yang jalan: dilihat lebih sering, dan jawabannya ditunggu lebih pendek
 	}{
-		{"jalannya berganti, koneksinya mati", true, true, false, true, 700 * time.Millisecond},
-		{"jalur sesinya terputus, koneksinya mati", true, false, true, true, 700 * time.Millisecond},
-		{"tidak ada tanda, koneksinya mati", true, false, false, true, 2 * time.Second},
-		{"jalannya berganti, koneksinya masih jalan", false, true, false, false, 1500 * time.Millisecond},
-		{"jalur sesinya terputus, koneksinya masih jalan", false, false, true, false, 1500 * time.Millisecond},
+		{"jalannya berganti, koneksinya mati", true, true, false, true, 700 * time.Millisecond, false},
+		{"jalur sesinya terputus, koneksinya mati", true, false, true, true, 700 * time.Millisecond, false},
+		{"tidak ada tanda, koneksinya mati", true, false, false, true, 2 * time.Second, false},
+		{"jalannya berganti, koneksinya masih jalan", false, true, false, false, 1500 * time.Millisecond, false},
+		{"jalur sesinya terputus, koneksinya masih jalan", false, false, true, false, 1500 * time.Millisecond, false},
+		{"ada sesi, jalannya berganti, koneksinya mati", true, true, false, true, 700 * time.Millisecond, true},
+		{"ada sesi, koneksinya masih jalan", false, true, false, false, 1500 * time.Millisecond, true},
 	} {
 		t.Run(x.name, func(t *testing.T) {
+			proto.HubReply = 250 * time.Millisecond
+			if x.busy {
+				proto.HubReply = 20 * time.Second // yang dipakai HubSoon
+			}
 			line := newCable(t, echoHub(t))
 			c, _, err := websocket.DefaultDialer.Dial(strings.Replace(line.url(), "http", "ws", 1), nil)
 			if err != nil {
@@ -144,7 +153,7 @@ func TestHubWatch(t *testing.T) {
 			doubt, dead := make(chan struct{}, 1), make(chan time.Time, 1)
 			ended := make(chan struct{})
 			go func() {
-				ws.Watch(func() string { return way.Load().(string) }, doubt, func() { dead <- time.Now() })
+				ws.Watch(func() string { return way.Load().(string) }, func() bool { return x.busy }, doubt, func() { dead <- time.Now() })
 				close(ended)
 			}()
 			time.Sleep(100 * time.Millisecond)

@@ -269,6 +269,7 @@ func (g *AuthGate) Confirm(ws Sender, in proto.Msg) {
 			return
 		}
 		m.Cred.Back = g.After.Proved(in.Conf, in.Mac)
+		m.Resume = in.Resume && m.Cred.Back != ""
 	}
 	if held := g.After.Hold(); m.Mode == "pw" && m.Cred.Back == "" && (pw.once || held != "" && held == pw.secret) {
 		log.Printf("sambungan dari %s ditolak: password itu sedang diganti, dan selama sesi yang putus ditunggu hanya berlaku untuk pengontrolnya", ConnName(m))

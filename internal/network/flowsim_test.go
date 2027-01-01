@@ -41,31 +41,33 @@ func (h *simHeap) Pop() any {
 
 // flowNet = satu jalur dan isi layarnya. Fungsi waktunya menerima detik sejak mulai.
 type flowNet struct {
-	secs   int
-	kbps   func(s float64) float64 // lebar jalur
-	queue  time.Duration           // antrean terpanjang di router
-	delay  func(s float64) time.Duration
-	jitter time.Duration
-	loss   func(s float64) float64
-	other  func(s float64) float64 // unduhan orang lain: bagian antrean yang diisinya (0..1); ia mengalah pada kiriman kita
-	burst  float64                 // jatah sembur (bit) di jalur yang dibatasi pembentuk lalu lintas, 0 = tidak ada
-	want   func(s float64) float64 // yang diminta isi layar (kbps); batasnya memotong
-	fps    int
-	parts  int // paket paling sedikit per frame
-	relay  bool
-	rare   bool          // layarnya hanya sekali-sekali bergerak
-	vbv    bool          // gambar pertama sesudah layar diam boleh memakai seluruh VBV-nya, seperti encoder yang sebenarnya; selain itu paling besar dua jatah
-	steps  bool          // naik bertahap saja, tanpa sprint
-	known  int           // yang terakhir kali terbukti muat (FlowMemory)
-	clump  time.Duration // Wi-Fi yang mengantar paket berombongan: gilirannya datang acak, paling lama selama ini
-	noRep  float64       // bagian laporan yang hilang
-	lie    func(s float64, st uint16) uint16
-	seed   int64
-	top    int // batas atas menurut gambarnya (PictureKbps), 0 = 1080p di fps ini
-	noRTX  bool
-	noFEC  bool // pengontrolnya tidak menerima paket cadangan (sendfec.go)
-	pad    int  // FlowCtl.pad
-	log    func(string)
+	secs    int
+	kbps    func(s float64) float64 // lebar jalur
+	queue   time.Duration           // antrean terpanjang di router
+	delay   func(s float64) time.Duration
+	jitter  time.Duration
+	loss    func(s float64) float64
+	other   func(s float64) float64 // unduhan orang lain: bagian antrean yang diisinya (0..1); ia mengalah pada kiriman kita
+	burst   float64                 // jatah sembur (bit) di jalur yang dibatasi pembentuk lalu lintas, 0 = tidak ada
+	want    func(s float64) float64 // yang diminta isi layar (kbps); batasnya memotong
+	fps     int
+	parts   int // paket paling sedikit per frame
+	relay   bool
+	rare    bool          // layarnya hanya sekali-sekali bergerak
+	vbv     bool          // gambar pertama sesudah layar diam boleh memakai seluruh VBV-nya, seperti encoder yang sebenarnya; selain itu paling besar dua jatah
+	steps   bool          // naik bertahap saja, tanpa sprint
+	known   int           // yang terakhir kali terbukti muat (FlowMemory)
+	clump   time.Duration // Wi-Fi yang mengantar paket berombongan: gilirannya datang acak, paling lama selama ini
+	noRep   float64       // bagian laporan yang hilang
+	lie     func(s float64, st uint16) uint16
+	seed    int64
+	top     int // batas atas menurut gambarnya (PictureKbps), 0 = 1080p di fps ini
+	noRTX   bool
+	noFEC   bool    // pengontrolnya tidak menerima paket cadangan (sendfec.go)
+	pad     int     // FlowCtl.pad
+	dead    float64 // detik: jalurnya mati dua arah selama deadFor, lalu sesinya diteruskan di jalur yang baru (resume_windows.go)
+	deadFor float64
+	log     func(string)
 }
 
 type flowRes struct {
@@ -206,6 +208,7 @@ func (n flowNet) run() *flowRes {
 	var now time.Duration = time.Second
 	begin := now
 	secs := func() float64 { return (now - begin).Seconds() }
+	dead := func(s float64) bool { return n.dead > 0 && s >= n.dead && s < n.dead+n.deadFor }
 	h, ids := &simHeap{}, 0
 	at := func(d time.Duration, f func()) {
 		ids++
@@ -328,7 +331,7 @@ func (n flowNet) run() *flowRes {
 		if !room(float64(size)*8, rate) {
 			return len(p), nil
 		}
-		if n.loss != nil && rng.Float64() < n.loss(s) {
+		if n.loss != nil && rng.Float64() < n.loss(s) || dead(s) {
 			return len(p), nil
 		}
 		wait := max(0, free-now)
@@ -464,7 +467,7 @@ func (n flowNet) run() *flowRes {
 			return
 		}
 		pk := rec.BuildFeedbackPacket()
-		if rng.Float64() < n.noRep {
+		if rng.Float64() < n.noRep || dead(secs()) {
 			return
 		}
 		after(n.delay(secs()), func() {
@@ -493,7 +496,7 @@ func (n flowNet) run() *flowRes {
 			missing[q] = gap{m.times + 1, now}
 			ask = append(ask, q)
 		}
-		if len(ask) == 0 {
+		if len(ask) == 0 || dead(secs()) {
 			return
 		}
 		slices.Sort(ask)
@@ -596,6 +599,11 @@ func (n flowNet) run() *flowRes {
 		}
 	}
 	after(20*time.Millisecond, watch)
+	if n.dead > 0 {
+		back := begin + time.Duration((n.dead+n.deadFor)*float64(time.Second))
+		at(back, func() { sc.Skip(); key = true })                                              // Session.nudge
+		at(back+200*time.Millisecond, func() { c.Forget(); pacer.Forget(); c.Resume(n.known) }) // Session.repath
+	}
 	end := begin + time.Duration(n.secs)*time.Second
 	for h.Len() > 0 {
 		e := heap.Pop(h).(simEvent)

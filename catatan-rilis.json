@@ -1,4 +1,17 @@
 [
+ {"version": "0.3.5", "date": "2027-01-02",
+  "id": [
+   "VPN yang dinyalakan, dimatikan, atau pindah server di tengah sesi tidak lagi membuka ulang sesinya. Gambarnya kembali begitu VPN-nya siap, dengan ketajaman yang sama, dan file, layar privasi, serta blokir input tetap jalan. Kedua PC perlu versi ini.",
+   "Klik dan ketikan selama VPN berganti tidak hilang: semuanya menyusul berurutan begitu sambungannya kembali.",
+   "Dengan Tailscale menyala, sesi sekarang memakai jalan langsungnya. Dulu sering memutar lewat Tailscale atau relay, dan membukanya tiga detik lebih lama.",
+   "Menyambung ke PC yang VPN-nya sudah menyala lebih cepat, dari hampir 5 detik menjadi 3."
+  ],
+  "en": [
+   "Turning a VPN on or off, or switching its server, no longer restarts the session. The picture returns as soon as the VPN is ready, just as sharp, and files, the privacy screen and input blocking carry on. Both PCs need this version.",
+   "Clicks and keys pressed while the VPN switches are not lost: they follow in order once the connection is back.",
+   "With Tailscale running, sessions now use the direct path. They often took a detour through Tailscale or a relay, and took three seconds longer to open.",
+   "Connecting to a PC whose VPN is already on is faster: about 3 seconds, down from almost 5."
+  ]},
  {"version": "0.3.4", "date": "2027-01-01",
   "id": [
    "Keyboard dan mouse PC yang kamu remote bisa diblokir (Pusat Kontrol › Keamanan): selama itu hanya sesimu yang mengendalikannya. Orang di sana melepasnya dengan Ctrl+Alt+Del.",

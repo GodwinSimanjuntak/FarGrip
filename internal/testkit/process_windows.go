@@ -11,15 +11,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func WaitFor(t *testing.T, what string, ok func() bool) {
-	t.Helper()
-	for end := time.Now().Add(20 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatalf("menunggu: %s", what)
-		}
-	}
-}
-
 const PipePrefixForTest = `\\.\pipe\fargrip-uji-`
 
 // SetVar mengganti satu variabel paket selama tes ini.

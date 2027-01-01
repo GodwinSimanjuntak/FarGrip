@@ -676,6 +676,13 @@ func (s *StreamCtl) mark(ts uint32) {
 // DupOn: setiap paket dikirim dua kali (DupFactory). Aman dipanggil pada nil.
 func (s *StreamCtl) DupOn() bool { return s != nil && s.Dup.Load() }
 
+// Skip: jalur baru untuk sesi yang jalurnya mati baru saja terbukti (wire.skip).
+func (s *StreamCtl) Skip() {
+	if s != nil {
+		s.Wire.skip()
+	}
+}
+
 func (s *StreamCtl) SetDelay(mn, mx uint16) { s.d.Store(uint32(mn)<<16 | uint32(mx)) }
 
 func (s *StreamCtl) Delay() (mn, mx uint16) {

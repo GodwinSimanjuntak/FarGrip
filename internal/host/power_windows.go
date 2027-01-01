@@ -85,7 +85,7 @@ func (h *Host) connectingViaHub() bool {
 	ws, found := h.HubWS.Load(), len(h.Asking) > 0
 	h.Mu.Unlock()
 	h.Each(func(s *Session) {
-		if s.gone.Load() || s.Sig != ws {
+		if sig, _, _ := s.link(); s.gone.Load() || sig != ws {
 			return
 		}
 		switch s.Pc.ConnectionState() {

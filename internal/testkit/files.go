@@ -24,6 +24,16 @@ func Soon(t *testing.T, done chan struct{}, late string) {
 	}
 }
 
+// WaitFor menunggu sampai ok, paling lama 20 detik.
+func WaitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(20 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("menunggu: %s", what)
+		}
+	}
+}
+
 // WaitEmpty menunggu sampai folder dir kosong, paling lama 10 detik.
 func WaitEmpty(t *testing.T, dir, late string) {
 	t.Helper()

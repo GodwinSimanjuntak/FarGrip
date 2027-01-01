@@ -57,7 +57,7 @@ func TestSlowCloseDoesNotHoldHub(t *testing.T) {
 					}
 				}
 			})
-			gone := testkit.Background(func() { h.runHubOnce(testkit.WsBase(srv.URL), true) })
+			gone := testkit.Background(func() { h.runHubOnce(testkit.WsBase(srv.URL), true, false) })
 			testkit.WaitFor(t, "terhubung ke hub", func() bool { return h.HubWS.Load() != nil })
 			s := endSess(t, h, endMedia(1), "sesi-macet", proto.NewSessCred("pw", ""))
 			if name == "jawaban tidak sah" {

@@ -44,9 +44,12 @@ type Msg struct {
 	Pake string `json:"pake,omitempty"` // titik SPAKE2 (client: PA, host: PB)
 	Conf string `json:"conf,omitempty"` // MAC konfirmasi (host: cB, client: CA)
 	Mac  string `json:"mac,omitempty"`  // HMAC fingerprint DTLS pada offer / answer
-	Pub  string `json:"pub,omitempty"`  // host -> hub (register): kunci identitas PC ini (pakeid.go)
-	Idp  string `json:"idp,omitempty"`  // host -> client (pake, mode akun): bukti memegang kunci identitas itu
-	From string `json:"from,omitempty"` // hub -> host: alamat client menurut hub (untuk pembatas percobaan)
+	// client -> hub -> host, di "pake-ok" bersama bukti kunci sesi lamanya (Mac): teruskan sesi itu, dan cari hanya jalur barunya. Hub atau
+	// host versi lama tidak mengenalnya, dan membuka sesi baru seperti biasa
+	Resume bool   `json:"resume,omitempty"`
+	Pub    string `json:"pub,omitempty"`  // host -> hub (register): kunci identitas PC ini (pakeid.go)
+	Idp    string `json:"idp,omitempty"`  // host -> client (pake, mode akun): bukti memegang kunci identitas itu
+	From   string `json:"from,omitempty"` // hub -> host: alamat client menurut hub (untuk pembatas percobaan)
 	// client -> hub -> host: ID FarGrip PC pemanggil, disebut pemanggil sendiri. Host menolak kendali balik dari
 	// PC yang sedang dikendalikannya (reverse.go).
 	Caller string `json:"caller,omitempty"`

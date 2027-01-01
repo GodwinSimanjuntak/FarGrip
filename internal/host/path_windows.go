@@ -12,15 +12,15 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-// bindGate menyambungkan penahan kandidat VPN ke sesi ini, sebelum ada kandidat, dan mencatat daftar kartu ke log, sekali
-// per sesi.
-func (s *Session) bindGate() *network.VpnGate {
-	g := s.gate
+// bindGate menyambungkan penahan kandidat VPN ke sesi ini dan sambungan hub-nya yang sekarang, sebelum ada kandidat, dan mencatat daftar kartu
+// ke log, sekali per jalur.
+func (s *Session) bindGate(g *network.VpnGate) *network.VpnGate {
+	ws, sid, _ := s.link()
 	g.Tag = "sesi " + s.Sid[:6]
 	log.Printf("%s: jaringan: %s", g.Tag, network.IfaceTable(g.Ifs))
 	g.Send = func(c webrtc.ICECandidateInit) {
 		b, _ := json.Marshal(c)
-		s.Sig.Send(proto.Msg{T: "ice", SID: s.Sid, Candidate: b})
+		ws.Send(proto.Msg{T: "ice", SID: sid, Candidate: b})
 	}
 	g.Add = func(c webrtc.ICECandidateInit) { s.Pc.AddICECandidate(c) }
 	g.Relay = func() time.Duration { return network.RelayRTT(s.Pc) }
@@ -32,15 +32,16 @@ func (s *Session) bindGate() *network.VpnGate {
 			return false
 		}
 		pair := s.icePair()
-		return pair == nil || network.LocalVPN(network.CardAddr(pair.Local), g.Ifs) == ""
+		return pair == nil || g.Direct(network.CardAddr(pair.Local))
 	}
+	g.Through = s.nudge
 	return g
 }
 
 // netMsg = pesan "net" untuk pengontrol. "shut": VPN di PC ini menutup jalan langsungnya (VpnGate.ShutBy).
 func (s *Session) netMsg(m map[string]any) map[string]any {
 	m = s.path.NetMsg(m)
-	if v := s.gate.ShutBy(s.path.Cls); v != "" {
+	if v := s.holder().ShutBy(s.path.Cls); v != "" {
 		m["shut"] = v
 	}
 	return m
@@ -65,7 +66,9 @@ func (s *Session) readPath() bool {
 	if pair == nil {
 		return false
 	}
-	return s.path.Set(network.LocalEnd(pair.Local, s.gate.Ifs), network.CandInfo{Typ: pair.Remote.Typ.String(), Addr: pair.Remote.Address}, network.NetIfaces, s.pathRTT())
+	ifs := s.holder().Ifs
+	s.cable.Store(network.LocalVPN(network.CardAddr(pair.Local), ifs) == "")
+	return s.path.Set(network.LocalEnd(pair.Local, ifs), network.CandInfo{Typ: pair.Remote.Typ.String(), Addr: pair.Remote.Address}, network.NetIfaces, s.pathRTT())
 }
 
 // judgePath menilai ulang jalur, dipanggil rateLoop tiap detik. changed = jalur atau perlakuannya berganti (pengontrol
@@ -74,6 +77,7 @@ func (s *Session) judgePath(now time.Time, loss float64, lower bool) (changed, t
 	was := s.path.Near()
 	changed = s.readPath()
 	changed = s.path.Observe(now, s.pathRTT(), loss, lower) || changed
+	s.near.Store(s.path.Near())
 	return changed, s.path.Near() != was
 }
 

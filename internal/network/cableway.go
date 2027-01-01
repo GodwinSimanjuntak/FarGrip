@@ -24,6 +24,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,8 @@ import (
 const (
 	cableRealm  = "fargrip-kabel"
 	cableWait   = 700 * time.Millisecond  // sepanjang ini alamat publik lewat kabel ditunggu
+	cableSoon   = 450 * time.Millisecond  // ... atau sepanjang ini, selagi gambar sebuah sesi berhenti menunggunya (Ask)
+	cableFresh  = 10 * time.Second        // selama ini pemeriksaan yang sudah dimulai saat rutenya berganti (Moved) masih berlaku
 	cableAgain  = 200 * time.Millisecond  // jarak permintaan ulangnya
 	cableQuiet  = 1500 * time.Millisecond // doorAny diam selama ini, supaya alamat yang ditawarkan sempat menang (seperti VpnHoldFor)
 	cableHub    = 1500 * time.Millisecond // sepanjang ini relay hub ditunggu lewat kartu itu
@@ -100,6 +103,16 @@ type cableway struct {
 	ways   map[string]*cableState
 	order  []string   // nomor jalan, yang paling lama lebih dulu
 	stun   []net.Addr // server STUN yang terakhir ditemukan
+	look   *cableLook // pemeriksaan terakhir yang dimulai Moved
+}
+
+// cableLook = pemeriksaan kartu fisik di satu rute: kartu yang sampai ke internet (kosong = tidak ada), alamat publiknya, dan server STUN-nya.
+type cableLook struct {
+	any          netip.Addr // alamat PC ini di rute bawaan waktu itu
+	at           time.Time
+	done         chan struct{}
+	card, public netip.Addr
+	stun         []net.Addr
 }
 
 func NewCableway(ifaces func() []NetIface) *cableway {
@@ -136,18 +149,36 @@ func stunAddrs(ctx context.Context) (out []net.Addr) {
 	return out
 }
 
-// open: jalan kabel untuk satu sambungan, nil = tidak perlu. Tanpa pintu (ICE kosong) = VPN-nya menutup jalan itu.
-func (c *cableway) open() *cableWay {
+// open: jalan kabel untuk satu sambungan, nil = tidak perlu. Tanpa pintu (ICE kosong) = VPN-nya menutup jalan itu. hurry = jaringannya berganti
+// di tengah sesi, dan gambarnya berhenti sampai ini dijawab.
+func (c *cableway) open(hurry bool) *cableWay {
 	ifs, any := c.ifaces(), c.route()
 	via := LocalVPN(any.String(), ifs)
 	if via == "" {
+		if len(c.stunKnown()) == 0 {
+			go c.stunNow() // VPN-nya bisa dinyalakan di tengah sesi: alamatnya sudah ada sebelum DNS-nya ikut berganti
+		}
 		return nil
 	}
-	stun := c.stunNow()
-	ctx, cancel := context.WithTimeout(context.Background(), cableWait)
-	defer cancel()
-	card, public := findCable(ctx, ifs, stun)
-	if !card.IsValid() {
+	var l *cableLook
+	if hurry {
+		c.mu.Lock()
+		if l = c.look; l != nil && (l.any != any || time.Since(l.at) > cableFresh) {
+			l = nil
+		}
+		c.mu.Unlock()
+	}
+	if l != nil {
+		<-l.done
+	} else {
+		wait := cableWait
+		if hurry {
+			wait = cableSoon
+		}
+		l = &cableLook{}
+		l.card, l.public, l.stun = c.cable(ifs, wait, hurry)
+	}
+	if !l.card.IsValid() {
 		log.Printf("jalan kabel: %v, sesinya ikut %s", errNoCable, pathName(pathVPN, via))
 		return &cableWay{VPN: via}
 	}
@@ -155,7 +186,7 @@ func (c *cableway) open() *cableWay {
 	if _, err := rand.Read(b); err != nil {
 		return nil
 	}
-	st := &cableState{way: cableWay{ID: hex.EncodeToString(b), LAN: card.String(), WAN: public.String(), Any: any.String(), VPN: via}, card: card, stun: stun}
+	st := &cableState{way: cableWay{ID: hex.EncodeToString(b), LAN: l.card.String(), WAN: l.public.String(), Any: any.String(), VPN: via}, card: l.card, stun: l.stun}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := c.start(); err != nil {
@@ -170,8 +201,23 @@ func (c *cableway) open() *cableWay {
 		delete(c.ways, c.order[0])
 		c.order = c.order[1:]
 	}
-	log.Printf("jalan kabel: semua lalu lintas PC ini lewat %s, sesinya memakai kartu %s", pathName(pathVPN, via), card)
+	log.Printf("jalan kabel: semua lalu lintas PC ini lewat %s, sesinya memakai kartu %s", pathName(pathVPN, via), l.card)
 	return c.doors(st, doorHub)
+}
+
+// Moved: rute bawaan PC ini berganti selagi ada sesi. Bila sekarang milik VPN, kartu fisiknya langsung diperiksa: sebentar lagi halamannya
+// menanyakannya (Ask), dan gambarnya berhenti sampai itu dijawab.
+func (c *cableway) Moved() {
+	ifs, any := c.ifaces(), c.route()
+	if LocalVPN(any.String(), ifs) == "" {
+		return
+	}
+	l := &cableLook{any: any, at: time.Now(), done: make(chan struct{})}
+	defer close(l.done)
+	c.mu.Lock()
+	c.look = l
+	c.mu.Unlock()
+	l.card, l.public, l.stun = c.cable(ifs, cableSoon, true)
 }
 
 // doors = jalan st dengan n pintu pertamanya. Dipanggil dengan c.mu.
@@ -217,7 +263,38 @@ func (c *cableway) hubAddrOK(at string) bool {
 	return err == nil && a.Port() >= 1024 && c.peerOK(a.Addr().AsSlice())
 }
 
-// stunNow: alamat server STUN. DNS-nya lewat VPN yang bisa jauh, jadi yang terakhir ditemukan dipakai bila kali ini tidak dijawab.
+// cable: kartu fisik yang sampai ke internet, alamat publiknya, dan server STUN yang menjawabnya. Server yang terakhir ditemukan langsung
+// dicoba selagi DNS ditanya lagi: DNS-nya lewat VPN yang bisa jauh, dan sesaat sesudah VPN-nya berganti sering belum menjawab, sementara
+// gambar sebuah sesi bisa sedang berhenti menunggu ini (hurry). Saat itu jawaban DNS-nya tidak ditunggu: server yang tadi menjawab dan sekarang
+// diam berarti VPN-nya menutup kartu itu, bukan pindah alamat.
+func (c *cableway) cable(ifs []NetIface, wait time.Duration, hurry bool) (card, public netip.Addr, stun []net.Addr) {
+	find := func(stun []net.Addr) bool {
+		ctx, cancel := context.WithTimeout(context.Background(), wait)
+		defer cancel()
+		card, public = findCable(ctx, ifs, stun)
+		return card.IsValid()
+	}
+	known, fresh := c.stunKnown(), make(chan []net.Addr, 1)
+	go func() { fresh <- c.stunNow() }()
+	if len(known) > 0 && (find(known) || hurry) {
+		return card, public, known
+	}
+	now := <-fresh
+	if slices.ContainsFunc(now, func(a net.Addr) bool {
+		return !slices.ContainsFunc(known, func(b net.Addr) bool { return a.String() == b.String() })
+	}) {
+		find(now)
+	}
+	return card, public, now
+}
+
+func (c *cableway) stunKnown() []net.Addr {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stun
+}
+
+// stunNow menanyakan alamat server STUN ke DNS. Tidak dijawab: yang terakhir ditemukan.
 func (c *cableway) stunNow() []net.Addr {
 	ctx, cancel := context.WithTimeout(context.Background(), cableWait)
 	defer cancel()
@@ -301,21 +378,37 @@ func (c *cableway) start() error {
 
 var quietPion = &logging.DefaultLoggerFactory{Writer: io.Discard, DefaultLogLevel: logging.LogLevelDisabled, ScopeLevels: map[string]logging.LogLevel{}}
 
+// wayKeys = kunci relay hub untuk sebuah jalan.
+type wayKeys struct {
+	ID  string            `json:"id"`
+	Hub []proto.ICEServer `json:"hub"`
+}
+
 // ServeHTTP: GET mencari jalannya, saat jendela sesi mulai menyambung. POST memberi kunci relay hub begitu sesinya diterima.
 func (c *cableway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		common.WriteJSON(w, c.open())
+		common.WriteJSON(w, c.open(false))
 		return
 	}
-	var in struct {
-		ID  string            `json:"id"`
-		Hub []proto.ICEServer `json:"hub"`
-	}
+	var in wayKeys
 	if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&in) != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
 	common.WriteJSON(w, c.relay(in.ID, in.Hub))
+}
+
+// Ask = jawaban yang sama untuk jendela sesi yang jaringannya baru berganti, lewat jembatan WebView2: Chromium sedang menahan semua
+// permintaannya (internal/host/hubdoor.go). keys kosong atau null mencari jalannya, selain itu kunci relay hub-nya.
+func (c *cableway) Ask(keys json.RawMessage) any {
+	var in *wayKeys
+	if len(keys) > 0 && json.Unmarshal(keys, &in) != nil {
+		return nil
+	}
+	if in == nil {
+		return c.open(true)
+	}
+	return c.relay(in.ID, in.Hub)
 }
 
 func (c *cableway) close() {
@@ -521,10 +614,17 @@ func publicAddr(ctx context.Context, conn *net.UDPConn, servers []net.Addr) (net
 	}
 	buf := make([]byte, 1500)
 	for ctx.Err() == nil {
+		now := time.Now()
+		next := now.Add(cableAgain)
+		if end, ok := ctx.Deadline(); ok && end.Before(next) {
+			if next = end; !end.After(now) {
+				break
+			}
+		}
 		for _, s := range servers {
 			conn.WriteTo(req, s)
 		}
-		conn.SetReadDeadline(time.Now().Add(cableAgain))
+		conn.SetReadDeadline(next)
 		for {
 			n, _, err := conn.ReadFrom(buf)
 			if err != nil {

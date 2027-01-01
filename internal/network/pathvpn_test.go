@@ -333,8 +333,13 @@ func TestFullTunnelVPNKeepsDirectPath(t *testing.T) {
 			drop: func(f, to string, at time.Duration) bool {
 				return f == worldHome && to == worldPeer && at < 900*time.Millisecond
 			}},
-		// VPN yang menutup jalan lain (kill switch): relay hub pun hanya terjangkau lewat VPN
-		"kabel ditutup VPN": {drop: at(worldHome), card: worldTun, path: "VPN (OpenVPN)", early: VpnHoldFor, late: vpnRelayWait},
+		// VPN yang menutup jalan lain (kill switch): relay hub pun hanya terjangkau lewat VPN. Itu ketahuan sesudah ShutWait, jadi tidak ditunggu
+		// sampai VpnHoldFor, dan relay pun boleh dipakai lebih awal bila hanya itu yang ada
+		"kabel ditutup VPN": {drop: at(worldHome), card: worldTun, path: "VPN (OpenVPN)", early: ShutWait, late: VpnHoldFor},
+		"kabel ditutup VPN yang ketat": {drop: func(f, to string, d time.Duration) bool {
+			return at(worldHome)(f, to, d) || f != worldHub && to != worldHub
+		},
+			card: worldTun, path: "Relay", early: ShutWait + vpnRelayWait - VpnHoldFor, late: vpnRelayWait},
 		// jalan langsung tertutup, dan jaringan pribadinya hampir secepat relay: tidak perlu membebani hub
 		"jaringan pribadi yang dekat": {vpn: &zerotier, far: 20 * time.Millisecond, drop: noDirect, card: worldTun, path: "ZeroTier",
 			early: VpnHoldFor, late: vpnRelayWait},

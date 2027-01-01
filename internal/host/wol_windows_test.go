@@ -89,7 +89,10 @@ func TestHostObeysOnlySignedWake(t *testing.T) {
 	}
 	dial := func() (proto.Msg, *proto.WsConn, chan error) {
 		done := make(chan error, 1)
-		go func() { done <- h.runHubOnce("ws"+strings.TrimPrefix(srv.URL, "http"), true) }()
+		go func() {
+			err, _ := h.runHubOnce("ws"+strings.TrimPrefix(srv.URL, "http"), true, false)
+			done <- err
+		}()
 		return next("register"), <-conns, done
 	}
 	reg, ws, done := dial()
@@ -259,7 +262,7 @@ func TestRegistrationHidesAccountKey(t *testing.T) {
 	var got []string
 	for _, key := range []string{"kunci-1", "kunci-2"} {
 		h := &Host{Cfg: &config.Config{ID: "111222333", Password: "pw", Key: strings.Repeat("k", 32), AcctToken: "tok", AcctKey: key, WakeKeys: testkit.WolKey, WakeLAN: true}}
-		h.runHubOnce("ws"+strings.TrimPrefix(srv.URL, "http"), true)
+		h.runHubOnce("ws"+strings.TrimPrefix(srv.URL, "http"), true, false)
 		b, _ := json.Marshal(<-regs)
 		got = append(got, string(b))
 		h.acctEdit(func(s *proto.AcctSess) bool { s.Key = "kunci-3"; return true })

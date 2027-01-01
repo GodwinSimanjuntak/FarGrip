@@ -635,10 +635,16 @@ async function openSession(ctx, st, { ticket, host = {}, clock = false } = {}) {
           const cable = config && (config.iceServers || []).some((x) => /^turn:127\.0\.0\.1:/.test(x.urls[0])); // sesi lewat jalan kabel (cableway.go)
           if (config && 'iceTransportPolicy' in config && !cable) return (window.__lendPC = new window.__RealPC(config)); // Mikrofon & kamera (mickam.js): sungguhan
           this.config = config; this.connectionState = 'new'; this.dcs = {}; this.closed = false; this.remote = false; this.cands = []; window.__pcs.push(this); }
-        async setRemoteDescription() { this.remote = true; }
+        async setRemoteDescription(d) { this.remote = true; this.remoteDescription = d; }
         async createAnswer() { return { type: 'answer', sdp: 'v=0 jawaban-tiruan' }; }
-        async setLocalDescription() {
+        setConfiguration(c) { this.config = c; }
+        async setLocalDescription(d) {
+          this.localDescription = d;
           if (window.__pcs.indexOf(this) < (cfg.stuck || 0)) return; // jalurnya tidak pernah tersambung
+          if (this.dcs.ctrl) { // jalur baru untuk sesi yang sama: kanalnya tetap
+            if (!window.__noWay) setTimeout(() => { this.way = (this.way || 0) + 1; this.dead = this.mute = false; }, 5);
+            return;
+          }
           setTimeout(() => {
             for (const l of cfg.channels || ['input', 'ctrl', 'file']) { const dc = new FakeDC(l); this.dcs[l] = dc; this.ondatachannel && this.ondatachannel({ channel: dc }); }
             this.connectionState = 'connected'; this.onconnectionstatechange && this.onconnectionstatechange();
@@ -1189,7 +1195,8 @@ const privSent = (page, n) => page.evaluate((i) => window.__pcs[i].dcs.ctrl.sent
 const failPc = (page) => page.evaluate(() => { const pc = window.__pcs[window.__pcs.length - 1]; pc.connectionState = 'failed'; pc.onconnectionstatechange(); });
 // Sesi dengan jalur yang bisa mati tanpa kabar (pulse di app.js): tiap PeerConnection tiruan menerima data sampai dead = true.
 // routes = jawaban layanan lokal tambahan; stuck = jalur sambungan pertama tidak pernah tersambung (dikembalikan sebelum tersambung)
-async function openWatched(ctx, { password = 'rahasia', routes, stuck = 0 } = {}) {
+// caps: kemampuan PC itu. 'jam' = ia menjawab pertanyaan kecil selama jalurnya hidup, 'resume' = sesinya bisa diteruskan di jalur yang baru.
+async function openWatched(ctx, { password = 'rahasia', routes, stuck = 0, caps, channels } = {}) {
   const before = ctx.open;
   const { page } = await openSession({ ...ctx, open: (s, f, q) => before(s, async (pg) => {
     await f(pg);
@@ -1198,25 +1205,39 @@ async function openWatched(ctx, { password = 'rahasia', routes, stuck = 0 } = {}
       Object.defineProperty(window, 'BDPake', { get: () => real, set: (v) => { real = v; v.sdpMacOK = () => true;
         v.client = () => { const i = ++n; return { pake: 'pA', finish: () => ({ conf: 'cA' + i, key: new Uint8Array(16).fill(i), proved: () => true }) }; }; } });
       setInterval(() => { for (const pc of window.__pcs) if (!pc.dead && pc.connectionState !== 'new') pc.rx = (pc.rx || 0) + 1000; }, 100);
-      window.RTCPeerConnection.prototype.getStats = async function () { return new Map([['T', { type: 'transport', bytesReceived: this.rx || 0 }]]); };
+      window.RTCPeerConnection.prototype.getStats = async function () {
+        return new Map([['T', { type: 'transport', bytesReceived: this.rx || 0, selectedCandidatePairId: 'P' + (this.way || 0) }], ['P' + (this.way || 0), { type: 'candidate-pair', currentRoundTripTime: 0.04 }]]);
+      };
     });
-  }, q) }, Object.assign(baseState(), { routes }), { ticket: { id: '444555666', password }, host: { reply: false, stuck }, clock: true });
+  }, q) }, Object.assign(baseState(), { routes }), { ticket: { id: '444555666', password }, host: { reply: false, stuck, channels }, clock: true });
   await advance(page, 1000);
   const N = netOf(page);
   await N.pake(0); await N.offer(0);
   if (stuck) return { page };
   expect(await sessionUp(page) && await page.evaluate(() => S.connected), 'sesi tiruan tidak tersambung');
   await page.evaluate(() => video.dispatchEvent(new Event('playing')));
+  if (caps) {
+    await page.evaluate((m) => {
+      const pc = window.__pcs[0], c = pc.dcs.ctrl;
+      c.onsend = (d) => { const q = JSON.parse(d); if (q.t === 'jam' && !pc.dead && !pc.mute) setTimeout(() => c.push({ t: 'jam', c: q.c, h: Date.now() * 1000 }), 20); };
+      c.push(m);
+      window.__moved = 0;
+      const was = bdLend.moved; bdLend.moved = () => { window.__moved++; was(); };
+    }, { ...hostInfo('ok'), caps });
+  }
   await advance(page, 6000);
   return { page };
 }
+const RESUME_CAPS = ['privacy', 'hostmute', 'lockafter', 'secure', 'fetch', 'early', 'jam', 'resume'];
 const netOf = (page) => ({
   die: () => page.evaluate(() => { window.__pcs[window.__pcs.length - 1].dead = true; }),
   live: () => page.evaluate(() => { window.__pcs[window.__pcs.length - 1].dead = false; }),
+  mute: (on) => page.evaluate((x) => { window.__pcs[window.__pcs.length - 1].mute = x; }, on), // gambarnya datang, tetapi yang dikirim dari sini tidak sampai
   dials: () => page.evaluate(() => window.__ws.length),
-  ws: (i) => page.evaluate((n) => { const w = window.__ws[n]; return { state: w.readyState, sent: w.sent.map((m) => m.t).filter((t) => t !== 'ice' && t !== 'answer'), mac: (w.sent.find((m) => m.t === 'pake-ok') || {}).mac }; }, i),
+  ws: (i) => page.evaluate((n) => { const w = window.__ws[n], ok = w.sent.findLast((m) => m.t === 'pake-ok') || {}; return { state: w.readyState, sent: w.sent.map((m) => m.t).filter((t) => t !== 'ice' && t !== 'answer'), mac: ok.mac, resume: ok.resume }; }, i),
+  asks: () => page.evaluate(() => window.__ws.reduce((n, w) => n + w.sent.filter((m) => m.t === 'connect').length, 0)), // permintaan sambung sejauh ini
   pake: async (i) => { await page.evaluate((n) => { if (S.auth && S.auth.mode === 'ask') return; window.__ws[n].push({ t: 'pake', pake: 'pB', conf: 'cB' }); }, i); await advance(page, 500); },
-  offer: async (i) => { await page.evaluate((n) => window.__ws[n].push({ t: 'offer', sdp: 'v=0 offer-tiruan', mac: 'x' }), i); await advance(page, 500); },
+  offer: async (i, print) => { await page.evaluate(([n, f]) => window.__ws[n].push({ t: 'offer', sdp: 'v=0 offer-tiruan' + (f ? '\r\na=fingerprint:sha-256 ' + f + '\r\n' : ''), mac: 'x' }), [i, print]); await advance(page, 500); },
   note: () => page.evaluate(() => { const w = document.querySelector('#waiting'); return w.hidden ? '' : w.firstChild.textContent; }),
 });
 // bar sesi: bagian yang bertumpuk atau keluar layar
@@ -4785,7 +4806,7 @@ const SCENARIOS = {
     await page.route('https://hub.contoh.id/**', async (r) => {
       const u = new URL(r.request().url());
       // gambar yang masih diunduh waktu skenarionya selesai tidak boleh menghentikan semua skenario sesudahnya
-      try { await r.fulfill({ response: await r.fetch({ url: at + (u.pathname === '/login' ? '/' : u.pathname) + u.search }) }); } catch (e) { if (!page.isClosed()) throw e; }
+      try { await r.fulfill({ response: await r.fetch({ url: at + (u.pathname === '/login' ? '/' : u.pathname) + u.search }) }); } catch (e) { if (!page.isClosed() && !/disposed|closed/.test(e.message)) throw e; }
     });
     await page.addInitScript(() => {
       const l = window.__seen = [], look = () => {
@@ -7078,10 +7099,10 @@ const SCENARIOS = {
     await N.die();
     await advance(page, 2500);
     await page.evaluate(() => window.__ws[1].push({ t: 'bye', reason: 'host-offline' }));
-    await advance(page, 1000);
-    expect((await N.dials()) === 3 && (await N.ws(2)).sent.join() === 'connect', 'tidak langsung diketuk lagi: ' + await N.dials());
-    await N.pake(2); await N.offer(2);
-    expect(await page.evaluate(() => S.connected && !S.reconnecting), 'tidak tersambung lagi');
+    await advance(page, 500);
+    expect((await N.dials()) === 2 && (await N.ws(1)).sent.join() === 'connect,connect', 'tidak langsung diketuk lagi lewat soket yang sama: ' + JSON.stringify(await N.ws(1)));
+    await N.pake(1); await N.offer(1);
+    expect(await page.evaluate(() => S.connected && !S.reconnecting && window.__pcs.length === 2), 'tidak tersambung lagi');
 
     // VPN-nya butuh 20 detik untuk tersambung: selama itu hub menjawab PC itu tidak ada. Yang tidak sampai ke sana tidak dijatah
     ({ page } = await openWatched(ctx));
@@ -7089,14 +7110,13 @@ const SCENARIOS = {
     await N.die();
     for (let i = 0; i < 40; i++) {
       await advance(page, 500);
-      await page.evaluate(() => { for (const w of window.__ws.slice(1)) if (w.readyState === 1 && w.sent.length && !w.told) { w.told = true; w.push({ t: 'error', reason: 'offline' }); } });
+      await page.evaluate(() => { for (const w of window.__ws.slice(1)) { const n = w.sent.filter((m) => m.t === 'connect').length; if (w.readyState === 1 && n > (w.told || 0)) { w.told = n; w.push({ t: 'error', reason: 'offline' }); } } });
     }
-    const late = await N.dials();
-    expect(late >= 6 && late <= 9, 'ketukan selama 20 detik: ' + (late - 1));
-    for (let i = 0; i < 8 && (await N.dials()) === late; i++) await advance(page, 500);
-    await advance(page, 500);
+    const late = await N.asks() - 1;
+    expect(late >= 8 && late <= 14, 'ketukan selama 20 detik: ' + late); // hub menerima 20 semenit
+    for (let i = 0; i < 8 && (await N.asks()) - 1 === late; i++) await advance(page, 500);
     await N.pake((await N.dials()) - 1);
-    expect((await N.ws((await N.dials()) - 1)).sent.join() === 'connect,pake-ok', 'PC itu sudah kembali, tetapi tidak diketuk: ' + await N.dials());
+    expect((await N.ws((await N.dials()) - 1)).sent.at(-1) === 'pake-ok', 'PC itu sudah kembali, tetapi tidak diketuk: ' + await N.dials());
 
     ({ page } = await openWatched(ctx));
     N = netOf(page);
@@ -7125,6 +7145,191 @@ const SCENARIOS = {
     await page.evaluate(() => window.__ws[2].push({ t: 'reject', reason: 'bad-password' }));
     await advance(page, 15000);
     expect(((await ended()) || { args: [] }).args[1] === 'pw-changed', 'ditolak, dan jalurnya tetap mati: ' + JSON.stringify(await ended()));
+  },
+
+  // PC versi baru: yang diganti hanya jalurnya. Gambar, kanal, dan kunci enkripsinya tetap, tidak ada pesan di layar, dan tiap kali diteruskan
+  // buktinya memakai kunci dari yang sebelumnya.
+  async 'sesi: jaringan berganti, diteruskan di sesi yang sama'(ctx) {
+    const { page } = await openWatched(ctx, { caps: RESUME_CAPS });
+    const N = netOf(page);
+    await page.evaluate(() => { window.__chan = S.ch.ctrl; window.__note = 0; new MutationObserver(() => { if (!document.querySelector('#waiting').hidden) window.__note++; }).observe(document.querySelector('#waiting'), { attributes: true }); });
+    for (let n = 1; n <= 3; n++) {
+      await N.die();
+      await advance(page, 500);
+      expect((await N.asks()) === n, n + ': sudah diketuk sesudah setengah detik');
+      await advance(page, 1000);
+      expect((await N.dials()) === n + 1 && (await N.ws(n)).sent.join() === 'connect', n + ': sesudah 1,5 detik: ' + JSON.stringify(await N.ws(n)));
+      await N.pake(n);
+      const m = await N.ws(n);
+      expect(m.sent.join() === 'connect,pake-ok' && m.resume === true && m.mac === await page.evaluate((k) => BDPake.backMac(new Uint8Array(16).fill(k), 'cA' + (k + 1)), n), n + ': bukti pengontrol yang kembali: ' + JSON.stringify(m));
+      expect((await N.ws(n - 1)).state === 1, n + ': sambungan lamanya dilepas sebelum PC itu menjawab');
+      await N.offer(n);
+      const st = await page.evaluate((k) => {
+        const a = window.__ws[k].sent.find((x) => x.t === 'answer');
+        return { up: S.connected && !S.reconnecting, pcs: window.__pcs.length, closed: window.__pcs[0].closed, chan: S.ch.ctrl === window.__chan, again: !!S.pulse.again, hush: S.hush, moved: window.__moved,
+          old: window.__ws[k - 1].readyState, mac: !!a && a.mac === BDPake.sdpMac(new Uint8Array(16).fill(k + 1), 'answer', a.sdp), cable: window.__pcs[0].config.iceTransportPolicy };
+      }, n);
+      expect(st.up && st.pcs === 1 && !st.closed && st.chan && !st.again && !st.hush && st.moved === n && st.old === 3 && st.mac && st.cable === 'all', n + ': sesudah diteruskan: ' + JSON.stringify(st));
+      await advance(page, 2000);
+      expect((await N.asks()) === n + 1, n + ': masih diketuk sesudah diteruskan');
+    }
+    expect((await page.evaluate(() => window.__note)) === 0 && !(await relays(page)).some((x) => x.name === 'ended'), 'ada pesan di layar, atau sesinya berakhir');
+  },
+
+  // PC itu boleh membuka sesi baru, mis. karena sesi yang lama sudah ditutupnya: dikenali dari sidik jari enkripsinya. Jalur baru yang tidak
+  // jadi dicoba sekali lagi, lalu sesinya dibuka ulang. Tawaran yang tidak terbukti dari PC itu tidak dipakai.
+  async 'sesi: yang tidak bisa diteruskan dibuka ulang'(ctx) {
+    let { page } = await openWatched(ctx, { caps: RESUME_CAPS });
+    let N = netOf(page);
+    await N.die(); await advance(page, 1500);
+    await N.pake(1); await N.offer(1, 'AA:BB');
+    expect(await page.evaluate(() => S.connected && !S.reconnecting && window.__pcs.length === 2 && window.__pcs[0].closed && S.ws === window.__ws[1]) && (await N.dials()) === 2, 'PC itu membuka sesi baru: ' + await N.dials());
+
+    ({ page } = await openWatched(ctx, { caps: RESUME_CAPS }));
+    N = netOf(page);
+    await page.evaluate(() => { window.__noWay = true; });
+    await N.die(); await advance(page, 1500);
+    for (let n = 1; n <= 2; n++) {
+      await N.pake(n);
+      expect((await N.ws(n)).resume === true, n + ': tidak diminta diteruskan');
+      await N.offer(n);
+      await advance(page, 6000);
+      expect((await N.dials()) === n + 1, n + ': menyerah sebelum 8 detik');
+      await advance(page, 2500);
+      expect((await N.dials()) === n + 2 && (await N.ws(n + 1)).sent.join() === 'connect' && (await N.ws(n)).state === 3, n + ': tidak dicoba lagi: ' + await N.dials());
+    }
+    await N.pake(3);
+    const m = await N.ws(3);
+    expect(m.sent.join() === 'connect,pake-ok' && !m.resume && m.mac === await page.evaluate(() => BDPake.backMac(new Uint8Array(16).fill(3), 'cA4')), 'sesudah dua kali gagal: ' + JSON.stringify(m));
+    await N.offer(3);
+    expect(await page.evaluate(() => S.connected && !S.reconnecting && window.__pcs.length === 2 && window.__pcs[0].closed), 'sesinya tidak dibuka ulang');
+
+    ({ page } = await openWatched(ctx, { caps: RESUME_CAPS }));
+    N = netOf(page);
+    await N.die(); await advance(page, 1500);
+    await N.pake(1);
+    await page.evaluate(() => { BDPake.sdpMacOK = () => false; window.__pcs[0].remoteDescription = null; });
+    await N.offer(1);
+    expect((await N.ws(1)).sent.join() === 'connect,pake-ok,bye' && await page.evaluate(() => S.connected && window.__pcs.length === 1 && !window.__pcs[0].remoteDescription), 'tawaran palsu dipakai: ' + JSON.stringify(await N.ws(1)));
+  },
+
+  // Di aplikasi Windows hub dan jalan kabelnya juga diminta ke aplikasi (AppSocket, askWay): sesudah alamat PC ini berganti, Chromium menahan
+  // semua permintaannya dua detik. Yang lebih dulu terbuka yang dipakai, dan yang lain ditutup.
+  async 'sesi: jaringan berganti, hub dibuka lewat aplikasi'(ctx) {
+    const door = (n) => ({ urls: [`turn:127.0.0.1:${n}?transport=udp`], username: 'u', credential: 'p' });
+    const way = { id: 'jalan-9', lan: '192.168.100.12', wan: '140.213.1.2', any: '10.2.0.2', vpn: 'Proton VPN', ice: [door(1), door(2), door(3)] };
+    const open = async (routes) => {
+      const { page } = await openWatched(ctx, { caps: RESUME_CAPS, routes });
+      const asked = (cmd) => page.evaluate((c) => window.__posts.filter((m) => m.cmd === c), cmd);
+      const tell = async (id, what, data = '') => { await page.evaluate(([i, w, d]) => window.bdHub(i, w, d), [id, what, typeof data === 'string' ? data : JSON.stringify(data)]); await advance(page, 500); };
+      const sent = async (id) => (await asked('hubSend')).filter((m) => m.id === id).map((m) => JSON.parse(m.text)).filter((m) => m.t !== 'ice');
+      return { page, N: netOf(page), asked, tell, sent };
+    };
+    let held = false; // Chromium menahan soket dan pertanyaannya
+    const routes = { '/api/local/jalan': (req, res, body, json) => json(null, held ? 503 : 200) };
+    const { page, N, asked, tell, sent } = await open(routes);
+    expect(!(await asked('hub')).length && !(await asked('way')).length, 'aplikasinya ditanya sebelum jaringannya berganti');
+    held = true;
+    await page.evaluate(() => { window.WebSocket = class { constructor(url) { this.url = url; this.readyState = 0; this.sent = []; window.__ws.push(this); } send() { /* */ } close() { this.readyState = 3; } }; });
+    await N.die(); await advance(page, 1000);
+    const [h, more] = await asked('hub'), base = await page.evaluate(() => S.base);
+    expect(h && !more && h.args.join() === base + ',wss://hub.contoh.id' && (await N.dials()) > 1 && !(await sent(h.id)).length, 'hub diminta ke aplikasi: ' + JSON.stringify([h, more, base]));
+    await tell(h.id, 'open', base);
+    const tries = await N.dials();
+    expect((await sent(h.id)).map((m) => m.t).join() === 'connect' && await page.evaluate(() => window.__ws.slice(1).every((w) => w.readyState === 3)), 'sesudah terbuka lewat aplikasi: ' + JSON.stringify(await sent(h.id)));
+    await tell(h.id, 'message', { t: 'pake', pake: 'pB', conf: 'cB' });
+    const ok = (await sent(h.id))[1];
+    expect(ok && ok.t === 'pake-ok' && ok.resume === true, 'bukti pengontrolnya: ' + JSON.stringify(ok));
+    const [w1] = await asked('way');
+    expect(w1 && w1.args === null, 'jalan kabelnya tidak ditanyakan: ' + JSON.stringify(w1));
+    await tell(h.id, 'message', { t: 'offer', sdp: 'v=0 offer-tiruan', mac: 'x' });
+    expect(!(await sent(h.id)).some((m) => m.t === 'answer'), 'dijawab sebelum jalan kabelnya diketahui');
+    await tell(w1.id, 'way', way);
+    const w2 = (await asked('way'))[1];
+    expect(w2 && w2.args.id === 'jalan-9' && Array.isArray(w2.args.hub), 'kunci relaynya tidak diberikan: ' + JSON.stringify(w2));
+    await tell(w2.id, 'way', way);
+    const st = await page.evaluate(() => ({ up: S.connected && !S.pulse.again && !S.hush, app: S.ws instanceof AppSocket, pcs: window.__pcs.length, policy: window.__pcs[0].config.iceTransportPolicy, doors: window.__pcs[0].config.iceServers.length }));
+    expect(st.up && st.app && st.pcs === 1 && st.policy === 'relay' && st.doors === 3 && (await N.dials()) === tries, 'diteruskan: ' + JSON.stringify(st));
+    await tell(w1.id, 'way', { ...way, id: 'basi' }); // jawaban yang terlambat, dan nomor yang tidak dikenal
+    await tell('bukan-apa-apa', 'close');
+    expect(await page.evaluate(() => S.connected && S.ws.readyState === 1), 'kabar yang basi mengganggu sesinya');
+    // aplikasinya mengabarkan soketnya putus: jaringannya mungkin berganti lagi, dan jalurnya ternyata masih hidup
+    await tell(h.id, 'close');
+    await advance(page, 7000);
+    const gone = (await asked('hubClose')).map((m) => m.id), all = (await asked('hub')).map((m) => m.id);
+    expect(all.length > 1 && all.slice(1).every((id) => gone.includes(id)) && await page.evaluate(() => S.connected && !S.hush && window.__pcs.length === 1), 'sesudah soketnya putus: ' + JSON.stringify([all, gone]));
+
+    // Chromium lebih dulu: pintu aplikasinya ditutup, dan jawabannya yang terlambat tidak dipakai. Aplikasi yang gagal tidak menghalangi apa pun.
+    held = false;
+    for (const how of ['terlambat', 'gagal']) {
+      const B = await open(routes);
+      if (how === 'gagal') await B.page.evaluate(() => { const was = window.chrome.webview.postMessage; window.chrome.webview.postMessage = (s) => { was(s); const m = JSON.parse(s); if (m.cmd === 'hub') setTimeout(() => window.bdHub(m.id, 'close', ''), 1); }; });
+      await B.N.die(); await advance(B.page, 1500);
+      const [a] = await B.asked('hub');
+      if (how === 'terlambat') {
+        expect((await B.asked('hubClose')).some((m) => m.id === a.id), 'pintu aplikasinya dibiarkan terbuka');
+        await B.tell(a.id, 'open', base);
+      }
+      await B.N.pake(1); await B.N.offer(1);
+      const x = await B.page.evaluate(() => ({ up: S.connected && !S.pulse.again && !S.hush, mine: S.ws === window.__ws[1], pcs: window.__pcs.length }));
+      expect(x.up && x.mine && x.pcs === 1 && !(await B.sent(a.id)).length, how + ': ' + JSON.stringify(x));
+    }
+  },
+
+  // Ada tanda jaringan di sini berganti: PC itu langsung ditanya. Dijawab: tidak ada yang terlihat. Tidak dijawab: diketuk, walau gambarnya masih
+  // datang lewat jalan yang lama (VPN yang baru menyala hanya mengubah jalan keluarnya).
+  async 'sesi: ada tanda jaringannya berganti, PC itu langsung ditanya'(ctx) {
+    for (const how of ['browser', 'hub', 'aplikasi']) { // aplikasi: watchRoute di internal/app
+      const { page } = await openWatched(ctx, { caps: RESUME_CAPS });
+      const N = netOf(page);
+      // taksiran kecepatan browser yang berganti bukan jaringan yang berganti: gerak mouse tidak ditahan, dan hub tidak dihubungi
+      const held = await page.evaluate(() => { navigator.connection.dispatchEvent(new Event('change')); return S.hush; });
+      await advance(page, 1000);
+      expect(!held && (await N.dials()) === 1, how + ': taksiran kecepatannya dianggap jaringan yang berganti');
+      await page.evaluate((h) => { if (h === 'hub') window.__ws[0].close(); else if (h === 'aplikasi') window.bdMoved(); else window.dispatchEvent(new Event('online')); }, how);
+      await advance(page, 7000);
+      expect((await N.asks()) === 1 && (await N.dials()) <= 3 && await page.evaluate(() => S.connected && !S.hush && window.__pcs.length === 1), how + ': jalurnya hidup, tetapi diketuk, atau hub-nya dihubungi berkali-kali: ' + await N.dials());
+      await N.mute(true);
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await advance(page, 1000);
+      const k = (await N.dials()) - 1;
+      expect((await N.asks()) === 2 && await page.evaluate(() => S.hush), how + ': yang dikirim tidak sampai, tetapi belum diketuk sesudah sedetik: ' + await N.asks());
+      await N.pake(k); await N.offer(k);
+      expect((await N.ws(k)).resume === true && await page.evaluate(() => S.connected && !S.hush && !S.pulse.again && window.__pcs.length === 1 && window.__moved === 1), how + ': tidak diteruskan: ' + JSON.stringify(await N.ws(k)));
+    }
+  },
+
+  // Selama jalurnya mati tidak ada yang dititipkan ke kanalnya: browser baru mengulangnya beberapa detik sesudah jalurnya hidup. Klik dan ketikan
+  // menyusul begitu diteruskan, berurutan, tepat sekali, dan masing-masing di posisi mouse saat itu.
+  async 'sesi: klik dan ketikan selama jalurnya mati menyusul sesudah diteruskan'(ctx) {
+    const { page } = await openWatched(ctx, { caps: RESUME_CAPS, channels: ['input', 'move', 'ctrl', 'file'] });
+    const N = netOf(page);
+    await page.evaluate(() => {
+      const v = document.querySelector('#video'), st = document.querySelector('#stage');
+      Object.defineProperty(v, 'videoWidth', { value: 1000 }); Object.defineProperty(v, 'videoHeight', { value: 500 });
+      st.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 500 });
+      window.__ev = (t, x, o) => st.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, clientX: x, clientY: 250, ...o }));
+      window.__take = (l) => window.__pcs[0].dcs[l].sent.splice(0);
+    });
+    const mouse = async (x) => { await page.evaluate((v) => window.__ev('mousemove', v), x); await advance(page, 500); };
+    await mouse(100);
+    expect((await page.evaluate(() => window.__take('move'))).some((m) => m[0] === 'm' && m[1] === 0.1), 'selagi jalurnya hidup: gerakannya tidak dikirim');
+    await N.die(); await advance(page, 1500);
+    await page.evaluate(() => { window.__take('input'); window.__take('move'); });
+    await mouse(200); await mouse(300);
+    await page.evaluate(() => { sendKey('KeyA', true); sendIn('k', 'KeyA', 1, 1); sendIn('k', 'KeyA', 1, 1); sendKey('KeyA', false); });
+    await mouse(400);
+    await page.evaluate(() => { window.__ev('mousedown', 400, { button: 0 }); window.__ev('mouseup', 400, { button: 0 }); });
+    await mouse(450);
+    const dead = await page.evaluate(() => ({ input: window.__take('input'), move: window.__take('move') }));
+    expect(!dead.move.length && !dead.input.length, 'dikirim selama jalurnya mati: ' + JSON.stringify(dead));
+    await N.pake(1); await N.offer(1);
+    const back = await page.evaluate(() => ({ input: JSON.stringify(window.__take('input').map((m) => (m[0] === 'm' ? m.slice(0, 3) : m))), move: window.__take('move') }));
+    expect(back.input === '[["m",0.3,0.5],["k","KeyA",1],["k","KeyA",0],["m",0.4,0.5],["b",0,1],["b",0,0],["m",0.45,0.5]]', 'yang menyusul: ' + back.input);
+    const last = back.move.findLast((m) => m[0] === 'm');
+    expect(last && last[1] === 0.45 && back.move.some((m) => m[0] === 'x' && JSON.stringify(m).includes('["k","KeyA",1],["k","KeyA",0]')), 'posisi terakhirnya, atau salinan kliknya: ' + JSON.stringify(back.move));
+    await mouse(500);
+    expect((await page.evaluate(() => window.__take('move'))).some((m) => m[0] === 'm' && m[1] === 0.5), 'sesudah diteruskan: gerakannya tidak dikirim lagi');
   },
 
   // Sesi yang disetujui orang di sana tanpa password tidak diketuk: menyambung ulang berarti menanyai orang itu lagi.
@@ -10368,6 +10573,19 @@ const SCENARIOS = {
     await N.pake(1); await N.offer(1);
     const got = await page.evaluate(() => ({ up: S.connected, pcs: window.__pcs.length, policy: window.__pcs[1].config.iceTransportPolicy, doors: window.__pcs[1].config.iceServers.length }));
     expect(got.up && got.pcs === 2 && got.policy === 'relay' && got.doors === 3 && gets === 2, 'sesudah VPN menyala: ' + JSON.stringify(got) + ', dicari ' + gets + ' kali');
+
+    // PC versi baru: sesinya yang sama, dan jalan kabelnya datang dan pergi bersama VPN-nya
+    vpn = false; gets = 0;
+    const { page: p2 } = await openWatched(ctx, { routes, caps: RESUME_CAPS });
+    const M = netOf(p2);
+    for (let n = 1; n <= 2; n++) {
+      vpn = n === 1;
+      await M.die();
+      await advance(p2, 2500);
+      await M.pake(n); await M.offer(n); await advance(p2, 500); // jalan kabelnya ditanyakan dulu
+      const now = await p2.evaluate(() => ({ up: S.connected && !S.pulse.again, pcs: window.__pcs.length, policy: window.__pcs[0].config.iceTransportPolicy, doors: window.__pcs[0].config.iceServers.filter((x) => /127\.0\.0\.1/.test(x.urls[0])).length }));
+      expect(now.up && now.pcs === 1 && now.policy === (vpn ? 'relay' : 'all') && now.doors === (vpn ? 3 : 0) && gets === n + 1, 'diteruskan, VPN ' + (vpn ? 'menyala' : 'mati') + ': ' + JSON.stringify(now) + ', dicari ' + gets + ' kali');
+    }
   },
   // Update yang tidak berhasil dijelaskan di dasbor, siapa pun yang memulainya: yang baru ketahuan sesudah FarGrip dimulai ulang,
   // yang dipasang dari dialog, dan yang otomatis. "Nanti" menyembunyikannya sampai ada yang berubah atau FarGrip dibuka lagi.

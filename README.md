@@ -18,6 +18,7 @@
 - **Help someone else.** Ask for the ID and password shown on their PC. You need no account, but FarGrip there has to be signed in to one.
 - **Get a smooth picture,** up to 240 fps with a bitrate of up to 500 Mbps, and hear that PC's sound. It is sent when that PC's screen changes, so a still screen uses almost no network.
 - **Copy and paste both ways,** and send or fetch files during a session.
+- **Switch your VPN during a session.** The picture pauses for a second or two, then the same session carries on. Both PCs need version 0.3.5 or later.
 - **Answer the Windows sign-in screen** and administrator prompts remotely.
 - **Hide what you are doing.** While you work, that PC's monitor can go black or show an animated scene, such as an aquarium or a sleeping cat, with your own words on it, or a picture of your own. Its keyboard and mouse are blocked, and its Start menu, notifications and mouse pointer stay hidden.
 - **Work undisturbed.** Block that PC's own keyboard and mouse, so only your session can use it. People there can release them with Ctrl+Alt+Del.

@@ -127,7 +127,7 @@ func TestClientLostWaits(t *testing.T) {
 			for c.ReadJSON(&proto.Msg{}) == nil {
 			}
 		})
-		go h.runHubOnce(testkit.WsBase(srv.URL), true)
+		go h.runHubOnce(testkit.WsBase(srv.URL), true, false)
 		testkit.WaitFor(t, "terhubung ke hub", func() bool { return h.HubWS.Load() != nil })
 		s := afterOpen(t, h, "sesi-a", "")
 		close(say)

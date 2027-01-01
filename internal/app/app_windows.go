@@ -109,6 +109,9 @@ type Win struct {
 	media      *mediaGuard   // penjaga izin mikrofon dan kamera (mediaperm_windows.go)
 	probe      int           // nomor pemeriksaan tampilan terakhir (checkPage)
 	probeOK    bool          // pemeriksaan itu sudah dijawab halaman
+
+	doorMu sync.Mutex
+	doors  map[string]*hubDoor // soket ke hub yang dibuka untuk halamannya (hubdoor_windows.go)
 }
 
 type App struct {
@@ -124,6 +127,9 @@ type App struct {
 
 	tickMu  sync.Mutex
 	tickets map[string][]byte // tiket sekali pakai: data koneksi untuk jendela sesi baru
+
+	askWay   func(keys json.RawMessage) any // jalan kabel (cableway.go)
+	wayMoved func()
 
 	swallowed map[uint32]string
 	quitting  bool
@@ -222,7 +228,9 @@ func runApp(args []string) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write(b)
 	}))
-	r.Hub.Handle("/api/local/jalan", hub.LocalOnly(network.NewCableway(network.FreshIfaces).ServeHTTP)) // sesi keluar lewat kabel walau PC ini memakai VPN
+	way := network.NewCableway(network.FreshIfaces) // sesi keluar lewat kabel walau PC ini memakai VPN
+	r.Hub.Handle("/api/local/jalan", hub.LocalOnly(way.ServeHTTP))
+	a.askWay, a.wayMoved = way.Ask, way.Moved
 	r.Host.Approver = a.askApproval
 	desktop.RequestRestart = func() {
 		a.restart = true
@@ -244,6 +252,7 @@ func runApp(args []string) {
 	r.Host.ShowHook.Store(func() { winapi.ProcPostMessage.Call(a.main.hwnd, wmAppShow, 0, 0) })
 	go a.runTray()
 	go a.runKeyboardHook()
+	go a.watchRoute()
 	a.loop()
 	log.Printf("==== %s keluar", common.AppName)
 	if a.restart {
@@ -901,6 +910,8 @@ func (w *Win) onWebMessage(raw string) {
 		nb, _ := json.Marshal(m.Name)
 		ib, _ := json.Marshal(m.ID)
 		a.evalIn(a.main, "window.shell && shell.relay && shell.relay("+string(nb)+","+string(ib)+","+string(m.Args)+")")
+	case "hub", "hubSend", "hubClose", "way": // jendela sesi yang jaringannya berganti
+		w.onDoor(m.Cmd, m.ID, m.Text, m.Args)
 	case "approve": // jawaban dialog persetujuan sambungan masuk (hanya dari jendela utama)
 		if w.session {
 			return

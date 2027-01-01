@@ -251,11 +251,16 @@ func (c *FlowCtl) Levels(chosen, top int, relay bool) {
 	}
 }
 
-// Forget: jalurnya berganti, jadi yang diketahui tentang yang lama tidak berlaku lagi.
+// Forget: jalurnya berganti, jadi yang diketahui tentang yang lama tidak berlaku lagi, juga yang sedang dinilai: waktu tempuh terendahnya, dan
+// laporan tentang paket yang hilang bersama jalur itu. Batasnya tetap, sebagai percobaan seperti di awal sesi.
 func (c *FlowCtl) Forget() {
-	c.flops, c.cuts, c.Undo, c.flowKnown = 0, 0, nil, flowKnown{slack: 1, AskAt: c.w.Now()}
+	now, hunger := c.w.Now(), max(c.hunger, 3)
+	c.w.skip()
+	c.set(c.Limit)
+	c.flops, c.cuts, c.Undo, c.flowKnown = 0, 0, nil, flowKnown{slack: 1, AskAt: now}
 	c.gusts, c.few, c.of, c.fell = nil, 0, 0, [2]time.Duration{}
-	c.hunger = max(c.hunger, 3)
+	c.lowAt, c.loss0, c.lossTil, c.leakTil, c.foreign, c.mendTil = 0, 0, 0, 0, 0, 0
+	c.hunger, c.loose = hunger, true
 }
 
 func (c *FlowCtl) set(limit int) {

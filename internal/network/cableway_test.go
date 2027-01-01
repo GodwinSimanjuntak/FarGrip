@@ -101,6 +101,7 @@ func TestCablewayOnlyWhenNeeded(t *testing.T) {
 	if w := cableCall(t, c, "POST", post{}); w != nil {
 		t.Errorf("tanpa VPN penuh, kunci relay: %+v", w)
 	}
+	testkit.WaitFor(t, "server STUN dicari selagi VPN-nya belum ada", func() bool { return len(c.stunKnown()) == 1 })
 	c, _ = testCableway(t, true, false)
 	start := time.Now()
 	if w := cableCall(t, c, "GET", nil); w == nil || w.ICE != nil || w.ID != "" || w.VPN != "Proton VPN" || time.Since(start) > 3*cableWait {
@@ -139,9 +140,75 @@ func TestCablewayOnlyWhenNeeded(t *testing.T) {
 	if got := cableCall(t, c, "POST", post{w.ID, hub}); got != nil || len(c.ways) != cableKeep {
 		t.Errorf("jalan lama masih diingat: %+v, %d jalan", got, len(c.ways))
 	}
-	c.servers = func(context.Context) []net.Addr { return nil } // DNS lewat VPN-nya tidak menjawab: alamat yang tadi masih dipakai
+	live := c.stunKnown()
+	c.servers = func(ctx context.Context) []net.Addr { <-ctx.Done(); return nil } // DNS lewat VPN-nya tidak menjawab: alamat yang tadi langsung dipakai
+	start = time.Now()
+	if w = cableCall(t, c, "GET", nil); w == nil || w.LAN != "127.0.0.2" || time.Since(start) > cableWait*2/3 {
+		t.Errorf("DNS tidak menjawab: %+v sesudah %v", w, time.Since(start))
+	}
+	// server STUN-nya pindah alamat sejak terakhir ditemukan
+	c.mu.Lock()
+	c.stun = []net.Addr{&net.UDPAddr{IP: net.IPv4(127, 0, 0, 77), Port: 9}}
+	c.mu.Unlock()
+	c.servers = func(context.Context) []net.Addr { return live }
 	if w = cableCall(t, c, "GET", nil); w == nil || w.LAN != "127.0.0.2" {
-		t.Errorf("DNS tidak menjawab: %+v", w)
+		t.Errorf("server STUN pindah alamat: %+v", w)
+	}
+}
+
+// Jaringannya berganti di tengah sesi, dan gambarnya berhenti sampai ini dijawab: lewat jembatan aplikasinya (Ask), dengan pemeriksaan yang sudah
+// dimulai begitu rutenya berganti (Moved).
+func TestCablewayHurry(t *testing.T) {
+	if from := loopbackSource(t, "127.0.0.2"); from != "127.0.0.2" {
+		t.Skipf("TIDAK DIUJI: paket dari 127.0.0.2 terlihat berasal dari %s di mesin ini", from)
+	}
+	ask := func(c *cableway, keys string) (w *cableWay, took time.Duration) {
+		start := time.Now()
+		w, _ = c.Ask(json.RawMessage(keys)).(*cableWay)
+		return w, time.Since(start)
+	}
+	c, _ := testCableway(t, false, true)
+	c.Moved()
+	if w, _ := ask(c, "null"); w != nil || c.look != nil {
+		t.Errorf("VPN-nya mati: %+v", w)
+	}
+
+	// VPN-nya menutup kabelnya: server STUN yang tadi menjawab sekarang diam, dan DNS-nya tidak ditunggu
+	c, asked := testCableway(t, true, false)
+	c.stun = c.servers(t.Context())
+	c.servers = func(ctx context.Context) []net.Addr { <-ctx.Done(); return nil }
+	if w, took := ask(c, ""); w == nil || w.ICE != nil || w.VPN != "Proton VPN" || took > cableSoon+150*time.Millisecond {
+		t.Errorf("kabel ditutup: %+v sesudah %v", w, took)
+	}
+	done, before := make(chan struct{}), asked.Load()
+	go func() { c.Moved(); close(done) }()
+	testkit.WaitFor(t, "kartunya diperiksa begitu rutenya berganti", func() bool { return asked.Load() > before })
+	time.Sleep(cableSoon / 2)
+	if w, took := ask(c, "null"); w == nil || w.ICE != nil || took > cableSoon*3/4 {
+		t.Errorf("pemeriksaan yang sedang jalan tidak dipakai: %+v sesudah %v", w, took)
+	}
+	<-done
+	if n := asked.Load(); n-before > 3 {
+		t.Errorf("diperiksa dua kali: %d pertanyaan", n-before)
+	}
+	// rutenya sudah berganti lagi: yang tadi tidak berlaku
+	c.route = func() netip.Addr { return netip.MustParseAddr("100.101.1.2") }
+	before = asked.Load()
+	if w, _ := ask(c, "null"); w == nil || asked.Load() == before {
+		t.Errorf("rute yang lain memakai hasil yang lama: %+v", w)
+	}
+
+	c, _ = testCableway(t, true, true)
+	c.Moved()
+	w, _ := ask(c, "null")
+	if w == nil || w.LAN != "127.0.0.2" || len(w.ICE) != int(doorHub) {
+		t.Fatalf("kabelnya terbuka: %+v", w)
+	}
+	if got, _ := ask(c, `{"id":"`+w.ID+`","hub":[{"urls":["turn:36.86.1.2:3478?transport=udp"],"username":"u","credential":"p"}]}`); got == nil || got.ID != w.ID || len(got.ICE) != int(doors) {
+		t.Errorf("dengan relay hub: %+v", got)
+	}
+	if got, _ := ask(c, "[1]"); got != nil {
+		t.Errorf("pertanyaan yang rusak dijawab: %+v", got)
 	}
 }
 
@@ -152,7 +219,7 @@ func TestCablewaySession(t *testing.T) {
 		t.Skipf("TIDAK DIUJI: paket dari 127.0.0.2 terlihat berasal dari %s di mesin ini", from)
 	}
 	c, _ := testCableway(t, true, true)
-	way := c.open()
+	way := c.open(false)
 	if way == nil {
 		t.Fatal("jalan kabel tidak ditemukan")
 	}
@@ -240,13 +307,13 @@ func TestCablewayDoors(t *testing.T) {
 	c, _ := testCableway(t, true, true)
 	r := testRelay(t, true)
 	hub := r.Creds("c-uji")
-	first := c.open()
+	first := c.open(false)
 	if first == nil || first.ID == "" {
 		t.Fatal("jalan kabel tidak ditemukan")
 	}
 	way := c.relay(first.ID, []proto.ICEServer{hub})
 	// jalan lain yang tidak diberi kunci relay hub: pintu hub-nya tertutup, dan itu tidak mengganggu yang pertama
-	if bare := c.open(); bare == nil {
+	if bare := c.open(false); bare == nil {
 		t.Fatal("jalan kedua tidak ditemukan")
 	} else if _, err := dialDoor(t, way.ICE[doorHub].URLs[0], bare.ID, bare.ICE[0].Credential); err == nil {
 		t.Error("pintu relay hub terbuka untuk jalan yang tidak punya kuncinya")
