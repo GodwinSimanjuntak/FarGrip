@@ -520,8 +520,8 @@
             <label class="tgl"><span class="tgl-txt"></span><span class="switch"><input id="setLock" data-cfg type="checkbox" aria-label="Kunci PC ini setelah sesi berakhir"><i></i></span></label>
           </div>
           <div class="set-row">
-            <div class="set-txt"><b>Blokir keyboard dan mouse saat mode privasi</b><small>Selama perangkat yang meremote menutup layar PC ini, keyboard dan mouse di sini tidak berfungsi. Ctrl+Alt+Shift+F12 mengakhirinya kapan saja, dan setelah itu tidak bisa dinyalakan lagi: oleh sesi mana pun selama 5 menit, dan sesudah itu sampai semua sesi yang terbuka saat pintasannya ditekan sudah berakhir. Pintasan yang diketik dari jauh hanya membuka layarnya.</small></div>
-            <label class="tgl"><span class="tgl-txt"></span><span class="switch"><input id="setPrivBlock" data-cfg type="checkbox" aria-label="Blokir keyboard dan mouse saat mode privasi"><i></i></span></label>
+            <div class="set-txt"><b>Keyboard dan mouse PC ini boleh diblokir dari jauh</b><small>Perangkat yang meremote bisa memblokirnya selama sesi, dan layar privasi selalu memblokirnya. Di layar PC ini lalu tertulis cara melepasnya: Ctrl+Alt+Del. Layar privasi berakhir dengan Ctrl+Alt+Shift+F12 (kalau tidak bereaksi, tekan Ctrl+Alt+Del dulu), dan setelah itu tidak bisa dinyalakan lagi: oleh sesi mana pun selama 5 menit, dan sesudah itu sampai semua sesi yang terbuka saat pintasannya ditekan sudah berakhir. Pintasan yang diketik dari jauh hanya membuka layarnya.</small></div>
+            <label class="tgl"><span class="tgl-txt"></span><span class="switch"><input id="setPrivBlock" data-cfg type="checkbox" aria-label="Keyboard dan mouse PC ini boleh diblokir dari jauh"><i></i></span></label>
           </div>
         </div>
         <div class="set-card">
@@ -725,6 +725,8 @@
       </section>
       <section>
         <h3>Selama sesi</h3>
+        <label class="sec-row" title="Hanya input dari sini yang jalan di PC itu. Layarnya tetap terlihat di sana.">Blokir keyboard dan mouse PC remote<span class="switch"><input id="secBlock" type="checkbox"><i></i></span></label>
+        <p class="sec-note" id="secBlockNote" hidden></p>
         <label class="sec-row">Bisukan PC remote<span class="switch"><input id="secMute" type="checkbox"><i></i></span></label>
         <label class="sec-pick">Putus otomatis saat idle<select class="dd" id="secIdle"><option value="0">Tidak pernah</option><option value="5">5 menit</option><option value="10">10 menit</option><option value="15">15 menit</option><option value="30">30 menit</option><option value="60">1 jam</option></select></label>
         <h3>Setelah sesi selesai</h3>
@@ -1147,7 +1149,7 @@
   </div>
 
   <div id="bar" class="sbar">
-    <div class="sb-host"><span class="sb-logo" aria-hidden="true"></span><span class="sb-tab"><svg aria-hidden="true"><use href="#s-screen"/></svg><span id="hostName" class="hostname">…</span></span><span id="badge" class="badge">…</span><span id="privBadge" class="badge priv" hidden><svg aria-hidden="true"><use href="#s-shield"/></svg><span></span></span></div>
+    <div class="sb-host"><span class="sb-logo" aria-hidden="true"></span><span class="sb-tab"><svg aria-hidden="true"><use href="#s-screen"/></svg><span id="hostName" class="hostname">…</span></span><span id="badge" class="badge">…</span><span id="privBadge" class="badge priv" hidden><svg aria-hidden="true"><use href="#s-shield"/></svg><span></span></span><button id="lockBadge" class="badge priv" type="button" title="Keyboard dan mouse PC remote diblokir. Klik untuk melepasnya." hidden><svg aria-hidden="true"><use href="#s-keys"/></svg><span>Keyboard dan mouse PC remote diblokir</span></button></div>
     <div class="sb-right">
       <button id="lendSign" class="cc-btn lend-sign" type="button" hidden><svg id="lendSignMic" aria-hidden="true"><use href="#s-mic"/></svg><svg id="lendSignCam" aria-hidden="true"><use href="#s-cam"/></svg></button>
       <button id="bFile" class="cc-btn" type="button" title="Kirim dan ambil file"><svg aria-hidden="true"><use href="#s-file"/></svg>Transfer file</button>

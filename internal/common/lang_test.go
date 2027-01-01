@@ -228,8 +228,8 @@ func TestNativeTextBothLanguages(t *testing.T) {
 	}
 }
 
-// Bahasa hanya datang dari dasbor, dibaca sebelum kotak pesan pertama, dan hanya oleh aplikasi: host SYSTEM, layanan, dan
-// agen tetap Indonesia.
+// Bahasa hanya datang dari dasbor, dibaca sebelum kotak pesan pertama, dan hanya oleh aplikasi. Host SYSTEM memakai yang dikirim
+// aplikasinya, untuk tulisan di layar PC itu; layanan dan agen tetap Indonesia.
 func TestLangWiring(t *testing.T) {
 	src := testkit.GoSource(t, "app_windows.go")
 	run := funcText(t, src, "func runApp(")
@@ -260,7 +260,16 @@ func TestLangWiring(t *testing.T) {
 		if strings.HasSuffix(name, "/lang.go") || strings.HasSuffix(name, "/app_windows.go") {
 			continue
 		}
-		if s := testkit.GoSource(t, name); strings.Contains(s, "SetUILang(") || strings.Contains(s, "LoadLangPref(") || strings.Contains(s, "StartLang(") {
+		s := testkit.GoSource(t, name)
+		if strings.HasSuffix(name, "/host_windows.go") {
+			start := funcText(t, s, "func StartHost(")
+			sys, _, _ := strings.Cut(start, "\n\t} else {\n")
+			if !strings.Contains(sys, "WaitHostJSON()") || !strings.Contains(sys, "\t\tif cfg.English {\n\t\t\tcommon.SetUILang(\"en\")\n\t\t}\n") {
+				t.Error("host SYSTEM tidak memakai bahasa yang dikirim aplikasinya")
+			}
+			s = strings.Replace(s, "common.SetUILang(\"en\")", "", 1)
+		}
+		if strings.Contains(s, "SetUILang(") || strings.Contains(s, "LoadLangPref(") || strings.Contains(s, "StartLang(") {
 			t.Errorf("%s memasang bahasa; hanya aplikasi yang boleh", name)
 		}
 	}

@@ -83,7 +83,10 @@ type OverlayWin struct {
 	locked  atomic.Bool // Windows terkunci, lihat syncGuard
 	killed  atomic.Bool // pintasan darurat sudah dikabarkan, lihat kill
 	rest    atomic.Bool // tidak ada lagi sesi di baliknya, lihat WinScreen.left
+	shot    atomic.Bool // panah mouse-nya sedang diambil perekam, lihat PointerInPicture
+	yield   atomic.Bool // orang di PC ini sudah melepas tahanan HoldAll: tidak diminta lagi selama jendela ini
 	done    chan struct{}
+	gone    chan struct{} // jendelanya sudah tidak ada: lapisan di atasnya (holdCover) ditutup
 
 	// hanya disentuh thread jendela
 	Hotkey bool
@@ -91,6 +94,44 @@ type OverlayWin struct {
 	scene  string    // pemandangan yang sedang tampil; "" = warna dan tulisan saja
 	since  time.Time // sejak kapan
 	pix    []uint32
+	strong bool // HoldAll sedang diminta
+	blind  bool // panah mouse-nya disembunyikan, lihat syncPointer
+	mag    bool // MagInitialize sudah dipanggil
+}
+
+// HoldAll meminta layanan FarGrip menahan keyboard dan mouse PC ini (input.Holder), atau melepasnya. Dipakai selama jendela Administrator ada
+// di depan: di sana hook penjaga input tidak dipanggil, jadi orang di depan PC bisa mengetik buta ke jendela itu. nil = tidak bisa.
+// Selama itu pintasan daruratnya Ctrl+Alt+Del: sesudahnya tahanannya lepas, dan Ctrl+Alt+Shift+F12 dikenali lagi seperti biasa.
+var (
+	HoldAll func(on bool)
+	HeldAll atomic.Bool // sedang ditahan
+)
+
+// HoldAllGone: orang di PC ini melepas tahanannya dengan Ctrl+Alt+Del.
+func HoldAllGone() {
+	OvMu.Lock()
+	defer OvMu.Unlock()
+	if OvCur != nil {
+		OvCur.yield.Store(true)
+	}
+}
+
+func (w *OverlayWin) syncHold() {
+	f := HoldAll
+	if f == nil {
+		return
+	}
+	OvMu.Lock()
+	touch := w.Spec.Keep && w.Spec.Touch
+	OvMu.Unlock()
+	want := false
+	if w.Guarded.Load() && !w.locked.Load() && !w.yield.Load() && !(touch && w.rest.Load()) { // yang dibuka dengan menyentuh PC-nya harus bisa disentuh
+		_, want = agent.ForegroundBlocked()
+	}
+	if want != w.strong {
+		w.strong = want
+		f(want)
+	}
 }
 
 var (
@@ -145,7 +186,9 @@ func ovWndProc(hwnd, msg, wp, lp uintptr) uintptr {
 			ovInvalid.Call(hwnd, 0, 0)
 		default:
 			w.fit()
-			w.raise()
+			raiseWindow(hwnd)
+			w.syncHold()
+			w.syncPointer(false)
 		}
 		return 0
 	case 0x007E: // WM_DISPLAYCHANGE: monitor ditambah / dilepas, resolusi berganti
@@ -172,6 +215,7 @@ func ovWndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		if w != nil && (wp == 7 || wp == 8) { // WTS_SESSION_LOCK, WTS_SESSION_UNLOCK
 			w.locked.Store(wp == 7)
 			w.syncGuard()
+			w.syncPointer(false)
 		}
 		return 0
 	case 0x0021: // WM_MOUSEACTIVATE
@@ -214,19 +258,19 @@ func (w *OverlayWin) fit() {
 	ovInvalid.Call(w.Hwnd, 0, 1)
 }
 
-// raise mengembalikan overlay ke paling atas bila ada jendela lain yang tampil di atasnya (menu, jendela always-on-top).
-// Menu Start dan notifikasi Windows berada di lapisan yang tidak bisa dilampaui.
-func (w *OverlayWin) raise() {
-	h := w.Hwnd
+// raiseWindow mengembalikan jendela top ke paling atas bila ada jendela lain yang tampil di atasnya (menu, jendela always-on-top).
+// Menu Start dan notifikasi Windows berada di lapisan yang hanya bisa dilampaui agen (cover_windows.go).
+func raiseWindow(top uintptr) {
+	h := top
 	for range 64 { // sebanyak itu jendela tersembunyi di atasnya: dinaikkan saja, tanpa mencari yang tampil
 		if h, _, _ = OvNear.Call(h, 3); h == 0 { // GW_HWNDPREV: jendela tepat di atasnya
 			return
 		}
-		if v, _, _ := winapi.ProcIsWindowVisible.Call(h); v != 0 {
+		if v, _, _ := winapi.ProcIsWindowVisible.Call(h); v != 0 && classOf(h) != cvClass {
 			break
 		}
 	}
-	winapi.ProcSetWindowPos.Call(w.Hwnd, ^uintptr(0), 0, 0, 0, 0, 0x0001|0x0002|0x0010) // HWND_TOPMOST, NOSIZE|NOMOVE|NOACTIVATE
+	winapi.ProcSetWindowPos.Call(top, ^uintptr(0), 0, 0, 0, 0, 0x0001|0x0002|0x0010) // HWND_TOPMOST, NOSIZE|NOMOVE|NOACTIVATE
 }
 
 // syncGuard memasang penjaga input, atau mengganti caranya menurut Pengaturan. Bila blokir input dimatikan, penjaga tetap
@@ -606,7 +650,7 @@ func (WinScreen) cover(sp OverlaySpec) (gen uint64, guard bool, err error) {
 		}
 	}
 	ovGen++
-	w = &OverlayWin{Gen: ovGen, Spec: sp, next: sp, done: make(chan struct{})} // gambarnya menyusul (ovDraw): layarnya ditutup dulu
+	w = &OverlayWin{Gen: ovGen, Spec: sp, next: sp, done: make(chan struct{}), gone: make(chan struct{})} // gambarnya menyusul (ovDraw): layarnya ditutup dulu
 	res := make(chan error, 1)
 	go w.run(res)
 	if err := <-res; err != nil {
@@ -660,6 +704,8 @@ func (w *OverlayWin) run(res chan error) {
 		return
 	}
 	res <- nil
+	go holdCover(w.Hwnd, w.gone)
+	go w.watchPointer()
 	var m winapi.WinMsg
 	for {
 		r, _, _ := winapi.ProcGetMessage.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
@@ -669,9 +715,14 @@ func (w *OverlayWin) run(res chan error) {
 		winapi.ProcTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
 		winapi.ProcDispatchMessage.Call(uintptr(unsafe.Pointer(&m)))
 	}
+	close(w.gone)
+	w.syncPointer(true)
 	Monitors.set(false)
 	if !w.Closing.Load() {
 		w.kill()
+	}
+	if w.strong {
+		HoldAll(false)
 	}
 	if w.guard != nil { // sebelum forget: jendela berikutnya baru dibuat setelah penjaganya bisa dipakai lagi
 		if w.killed.Load() {
@@ -752,11 +803,13 @@ func (w *OverlayWin) create() error {
 	winapi.ProcSetWindowPos.Call(hwnd, ^uintptr(0), 0, 0, 0, 0, 0x0001|0x0002|0x0010) // HWND_TOPMOST, NOSIZE|NOMOVE|NOACTIVATE
 	ovInvalid.Call(hwnd, 0, 1)
 	winapi.ProcUpdateWindow.Call(hwnd) // digambar sekarang, sebelum pengontrol diberi tahu
+	w.syncPointer(false)
 	return nil
 }
 
 // InputHeld: keyboard dan mouse fisik PC ini sungguh ditelan sekarang. Tidak bila pemblokirannya dimatikan atau tidak terpasang, dan tidak
-// selama jendela Administrator ada di depan: di sana hook program biasa tidak dipanggil (privguard_windows.go).
+// selama jendela Administrator ada di depan: di sana hook program biasa tidak dipanggil (privguard_windows.go), kecuali layanan FarGrip yang
+// menahannya (HoldAll).
 func InputHeld() bool {
 	OvMu.Lock()
 	w := OvCur
@@ -765,5 +818,5 @@ func InputHeld() bool {
 		return false
 	}
 	_, free := agent.ForegroundBlocked()
-	return !free
+	return !free || HeldAll.Load()
 }

@@ -53,6 +53,7 @@ func (h *Host) syncOnce(memo *agent.SyncMemo) {
 	if err != nil {
 		return // config.json tidak terbaca (mis. sedang ditulis aplikasi): jangan kirim apa pun, coba lagi di putaran berikutnya
 	}
+	c.English = common.UiLang() == "en"
 	b, _ := json.Marshal(config.SyncedFrom(&c))
 	cur := config.SyncKey(b, config.SvcPID())
 	if !memo.Due(cur, time.Now()) {

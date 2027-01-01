@@ -19,6 +19,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -635,7 +636,8 @@ func killSysHost() {
 	}
 }
 
-// runInSession menjalankan "FarGrip.exe <args>" sebagai SYSTEM di sesi sid, pada desktop interaktif.
+// runInSession menjalankan "FarGrip.exe <args>" sebagai SYSTEM di sesi sid, pada desktop interaktif. Agennya mendapat UIAccess, supaya lapisan
+// di atas layar privasi juga menutupi menu Start dan notifikasi (privacy.AgentCover).
 func runInSession(sid uint32, args string) (windows.Handle, error) {
 	var self windows.Token
 	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ALL_ACCESS, &self); err != nil {
@@ -649,6 +651,11 @@ func runInSession(sid uint32, args string) (windows.Handle, error) {
 	defer dup.Close()
 	if err := windows.SetTokenInformation(dup, windows.TokenSessionId, (*byte)(unsafe.Pointer(&sid)), 4); err != nil {
 		return 0, err
+	}
+	if on := uint32(1); strings.HasPrefix(args, "agent ") {
+		if err := windows.SetTokenInformation(dup, windows.TokenUIAccess, (*byte)(unsafe.Pointer(&on)), 4); err != nil {
+			log.Printf("agen tanpa UIAccess: %v", err)
+		}
 	}
 	exe, err := os.Executable()
 	if err != nil {

@@ -5,7 +5,7 @@ import (
 )
 
 type AgentHello struct {
-	Role    string               `json:"role"` // "video" | "input" | "sync" | "update" | "version" | "layar" | "gpu"
+	Role    string               `json:"role"` // "video" | "input" | "sync" | "update" | "version" | "layar" | "gpu" | "hold" | "cover"
 	FPS     int                  `json:"fps"`
 	Bitrate int                  `json:"bitrate"`
 	MaxW    int                  `json:"maxWidth"`
@@ -21,4 +21,5 @@ type AgentHello struct {
 	H       int                  `json:"h,omitempty"`
 	GPU     string               `json:"gpu,omitempty"`
 	Pid     int                  `json:"pid,omitempty"` // role "gpu": perekam layar yang didahulukan di kartu grafis
+	Win     uint64               `json:"win,omitempty"` // role "cover": jendela layar privasinya
 }

@@ -1,4 +1,17 @@
 [
+ {"version": "0.3.4", "date": "2027-01-01",
+  "id": [
+   "Keyboard dan mouse PC yang kamu remote bisa diblokir (Pusat Kontrol › Keamanan): selama itu hanya sesimu yang mengendalikannya. Orang di sana melepasnya dengan Ctrl+Alt+Del.",
+   "Layar privasi sekarang juga menutupi menu Start, pratinjau taskbar, notifikasi, dan Alt+Tab di PC itu, dan panah mouse-nya hilang.",
+   "Selama layar privasi tampil, keyboard dan mouse di PC itu tetap tertahan waktu jendela Administrator ada di depan.",
+   "Di HP, sudut gambar yang diperbesar bisa ditarik keluar dari bawah tombol menu, jadi tombol X jendela PC itu selalu bisa ditekan. Di tablet tombol menunya tidak lagi di atas X."
+  ],
+  "en": [
+   "You can block the keyboard and mouse of the PC you control (Control centre › Security), so only your session can use it. People there can release them with Ctrl+Alt+Del.",
+   "Privacy screens now also cover the Start menu, taskbar previews, notifications and Alt+Tab on that PC, and hide the mouse pointer.",
+   "While a privacy screen is on, that PC's keyboard and mouse stay blocked even when an administrator window is in front.",
+   "On phones, you can pull the corner of a zoomed picture out from under the menu button, so that PC's close button is always within reach. On tablets, the menu button no longer sits on top of it."
+  ]},
  {"version": "0.3.3", "date": "2027-01-01",
   "id": [
    "Game dan kerja di jaringan yang sama terasa lebih langsung: gambarnya dikirim begitu layar PC itu berubah, dan gerakan mouse dikirim lebih sering.",

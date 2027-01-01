@@ -175,6 +175,8 @@ body.term-mode #kbd { display: none !important; }
 .badge.good { color: var(--green); } .badge.mid { color: var(--amber); } .badge.bad { color: var(--danger); }
 .badge.priv { flex: 0 1 auto; min-width: 32px; display: flex; align-items: center; gap: 6px; padding: 1px 8px; border-radius: 6px; background: var(--amber-bg); color: var(--amber); }
 .badge.priv svg { width: 16px; height: 20px; }
+button.badge.priv { border: 0; font-family: inherit; cursor: pointer; }
+button.badge.priv:hover { filter: brightness(1.15); }
 .badge.priv span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-right { position: relative; margin-left: auto; flex: none; display: flex; white-space: nowrap; }
 .cc-btn { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 0; background: none; color: var(--putih); font-size: 14px; font-weight: 600; }
@@ -370,6 +372,8 @@ body:not(.hp) .hp-only, body:not(.droid) .droid-only, .droid :is(.no-droid, #bFu
 .hp .sb-logo { display: none; }
 .hp .sb-tab { flex: 1 0 100%; }
 .hp .hostname { max-width: 100%; font-size: 16px; }
+.hp button.badge.priv { flex: none; min-width: 44px; min-height: 40px; justify-content: center; font-size: 0; gap: 0; }
+.cp-head:has(#lockBadge:not([hidden])) { min-height: 78px; }
 .cp-tiles, .cp-rail { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
 .hp .cmenu .cm { min-height: 48px; font-size: 15px; }
 .hp .cmenu :is(.cp-tiles, .cp-rail) > button { width: auto; min-width: 0; height: 78px; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 6px; padding: 12px 2px 0; border-radius: 10px; background: var(--raise); color: var(--text); font-size: 12px; font-weight: 500; line-height: 1.25; text-align: center; white-space: normal; }

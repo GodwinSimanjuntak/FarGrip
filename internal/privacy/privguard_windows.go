@@ -15,6 +15,9 @@ import (
 	"time"
 	"unsafe"
 
+	"fargrip/internal/agent"
+	"fargrip/internal/common"
+	"fargrip/internal/config"
 	"fargrip/internal/winapi"
 
 	"golang.org/x/sys/windows"
@@ -90,9 +93,16 @@ func pgCallbacks() {
 	})
 }
 
-// StartInputGuard memasang hook, atau memakai lagi penjaga layar privasi sebelumnya (linger); OnKill dipanggil di thread
-// hook dan harus langsung kembali. watch: lihat guardState.
+// StartInputGuard memasang hook untuk layar privasi, atau memakai lagi penjaga layar privasi sebelumnya (linger) dan yang dipegang
+// HoldByHook; OnKill dipanggil di thread hook dan harus langsung kembali. watch: lihat guardState.
 func StartInputGuard(watch bool, onKill func()) (*inputGuard, error) {
+	if h := hookHolder.Load(); h != nil {
+		h.lend()
+	}
+	return startGuard(watch, onKill)
+}
+
+func startGuard(watch bool, onKill func()) (*inputGuard, error) {
 	if g, ok := PgKeep.Take(); ok {
 		select {
 		case <-g.done: // thread-nya sudah berakhir sendiri
@@ -183,6 +193,85 @@ func (g *inputGuard) linger(onKill func()) {
 	g.St.Watch.Store(true)
 	g.OnKill.Store(&onKill)
 	PgKeep.put(g, g.Stop)
+}
+
+// hookHold = keyboard dan mouse yang ditahan dengan hook tanpa layar privasi, selama layanan FarGrip tidak bisa menahannya sendiri
+// (input.Holder), mis. di versi portable. Batasnya sama dengan selama layar privasi: jendela Administrator, UAC, layar sentuh, dan mouse di
+// game yang membacanya langsung. Hanya satu penjaga yang bisa jalan, jadi layar privasi yang tampil meminjamnya, dan sesudah tertutup
+// penjaganya kembali ke sini.
+type hookHold struct {
+	kill func()
+	quit chan struct{}
+
+	mu   sync.Mutex
+	g    *inputGuard // nil = sedang dipegang layar privasi
+	over bool
+}
+
+var hookHolder atomic.Pointer[hookHold]
+
+// HoldByHook mulai menahan. kill dipanggil di thread hook begitu Ctrl+Alt+Shift+F12 ditekan di PC ini, dan harus langsung kembali.
+func HoldByHook(kill func()) (stop func(), err error) {
+	h := &hookHold{kill: kill, quit: make(chan struct{})}
+	if !hookHolder.CompareAndSwap(nil, h) {
+		return nil, errors.New("penjaga input sudah berjalan")
+	}
+	if err := h.take(); err != nil {
+		hookHolder.Store(nil)
+		return nil, err
+	}
+	go func() {
+		t := time.NewTicker(250 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-h.quit:
+				return
+			case <-t.C:
+				if err := h.take(); err != nil {
+					common.LogRare("keyboard dan mouse PC ini belum ditahan lagi: %v", err)
+				}
+			}
+		}
+	}()
+	return h.stop, nil
+}
+
+// take memasang penjaganya, kecuali layar privasi sedang memegangnya. Di layar kunci tidak ada yang ditelan (syncGuard).
+func (h *hookHold) take() (err error) {
+	locked := config.SessionLocked(agent.OwnSession())
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.g != nil {
+		h.g.St.Watch.Store(locked)
+		return nil
+	}
+	OvMu.Lock()
+	shown := OvCur != nil
+	OvMu.Unlock()
+	if !h.over && !shown {
+		h.g, err = startGuard(locked, h.kill)
+	}
+	return err
+}
+
+// lend menyerahkan penjaganya ke layar privasi yang akan tampil.
+func (h *hookHold) lend() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.g != nil {
+		h.g.linger(func() {})
+		h.g = nil
+	}
+}
+
+func (h *hookHold) stop() {
+	h.mu.Lock()
+	h.over = true
+	h.mu.Unlock()
+	close(h.quit)
+	h.lend() // masih mengawasi sebentar, seperti sesudah layar privasi
+	hookHolder.CompareAndSwap(h, nil)
 }
 
 // Stop melepas hook dan menunggu sampai benar-benar lepas.

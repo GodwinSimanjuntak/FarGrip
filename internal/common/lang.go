@@ -13,8 +13,8 @@ import (
 // Bahasa teks yang ditampilkan Windows sendiri: kotak pesan, judul dialog file dan folder, menu ikon tray. Pilihannya
 // ("id" / "en") milik halaman (web/i18n.js); aplikasi mengingatnya di berkas "lang", di sebelah berkas "theme" (sebelum ada:
 // bahasa yang dipilih di installer), lalu menyerahkannya ke jendela berikutnya sebagai window.bdLangInit. Teks yang dikirim
-// ke halaman tetap Indonesia: halaman sendiri yang mencari versi Inggrisnya (trHost). Host SYSTEM, layanan, dan agen tidak
-// membaca berkas ini, jadi selalu berbahasa Indonesia.
+// ke halaman tetap Indonesia: halaman sendiri yang mencari versi Inggrisnya (trHost). Host SYSTEM menerima pilihannya lewat
+// host.json (Config.English); layanan dan agen selalu berbahasa Indonesia.
 
 var uiEnglish atomic.Bool
 

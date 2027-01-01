@@ -121,6 +121,7 @@ func (h *Host) privacyKilled(gen uint64) {
 		privacy.SavePrivStop(at, time.Now()) // lebih dulu: pengontrol bisa memulai ulang FarGrip supaya catatannya hilang
 		log.Printf("layar privasi: dimatikan dari PC ini, tidak bisa dinyalakan lagi selama %v, dan selama sesi yang sekarang terbuka belum berakhir", privacy.PrivStopFor)
 		h.privacyTell(h.Priv.Kill(gen), privacy.PrivKilledText)
+		h.Lock.Kill(lockByPerson)
 	}()
 }
 

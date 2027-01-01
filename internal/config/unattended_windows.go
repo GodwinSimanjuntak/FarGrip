@@ -61,6 +61,8 @@ type SyncedConfig struct {
 	NoWolRelay bool   `json:"noWolRelay,omitempty"`
 	KeepAwake  bool   `json:"keepAwake,omitempty"`          // PC dijaga tidak tidur, juga di layar login dan sesudah aplikasinya ditutup
 	HoldScreen bool   `json:"holdScreen,omitempty"`         // layar dijaga walau sesinya ditinggal (awake.go)
+	PrivInput  bool   `json:"privacyInput,omitempty"`       // keyboard dan mouse PC ini tidak boleh diblokir dari jauh
+	English    bool   `json:"english,omitempty"`            // Config.English
 	StayHub    bool   `json:"headlessStaysOnHub,omitempty"` // Config.StayHub; juga ditulis host SYSTEM sendiri (DropHostJSONAcct)
 	AcctHub    string `json:"accountHub,omitempty"`         // Config.AcctHub
 	Owner      string `json:"owner,omitempty"`              // SID pengguna Windows pemilik; diisi agen, bukan aplikasi
@@ -69,7 +71,7 @@ type SyncedConfig struct {
 func SyncedFrom(c *Config) SyncedConfig {
 	return SyncedConfig{ID: c.ID, Password: c.Password, Key: c.Key, Hub: c.Hub, Turn: c.Turn, AcctEmail: c.AcctEmail,
 		AcctToken: c.AcctToken, AcctKey: c.AcctKey, WakeKeys: c.WakeKeys, NoRemote: c.NoRemote, NoAcct: c.NoAcct, NoFiles: c.NoFiles, Unattended: true, Verify: c.Verify,
-		WakeLAN: c.WakeLAN, NoWolRelay: c.NoWolRelay, KeepAwake: c.KeepAwake, HoldScreen: c.HoldScreen, StayHub: c.StayHub, AcctHub: c.AcctHub}
+		WakeLAN: c.WakeLAN, NoWolRelay: c.NoWolRelay, KeepAwake: c.KeepAwake, HoldScreen: c.HoldScreen, PrivInput: c.PrivInput, English: c.English, StayHub: c.StayHub, AcctHub: c.AcctHub}
 }
 
 func (s SyncedConfig) Valid() error {

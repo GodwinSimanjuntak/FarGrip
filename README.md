@@ -19,7 +19,8 @@
 - **Get a smooth picture,** up to 240 fps with a bitrate of up to 500 Mbps, and hear that PC's sound. It is sent when that PC's screen changes, so a still screen uses almost no network.
 - **Copy and paste both ways,** and send or fetch files during a session.
 - **Answer the Windows sign-in screen** and administrator prompts remotely.
-- **Hide what you are doing.** While you work, that PC's monitor can go black or show an animated scene, such as an aquarium or a sleeping cat, with your own words on it, or a picture of your own. Its keyboard and mouse are blocked.
+- **Hide what you are doing.** While you work, that PC's monitor can go black or show an animated scene, such as an aquarium or a sleeping cat, with your own words on it, or a picture of your own. Its keyboard and mouse are blocked, and its Start menu, notifications and mouse pointer stay hidden.
+- **Work undisturbed.** Block that PC's own keyboard and mouse, so only your session can use it. People there can release them with Ctrl+Alt+Del.
 - **Wake a PC from your phone** if it supports Wake-on-LAN and another FarGrip PC is on in the same network.
 
 Sessions are encrypted end to end, and the password of your PC is never sent, not even to the server. [How that works](https://fargrip.com/security)

@@ -251,6 +251,14 @@ bdLang.addHost('en', 'host', {
 
 // ---------- gambar clipboard ----------
 "Tidak tersedia di sesi ini": "Not available in this session",
+"Orang di depan PC itu melepas blokir keyboard dan mouse-nya": "Someone at that PC released its keyboard and mouse",
+"Keyboard dan mouse PC itu tidak diblokir lagi: layanan FarGrip di sana berhenti": "That PC's keyboard and mouse are no longer blocked: the FarGrip service there stopped",
+"Keyboard dan mouse PC itu tidak diblokir lagi: sambungannya sempat putus lebih dari 30 detik": "That PC's keyboard and mouse are no longer blocked: the connection was lost for over 30 seconds",
+"Keyboard dan mouse PC itu tidak diblokir lagi: dimatikan di Pengaturan FarGrip di sana": "That PC's keyboard and mouse are no longer blocked: this was turned off in FarGrip's settings there",
+"Pengaturan FarGrip di PC itu tidak mengizinkan keyboard dan mouse-nya diblokir": "FarGrip's settings on that PC don't allow blocking its keyboard and mouse",
+"Orang di depan PC itu baru saja melepas blokirnya. Coba lagi setelah 5 menit": "Someone at that PC just released them. Try again after 5 minutes",
+"Windows di PC itu menolaknya, atau program lain di sana sedang memblokirnya": "Windows on that PC refused, or another program there is blocking them",
+"penjaga input sudah berjalan": "the input guard is already running",
 "Gambar tidak bisa dimasukkan ke clipboard PC itu": "The image couldn't be put on the clipboard of that PC",
 "Teks tidak bisa dimasukkan ke clipboard PC itu": "The text couldn't be put on the clipboard of that PC",
 "potongan gambar tidak valid": "invalid image chunk",

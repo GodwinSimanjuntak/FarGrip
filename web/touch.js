@@ -10,6 +10,9 @@
 (function () {
   const HOLD = 550, AGAIN = 350; // ms: tahan; jarak dua ketukan yang masih klik ganda
   const SLOP = 8, SLOP_PAD = 4, NEAR = 28, OUT = 14; // px: mulai bergeser; ketukan kedua masih di tempat yang sama; di luar gambar
+  // px: tepi gambar yang diperbesar bisa ditarik sejauh ini ke dalam layar. Tanpa itu sudut kanan atas PC itu, tempat tombol X jendelanya,
+  // tidak pernah keluar dari bawah tombol pojok.
+  const CLEAR = 64;
   const ses = $('#session'), cur = $('#padCur'), kbd = $('#kbd');
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const PAD = { on: localStorage.getItem('bd.trackpad') === '1' };
@@ -27,7 +30,9 @@
     const f = fit();
     if (!f) return;
     Z.s = clamp(Z.s, 1, most(f));
-    const mx = Math.max(0, (f.w * Z.s - f.W) / 2), my = Math.max(0, (f.h * Z.s - f.H) / 2); // tepi gambar tidak masuk ke tengah layar
+    const typing = document.activeElement === kbd, more = Z.s > 1 && !typing ? CLEAR : 0; // selagi mengetik layarnya sudah sempit
+    if (!typing) knobHome(f);
+    const mx = Math.max(0, (f.w * Z.s - f.W) / 2) + more, my = Math.max(0, (f.h * Z.s - f.H) / 2) + more; // tepi gambar tidak masuk ke tengah layar
     Z.x = clamp(Z.x, -mx, mx); Z.y = clamp(Z.y, -my, my);
     video.style.transform = Z.s === 1 ? '' : `translate(${Z.x.toFixed(1)}px, ${Z.y.toFixed(1)}px) scale(${Z.s.toFixed(4)})`;
     padDraw(f);
@@ -35,11 +40,12 @@
   function follow() { // titik C tetap terlihat, tidak menempel di tepi layar
     const f = fit();
     if (!f) return;
-    const mx = f.W / 2 - Math.min(48, f.W / 5), my = f.H / 2 - Math.min(48, f.H / 5);
+    const edge = document.activeElement === kbd ? 48 : CLEAR, mx = f.W / 2 - Math.min(edge, f.W / 5), my = f.H / 2 - Math.min(edge, f.H / 5);
     const cx = (C.x - 0.5) * f.w * Z.s, cy = (C.y - 0.5) * f.h * Z.s;
     Z.x = clamp(Z.x, -mx - cx, mx - cx); Z.y = clamp(Z.y, -my - cy, my - cy);
     draw();
   }
+  let knobHome = () => {}; // tempat tombol pojok selama belum pernah digeser orangnya
   function whole() { Z.s = 1; Z.x = Z.y = 0; before = null; draw(); }
 
   // Keyboard HP mengambil separuh layar. Ukuran gambarnya tetap, tidak ikut mengecil, dan yang terlihat tempat klik terakhir.
@@ -278,11 +284,13 @@
     if (!DROID) $('#cpTiles').append($('#bFull')); // di aplikasi, sesinya selalu selayar penuh
     $('#cpTiles').append($('#bSound'), $('#bView'));
     $('#bKeys').after($('#bFile'));
-    // Tombolnya bisa digeser di sepanjang tepi kanan: di layar 16:9 ia ada di atas tombol X jendela PC itu
+    // Tombolnya bisa digeser di sepanjang tepi kanan. Sebelum pernah digeser: di sudut, dan bila gambarnya sendiri sampai ke sudut itu (tablet,
+    // HP 16:9) di sepertiga atas, supaya tidak menutupi tombol X jendela PC itu.
     const knob = $('#ccBtn');
     let grab = null;
-    const put = (v) => knob.style.setProperty('--turun', v);
-    put(+localStorage.getItem('bd.turun') || 0);
+    const put = (v) => knob.style.setProperty('--turun', v), own = () => localStorage.getItem('bd.turun');
+    knobHome = (f) => { if ((!grab || grab.to === null) && own() === null) put(Math.max(f.W - f.w, f.H - f.h) / 2 < 50 ? 0.3 : 0); };
+    put(+own() || 0);
     knob.addEventListener('pointerdown', (e) => {
       grab = $('#ccMenu').hidden ? { y: e.clientY, top: knob.getBoundingClientRect().top, to: null } : null;
       try { knob.setPointerCapture(e.pointerId); } catch { /* */ }
@@ -295,6 +303,7 @@
     // Tanpa ini Chromium menganggap usapan yang cepat masih meluncur sampai 2 detik, dan ketukan berikutnya hanya menghentikannya
     knob.addEventListener('touchmove', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
     knob.addEventListener('pointerup', () => { if (grab && grab.to !== null) localStorage.setItem('bd.turun', grab.to.toFixed(3)); });
+    knob.addEventListener('pointercancel', () => { grab = null; });
     knob.addEventListener('click', (e) => { if (grab && grab.to !== null) e.stopImmediatePropagation(); }, true); // digeser, bukan ditekan
   }
 

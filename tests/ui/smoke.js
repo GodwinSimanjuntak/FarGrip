@@ -1222,7 +1222,7 @@ const netOf = (page) => ({
 // bar sesi: bagian yang bertumpuk atau keluar layar
 const barClash = (page) => page.evaluate(() => {
   const seen = (e) => e.checkVisibility() && e.getBoundingClientRect().width > 0;
-  const list = [...document.querySelectorAll('#hostName, #badge, #privBadge, #bar .sb-right > button, #bar .sb-win button')].filter(seen);
+  const list = [...document.querySelectorAll('#hostName, #badge, #privBadge, #lockBadge, #bar .sb-right > button, #bar .sb-win button')].filter(seen);
   const r = list.map((e) => [e.id || e.className, e.getBoundingClientRect()]).sort((a, b) => a[1].left - b[1].left);
   const out = r.filter(([, x]) => x.left < -1 || x.right > innerWidth + 1).map(([n]) => n + ' keluar layar');
   for (let i = 1; i < r.length; i++) if (r[i][1].left < r[i - 1][1].right - 1) out.push(r[i - 1][0] + ' x ' + r[i][0]);
@@ -4904,6 +4904,32 @@ const SCENARIOS = {
     const csp = await page.evaluate(() => window.__csp); expect(!csp.length, 'pelanggaran CSP: ' + csp.join(', '));
   },
 
+  // Gambar di /security: empat langkah dengan panah di antaranya, sebaris di layar besar dan satu per baris di layar kecil. Tulisannya tetap di
+  // dalam bingkainya di lebar berapa pun, dan animasi pembukanya selesai sendiri di gambar yang dilihat orang yang mengurangi gerakan
+  async 'situs hub: gambar alur di /security'(ctx) {
+    const st = baseState(); fakeSite(st);
+    const { page } = await ctx.open(st, cspWatch, 'security');
+    const lihat = () => page.evaluate(async () => {
+      const box = (e) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; }, di = (x, y, s = 0) => x.l >= y.l + s && x.r <= y.r - s && x.t >= y.t - .5 && x.b <= y.b + .5;
+      const flow = document.querySelector('.flow'), li = [...flow.children], pic = li.map((x) => x.querySelector('.flow__pic')), alat = pic.map((p) => box(p.lastElementChild)), sebaris = li.every((x) => box(x).t === box(li[0]).t), luar = [], f = flow.getBoundingClientRect();
+      for (const p of pic) { const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { if (!n.data.trim()) continue; const r = document.createRange(); r.selectNodeContents(n); let e = n.parentElement; while (getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)' && e !== p) e = e.parentElement; if (e === p || !di(box(r), box(e), p.clientWidth * .01)) luar.push(n.data.trim()); } }
+      const acak = getComputedStyle(flow.querySelector('.flow__noise')).backgroundImage.slice(5, -2);
+      return { judul: li.map((x) => x.querySelector('h2').textContent).join('|'), sebaris, urut: li.every((x, i) => !i || (sebaris ? box(x).l > box(li[i - 1]).r : box(x).t > box(li[i - 1]).b)), luar: luar.join('|'), lebih: document.documentElement.scrollWidth - innerWidth,
+        panah: pic.slice(1).every((p, i) => { const g = box(p.querySelector('.flow__go')); return g.r - g.l + g.b - g.t > 40 && (sebaris ? g.l >= alat[i].r && g.r <= alat[i + 1].l && g.t > alat[i].t && g.b < alat[i].b : g.t >= alat[i].b && g.b <= alat[i + 1].t && g.l > alat[i].l && g.r < alat[i].r); }),
+        gambar: [...flow.querySelectorAll('img')].every((i) => i.complete && i.naturalWidth) && (await createImageBitmap(await (await fetch(acak)).blob())).width === 64, tinggi: Math.round(f.height), gerak: document.getAnimations().length };
+    });
+    for (const [w, h, sebaris] of [[1440, 900, true], [1100, 768, true], [961, 700, true], [820, 1180, false], [641, 900, false], [390, 844, false], [320, 640, false]]) {
+      await page.emulateMedia({ reducedMotion: 'reduce' }); await page.setViewportSize({ width: w, height: h }); await page.goto(page.url()); await page.evaluate(() => document.fonts.ready);
+      const v = await lihat();
+      expect(v.judul === 'You type the PC’s password|The PC checks it|The screen is sent scrambled|Only your device can read it' && v.sebaris === sebaris && v.urut && v.panah && v.gambar && !v.luar && v.lebih <= 0 && !v.gerak, w + ' px: ' + JSON.stringify(v));
+      if (w === 390) expect(v.tinggi < 700, 'alurnya tidak muat di satu layar HP: ' + v.tinggi);
+    }
+    await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto(page.url());
+    const a = await page.evaluate(() => { const l = document.getAnimations(), t = Math.max(...l.map((x) => x.effect.getComputedTiming().endTime)); l.forEach((x) => x.finish()); return { n: l.length, t, sisa: document.getAnimations().length, samar: [...document.querySelectorAll('.flow *')].filter((e) => { const s = getComputedStyle(e); return s.opacity !== '1' || s.clipPath !== 'none' || s.filter !== 'none'; }).length }; });
+    expect(a.n === 11 && a.t < 5000 && !a.sisa && !a.samar, 'animasi pembukanya: ' + JSON.stringify(a)); // lebih dari 5 detik butuh tombol jeda (WCAG 2.2.2)
+    const csp = await page.evaluate(() => window.__csp); expect(!csp.length, 'pelanggaran CSP: ' + csp.join(', '));
+  },
+
   async 'situs hub: Inggris, dan Privasi serta Syarat juga Indonesia'(ctx) {
     const st = baseState();
     fakeSite(st);
@@ -7664,7 +7690,7 @@ const SCENARIOS = {
     const cards = await page.$$eval('#privGrid .priv-card', (l) => l.map((b) => b.textContent.trim()));
     expect(cards.slice(0, 5).join() === 'Tidak ada,Gelapkan layar,Matikan layar,Buat sendiri,Akuarium' && cards.pop() === 'Putih', 'kartunya: ' + cards.join());
     const rows = await page.$$eval('#secModal section:last-child > *', (l) => l.map((e) => (e.querySelector('select') ? e.firstChild.textContent : e.textContent).trim()).filter(Boolean));
-    expect(rows.join(' | ') === 'Selama sesi | Bisukan PC remote | Putus otomatis saat idle | Setelah sesi selesai | Layar privasi | Kunci PC remote | Kembalikan suara PC remote', 'pilihannya: ' + rows.join(' | '));
+    expect(rows.join(' | ') === 'Selama sesi | Blokir keyboard dan mouse PC remote | Bisukan PC remote | Putus otomatis saat idle | Setelah sesi selesai | Layar privasi | Kunci PC remote | Kembalikan suara PC remote', 'pilihannya: ' + rows.join(' | '));
     expect(/Ctrl\+Alt\+Shift\+F12/.test(await page.textContent('#secModal')) && (await picked()) === 'none', 'pintasan darurat tidak disebut, atau yang terpilih ' + (await picked()));
     if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'sesi-mode-privasi.png') });
     // ditolak: disebut di sana juga, dan pilihannya kembali
@@ -7802,6 +7828,90 @@ const SCENARIOS = {
       await page.evaluate(() => privSend(false));
       expect(JSON.stringify((await privSent(page, 0)).pop()) === '{"t":"privacy","on":false}', what + 'mematikan: ' + JSON.stringify((await privSent(page, 0)).pop()));
     }
+  },
+
+  // Keyboard dan mouse PC itu diblokir: yang tampil selalu jawaban PC itu, orang di sana bisa melepasnya, dan sesi berikutnya memasangnya lagi.
+  async 'blokir keyboard dan mouse: sakelar, lencana, dan sesi berikutnya'(ctx) {
+    const info = (more) => ({ ...hostInfo('ok'), caps: ['privacy', 'hostmute', 'inputlock'], ...more });
+    const open = async (storage) => {
+      const { page } = await openSession(ctx, Object.assign(baseState(), { storage }), { ticket: { id: '444555666', password: '' } });
+      await waitFor(page, () => sessionUp(page));
+      return Object.assign(page, {
+        push: (m) => page.evaluate((x) => { const l = window.__pcs; l[l.length - 1].dcs.ctrl.push(x); }, m),
+        sent: () => page.evaluate(() => { const l = window.__pcs; return l[l.length - 1].dcs.ctrl.sent.filter((m) => m.t === 'inputlock'); }),
+        mem: () => page.evaluate(() => ({ ...localStorage })),
+        state: () => page.evaluate(() => { const seen = (q) => { const e = document.querySelector(q); return !e.hidden && !!e.textContent.trim(); };
+          return [document.querySelector('#secBlock').checked ? 'nyala' : 'mati', seen('#lockBadge') ? 'lencana' : '-', seen('#secBlockNote') ? document.querySelector('#secBlockNote').textContent.slice(0, 22) : '-', document.querySelector('#toast').hidden ? '-' : document.querySelector('#toast').textContent].join(' | '); }),
+      });
+    };
+    const on = (more) => ({ t: 'inputlock', on: true, full: true, ...more }), off = (more) => ({ t: 'inputlock', on: false, ...more });
+    const is = async (p, want, what) => { const got = await p.state(); expect(got === want, what + ': ' + got); };
+    let p = await open({});
+    await p.push(info());
+    expect(!(await p.sent()).length, 'sesi pertama memblokir tanpa diminta');
+    await p.$eval('#secBlock', (b) => b.click());
+    let sent = await p.sent();
+    const owner = sent[0].owner;
+    expect(sent.length === 1 && sent[0].on === true && /^[0-9a-f]{32}$/.test(owner), 'permintaannya ' + JSON.stringify(sent));
+    await is(p, 'nyala | - | - | -', 'sebelum PC itu menjawab');
+    await p.push(on());
+    await is(p, 'nyala | lencana | Orang di sana melepasn | -', 'diblokir');
+    const lebar = () => p.$eval('#lockBadge', (b) => Math.round(b.getBoundingClientRect().width));
+    const luas = p.viewportSize(), penuh = await lebar();
+    await p.setViewportSize({ width: 390, height: 844 });
+    const sempit = await lebar();
+    await p.setViewportSize(luas);
+    expect(penuh > 150 && sempit < 45, 'lebar lencananya ' + penuh + ' dan di HP ' + sempit); // di HP tinggal ikonnya
+    const mem = await p.mem();
+    // tersambung ulang: diminta lagi oleh jendela yang sama
+    await failPc(p);
+    await waitFor(p, () => p.evaluate(() => window.__pcs.length > 1 && S.connected), 8000);
+    await is(p, 'mati | - | - | -', 'sebelum PC itu dikabari lagi');
+    await p.push(info());
+    sent = await p.sent();
+    expect(sent.length === 1 && sent[0].on === true && sent[0].owner === owner, 'sesudah menyambung ulang: ' + JSON.stringify(sent));
+    await p.push(on());
+    // orang di sana melepasnya: dikabarkan, bisa dipasang lagi, dan tidak menyala sendiri di sesi berikutnya
+    await p.push(off({ killed: true, err: 'Keyboard dan mouse PC itu tidak diblokir lagi: dimatikan di Pengaturan FarGrip di sana' }));
+    await is(p, 'mati | - | - | Keyboard dan mouse PC itu tidak diblokir lagi: dimatikan di Pengaturan FarGrip di sana', 'belum boleh diminta lagi');
+    await p.push(off({ killed: true, again: true, err: 'Orang di depan PC itu melepas blokir keyboard dan mouse-nya' }));
+    await is(p, 'mati | - | - | Orang di depan PC itu melepas blokir keyboard dan mouse-nyaBlokir lagi', 'dilepas orang di sana');
+    expect(!JSON.parse((await p.mem())['bd.pc.444555666']).block, 'masih diingat sesudah dilepas orang di sana');
+    await p.click('#toast button');
+    sent = await p.sent();
+    expect(sent.length === 2 && sent[1].on === true, '"Blokir lagi": ' + JSON.stringify(sent));
+    // tanpa layanan di sana: batasnya disebut
+    await p.push(on({ full: false }));
+    await is(p, 'nyala | lencana | FarGrip di sana jalan  | -', 'tanpa layanan');
+    await p.click('#lockBadge');
+    sent = await p.sent();
+    expect(sent.length === 3 && sent[2].on === false, 'lencananya diklik: ' + JSON.stringify(sent));
+    await p.push(off({ held: true }));
+    await is(p, 'mati | - | - | Dilepas dari sini, tetapi perangkat lain masih memblokirnya.', 'masih dipakai perangkat lain');
+    // ditolak
+    await p.$eval('#secBlock', (b) => b.click());
+    await p.push(off({ err: 'Pengaturan FarGrip di PC itu tidak mengizinkan keyboard dan mouse-nya diblokir' }));
+    await is(p, 'mati | - | - | Keyboard dan mouse PC itu tidak bisa diblokir: Pengaturan FarGrip di PC itu tidak mengizinkan keyboard dan mouse-nya diblokir', 'ditolak');
+    // sesi berikutnya
+    p = await open(mem);
+    await p.push(info());
+    await p.push(info());
+    sent = await p.sent();
+    expect(sent.length === 1 && sent[0].on === true, 'sesi berikutnya: ' + JSON.stringify(sent));
+    for (const [what, m] of [['hanya boleh melihat', info({ viewOnly: true })], ['FarGrip versi lama', hostInfo('ok')]]) {
+      p = await open(mem);
+      await p.push(m);
+      expect(!(await p.sent()).length, what + ': tetap diminta');
+      await p.evaluate(() => { document.querySelector('#toast').textContent = ''; document.querySelector('#secBlock').click(); });
+      expect(!(await p.sent()).length, what + ': diminta waktu diklik');
+      const t = await p.state();
+      expect(t.startsWith('mati | - | - | ') && (m.viewOnly ? /hanya mengizinkan melihat/ : /FarGrip versi lama, jadi keyboard dan mouse-nya/).test(t), what + ': ' + t);
+    }
+    // layanan di PC itu tanpa aplikasinya juga bisa
+    p = await open({});
+    await p.push(info({ caps: ['secure', 'early', 'inputlock'], system: true }));
+    await p.$eval('#secBlock', (b) => b.click());
+    expect((await p.sent()).length === 1, 'lewat layanan: tidak diminta');
   },
 
   // Mode privasi dan bisukan tidak ada di PC itu: host SYSTEM yang terbaru pun tidak punya keduanya, jadi sebabnya bukan versi
@@ -8653,7 +8763,7 @@ const SCENARIOS = {
     if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'pengaturan-privasi.png') });
     await page.click('#setPrivBlock');
     await waitFor(page, () => st.log.some((r) => r.body && 'privacyBlock' in r.body));
-    const told = async () => /tetap berfungsi/.test(await page.textContent('#toast'));
+    const told = async () => /tidak bisa lagi diblokir/.test(await page.textContent('#toast'));
     await waitFor(page, told);
     const got = st.log.filter((r) => r.body && 'privacyBlock' in r.body);
     expect(got.length === 1 && got[0].body.privacyBlock === false && await told(), 'tidak tersimpan: ' + JSON.stringify(got) + ' / ' + (await page.textContent('#toast')));
@@ -9300,7 +9410,7 @@ const SCENARIOS = {
     expect(got[0] === 'm 0.60 0.55', 'ketukan sesudah digeser: ' + got);
     await move([[400, 200]], [[4000, 200]]);
     const r = await page.evaluate(() => { const v = video.getBoundingClientRect(), w = 1920 * Math.min(v.width / 1920, v.height / 1080); return v.left + (v.width - w) / 2; });
-    expect(Math.abs(r) < 1.5, 'tepi kiri gambar masuk ke layar: ' + r);
+    expect(Math.abs(r - 64) < 1.5, 'tepi kiri gambar masuk ke layar sejauh ' + r); // cukup untuk keluar dari bawah tombol pojok, tidak lebih
     got = await sent(() => move([[400, 200]], [[340, 180]], { hold: 700 }));
     expect(got[1] === 'b 0 1' && got[got.length - 1] === 'b 0 0', 'ditahan lalu digeser di gambar yang diperbesar: ' + got);
     // keyboard HP terbuka: ukurannya tetap, dan tempat klik terakhir tetap terlihat; tertutup lagi: seperti semula
@@ -9332,13 +9442,15 @@ const SCENARIOS = {
       const { page, connect, sent, tap, move, shot } = await openTouch(ctx, { storage: { 'bd.lang': lang } });
       await connect();
       const box = (s) => page.evaluate((x) => { const r = document.querySelector(x).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); }, s);
-      await page.evaluate(() => { document.querySelector('#privGrid [data-id="black"]').click(); window.__pcs[0].dcs.ctrl.push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true }); });
+      await page.evaluate(() => { document.querySelector('#privGrid [data-id="black"]').click(); window.__pcs[0].dcs.ctrl.push({ t: 'privacy', ok: true, on: true, clicks: true, guard: true }); window.__pcs[0].dcs.ctrl.push({ t: 'inputlock', on: true, full: true }); });
       for (const [width, height] of [[320, 568], [390, 800], [600, 960], [568, 320], [800, 360], [1280, 720]]) {
         await page.setViewportSize({ width, height });
         const what = lang + ' ' + width + 'x' + height + ': ';
         expect((await box('#stage')).join() === [0, 0, width, height].join(), what + 'gambarnya tidak memenuhi layar: ' + await box('#stage'));
-        const knob = await box('#ccBtn');
-        expect(knob.join() === [width - 56, 8, width - 8, 56].join(), what + 'tombol pojok: ' + knob);
+        // di sudut, kecuali gambar PC itu (16:9) sendiri sampai ke sana
+        const atas = Math.round(8 + (width === 568 || width === 1280 ? 0.3 : 0) * (height - 64)), pojok = [width - 56, atas, width - 8, atas + 48].join();
+        await waitFor(page, async () => (await box('#ccBtn')).join() === pojok, 2000);
+        expect((await box('#ccBtn')).join() === pojok, what + 'tombol pojok: ' + await box('#ccBtn'));
         expect(!(await visible(page, '#hostName')) && !(await visible(page, '#bFile')), what + 'isi panelnya tampil sebelum tombolnya ditekan');
         await page.tap('#ccBtn');
         await page.evaluate(() => Promise.all(document.querySelector('#ccMenu').getAnimations().map((a) => a.finished)));
@@ -9346,7 +9458,7 @@ const SCENARIOS = {
         const bad = await page.evaluate(() => {
           const m = document.querySelector('#ccMenu'), M = m.getBoundingClientRect(), x = document.querySelector('#ccBtn').getBoundingClientRect(), out = [];
           if (M.left < 0 || Math.round(M.right) !== innerWidth || Math.round(M.height) !== innerHeight || m.scrollWidth > m.clientWidth) out.push('panelnya: ' + JSON.stringify([M, m.scrollWidth, m.clientWidth]));
-          for (const e of m.querySelectorAll('#hostName, #badge, #privBadge, .cp-tiles > button, .cp-rail > button, .cp-seg > button')) {
+          for (const e of m.querySelectorAll('#hostName, #badge, #privBadge, #lockBadge, .cp-tiles > button, .cp-rail > button, .cp-seg > button')) {
             if (!e.checkVisibility()) continue;
             const r = e.getBoundingClientRect(), rg = document.createRange();
             rg.selectNodeContents(e); const t = rg.getBoundingClientRect(), n = e.id || e.textContent;
@@ -9369,7 +9481,8 @@ const SCENARIOS = {
       }
       if (lang === 'en') continue;
       // digeser turun di tepi kanan: tidak terbuka, dan tempatnya diingat; di layar lain ia tetap di dalam layar
-      let got = await sent(() => move([[1248, 32]], [[1240, 400]]));
+      const dari = await box('#ccBtn');
+      let got = await sent(() => move([[1248, dari[1] + 24]], [[1240, 400]]));
       expect(!got.length && !(await visible(page, '#ccMenu')) && (await box('#ccBtn'))[1] > 340, 'tombol pojok tidak ikut digeser: ' + await box('#ccBtn'));
       await page.setViewportSize({ width: 800, height: 360 });
       const low = await box('#ccBtn');
@@ -9382,6 +9495,42 @@ const SCENARIOS = {
       got = await page.evaluate(() => JSON.stringify(window.__pcs[0].dcs.ctrl.sent.filter((m) => m.t === 'combo')));
       expect(got === '[{"t":"combo","keys":["MetaLeft","KeyD"]}]' && !(await visible(page, '#ccMenu')), 'Desktop: ' + got);
     }
+  },
+
+  // Tombol X, perbesar, dan kecilkan jendela yang memenuhi layar PC itu ada di sudut kanan atas, di tempat tombol pojoknya.
+  async 'sentuh: tombol jendela di sudut PC itu tidak terjebak di bawah tombol pojok'(ctx) {
+    await Promise.all([[879, 411, 0], [640, 360, 0.3], [720, 360, 0.3], [1280, 800, 0.3], [411, 879, 0]].map(async ([width, height, rumah]) => {
+      const { page, connect, move, zoom } = await openTouch(ctx, { droid: true, viewport: { width, height }, storage: { 'bd.hintZoom': '1' } });
+      await connect();
+      await waitFor(page, () => page.evaluate(() => video.videoWidth === 1920));
+      const what = width + 'x' + height + ', ';
+      // bagian tombol jendela itu (138 x 32 piksel di layar 1920 x 1080) yang tertutup, dalam persen
+      const tertutup = () => page.evaluate(() => {
+        const b = document.querySelector('#ccBtn').getBoundingClientRect(), v = video.getBoundingClientRect(), k = Math.min(v.width / 1920, v.height / 1080);
+        const r = v.left + (v.width + 1920 * k) / 2, t = v.top + (v.height - 1080 * k) / 2, l = r - 138 * k, d = t + 32 * k;
+        return Math.round(100 * Math.max(0, Math.min(r, b.right) - Math.max(l, b.left)) * Math.max(0, Math.min(d, b.bottom) - Math.max(t, b.top)) / ((r - l) * (d - t)));
+      });
+      const turun = () => page.evaluate(() => +document.querySelector('#ccBtn').style.getPropertyValue('--turun'));
+      await must(page, async () => (await turun()) === rumah);
+      expect((await tertutup()) === 0, what + 'gambar utuh: tertutup ' + await tertutup() + '%');
+      const cx = width / 2, cy = height / 2;
+      await move([[cx - 30, cy], [cx + 30, cy]], [[cx - 90, cy], [cx + 90, cy]]);
+      expect((await zoom()).s > 1.3, what + 'tidak diperbesar');
+      for (let i = 0; i < 4; i++) await move([[cx, cy]], [[cx - 2000, cy + 2000]]);
+      expect((await tertutup()) === 0, what + 'diperbesar dan ditarik ke sudut: tertutup ' + await tertutup() + '%');
+      // mode trackpad: kursornya di sudut itu
+      await page.evaluate(() => document.querySelector('#bPad').click());
+      for (let i = 0; i < 4; i++) await move([[cx, cy]], [[cx + 1500, cy - 1500]]);
+      expect((await tertutup()) === 0, what + 'trackpad: tertutup ' + await tertutup() + '%');
+      // yang digeser orangnya dihormati, juga sesudah HP-nya diputar
+      const knob = await page.evaluate(() => { const r = document.querySelector('#ccBtn').getBoundingClientRect(); return [r.left + 24, r.top + 24]; });
+      await move([knob], [[knob[0], height - 40]]);
+      const geser = await turun();
+      await page.setViewportSize({ width: height, height: width });
+      await page.waitForTimeout(200);
+      expect(geser > 0.5 && (await turun()) === geser, what + 'tempat yang dipilih orangnya berubah: ' + geser + ' menjadi ' + await turun());
+      await page.close();
+    }));
   },
 
   async 'sentuh: mengetik dengan keyboard HP'(ctx) {

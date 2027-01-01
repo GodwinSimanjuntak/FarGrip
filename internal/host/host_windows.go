@@ -84,6 +84,7 @@ type Host struct {
 	sessEndOnce sync.Once                    // lihat ends
 	sessEnds    *access.SessAfter            // password baru dan kunci PC sesudah sesi terakhir; dipakai lewat ends
 	Priv        *privacy.PrivOwners          // siapa saja yang menyalakan mode privasi di PC ini (privacy.go)
+	Lock        *InputLock                   // siapa saja yang memblokir keyboard dan mouse PC ini (inputlock.go)
 	mutes       mediapkg.HostMutes           // sesi yang sedang membisukan PC ini (hostmute.go)
 	noAcct      atomic.Bool                  // tolak akses akun yang sama (tanpa password)
 	HubWS       atomic.Pointer[proto.WsConn] // koneksi ke hub saat ini (nil = tidak terhubung)
@@ -237,6 +238,9 @@ func StartHost(o *HostOptions) (*Running, error) {
 		if cfg, owner, err = config.WaitHostJSON(); err != nil {
 			return nil, fmt.Errorf("host.json belum ada / tidak valid (buka FarGrip sekali sebagai pengguna): %w", err)
 		}
+		if cfg.English {
+			common.SetUILang("en")
+		}
 		config.ConfigPathOverride = config.HostJSONPath() // tidak ada yang disimpan lewat sini (ConfigDisk.save)
 		o.NoAudio = true
 		o.Password, o.NewPass, o.Hub, o.Turn = "", false, "", ""
@@ -269,6 +273,8 @@ func StartHost(o *HostOptions) (*Running, error) {
 		relayOnly: o.RelayOnly, Priv: privacy.NewPrivOwners(privacy.WinScreen{}), AcctNow: make(chan struct{}, 1), hubDoubt: make(chan struct{}, 1), saveSoon: make(chan struct{}, 1), Headless: o.Headless, owner: owner}
 	h.Gate = access.NewAuthGate(h.AuthConf, func(ws access.Sender, m proto.Msg, ke []byte) { h.afterAuth(ws.(*proto.WsConn), m, ke) })
 	h.Gate.After = h.Ends()
+	h.Lock = newInputLock()
+	h.wireInputLock()
 	h.Priv.Open = h.lockFirst
 	h.Priv.Lock, h.Priv.Safe = lockPC, privacy.InputHeld
 	h.mutes.Set = mediapkg.SetHostMute
@@ -293,6 +299,7 @@ func StartHost(o *HostOptions) (*Running, error) {
 	privacy.OnOverlayKilled = h.privacyKilled
 	privacy.BeforeOverlayOpen = h.lockFirst
 	privacy.OnOverlayTouched = h.Priv.Touched
+	privacy.PointerInPicture = func() bool { m, _ := h.avail(); return m != nil && m.Viewers() > 0 && m.Settings().DrawCursor }
 	if !config.SystemMode {
 		privacy.Monitors.Tell = h.monitorsTold
 		// Sebelum yang lain: selama layar privasinya belum tampil, desktopnya terlihat. Pemegang monitornya yang baru meneruskan catatan yang
@@ -631,8 +638,7 @@ func (h *Host) tookCfg(was config.Config) {
 	power.Awake.Set(c.KeepAwake)
 	power.Awake.SetHold(c.HoldScreen)
 	if c.PrivInput != was.PrivInput {
-		privacy.PrivNoGuard.Store(c.PrivInput)
-		privacy.PrivGuardChanged()
+		h.guardChanged(c.PrivInput)
 	}
 	if key := c.AcctKey; key != was.AcctKey {
 		go h.closeSessions("akses akun dicabut", func(s *Session) bool { return s.Cred.AcctGone(key) })
@@ -793,8 +799,7 @@ func (h *Host) applySettings(r *http.Request) string {
 	}
 	if v.PrivBlock != nil {
 		h.Cfg.PrivInput = !*v.PrivBlock
-		privacy.PrivNoGuard.Store(h.Cfg.PrivInput)
-		privacy.PrivGuardChanged()
+		h.guardChanged(h.Cfg.PrivInput)
 	}
 	if v.KeepAwake != nil {
 		h.Cfg.KeepAwake = *v.KeepAwake
@@ -1523,11 +1528,13 @@ func (h *Host) newSession(sig *proto.WsConn, media *mediapkg.Media, audio *media
 		case webrtc.PeerConnectionStateConnected:
 			s.Up.Once.Store(true)
 			h.Ends().Connected(sid)
+			h.Lock.Link(sid, true)
 			s.onConnected() // jalur dicatat dulu, supaya restart untuk keyframe di bawah langsung memakai bitrate-nya
 			media.RequestKeyframe(true)
 			s.send(map[string]any{"t": "deaf", "on": false})
 		case webrtc.PeerConnectionStateDisconnected: // tidak ada yang datang dari pengontrolnya, tetapi gambarnya bisa masih sampai ke sana
 			s.send(map[string]any{"t": "deaf", "on": true})
+			h.Lock.Link(sid, false)
 			h.doubtHub()
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 			s.Close("koneksi "+st.String(), true)
@@ -2217,6 +2224,7 @@ func (s *Session) Close(reason string, notify bool) {
 				power.Awake.Close(s.Sid)
 				return left
 			})
+			go h.Lock.Ended(s.Sid, reason)
 			// Layar privasinya ditahan sebentar bila pengontrolnya mungkin menyambung ulang. Sesudah closed: di sana kunci PC-nya diputuskan,
 			// dan sejak ini orang di depan PC bisa membuka layarnya dengan menyentuhnya.
 			go h.Priv.Ended(s.Sid, reason)
@@ -2447,9 +2455,9 @@ func (h *Host) selfID() string {
 // SYSTEM tetap paling tinggi 100 (AgentPicks).
 func hostCaps() []string {
 	if config.SystemMode {
-		return []string{"secure", "early", "jam"}
+		return []string{"secure", "early", "jam", "inputlock"}
 	}
-	return []string{"privacy", "privkeep", "privtouch", "privown", "hostmute", "lockafter", "secure", "fetch", "clipimg", "cliptext", "dropto", "pastefiles", "fs", "laju500", "mickam", "early", "jam"}
+	return []string{"privacy", "privkeep", "privtouch", "privown", "hostmute", "lockafter", "secure", "fetch", "clipimg", "cliptext", "dropto", "pastefiles", "fs", "laju500", "mickam", "early", "jam", "inputlock"}
 }
 
 // clock menjawab "jam" dari pengontrol, yang dikirimnya tiap detik selagi statistiknya terbuka. Dari jawabannya ia tahu selisih kedua jam
@@ -2549,6 +2557,8 @@ func (s *Session) OnCtrl(data []byte) {
 		if !config.SystemMode && !s.Input.ViewOnly.Load() {
 			go s.setupVirt()
 		}
+	case "inputlock": // Keamanan: keyboard dan mouse fisik PC ini diblokir, dan hanya yang dari jauh yang jalan
+		go s.setInputLock(m.On, privacy.PrivKey(m.Owner, s.Sid))
 	case "hostmute": // Keamanan: bisukan speaker PC ini selama sesi
 		if config.SystemMode || s.Input.ViewOnly.Load() {
 			return

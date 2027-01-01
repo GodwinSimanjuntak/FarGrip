@@ -88,7 +88,7 @@ func (p AgentPipe) Refuse() string {
 func (p AgentPipe) Reset() { windows.DisconnectNamedPipe(p.H) }
 
 func (p AgentPipe) Serve() {
-	go agentServe(os.NewFile(uintptr(p.H), "agentpipe"), pipeClientSID(p.H))
+	go agentServe(os.NewFile(uintptr(p.H), "agentpipe"), pipeClientSID(p.H), pipeClientPID(p.H))
 }
 
 // allowAgentQuery memberi pengguna interaktif hak melihat siapa pemilik proses ini, tidak lebih: aplikasi harus bisa

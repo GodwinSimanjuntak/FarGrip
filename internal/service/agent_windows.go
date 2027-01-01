@@ -169,8 +169,8 @@ var (
 // memakai pipa. Program lain milik pengguna (mis. malware tanpa hak admin) tidak bisa lagi menyuruh agen SYSTEM
 // mengetik / mengeklik di layar UAC. Mengembalikan alasan penolakan, atau "" bila diterima.
 func pipeClientTrusted(h windows.Handle) string {
-	var pid uint32
-	if r, _, _ := procPipeClientPID.Call(uintptr(h), uintptr(unsafe.Pointer(&pid))); r == 0 {
+	pid := pipeClientPID(h)
+	if pid == 0 {
 		return "PID klien tidak terbaca"
 	}
 	if pid == uint32(os.Getpid()) {
@@ -205,11 +205,19 @@ func clientExeRefused(img string) string {
 	return ""
 }
 
+// pipeClientPID = proses klien pipa; 0 bila tidak terbaca.
+func pipeClientPID(h windows.Handle) (pid uint32) {
+	if r, _, _ := procPipeClientPID.Call(uintptr(h), uintptr(unsafe.Pointer(&pid))); r == 0 {
+		return 0
+	}
+	return pid
+}
+
 // pipeClientSID = SID pengguna Windows pemilik proses klien pipa ("" bila tidak terbaca). Dipakai untuk sinkron
 // identitas: host SYSTEM hanya menerima identitas dari pengguna Windows pemiliknya (unattended_windows.go).
 func pipeClientSID(h windows.Handle) string {
-	var pid uint32
-	if r, _, _ := procPipeClientPID.Call(uintptr(h), uintptr(unsafe.Pointer(&pid))); r == 0 {
+	pid := pipeClientPID(h)
+	if pid == 0 {
 		return ""
 	}
 	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
@@ -229,7 +237,7 @@ func pipeClientSID(h windows.Handle) string {
 	return u.User.Sid.String()
 }
 
-func agentServe(f *os.File, sid string) {
+func agentServe(f *os.File, sid string, pid uint32) {
 	defer common.Guard("agen")
 	defer f.Close()
 	br := bufio.NewReaderSize(f, 1<<16)
@@ -255,6 +263,20 @@ func agentServe(f *os.File, sid string) {
 		privacy.AgentScreen(br, f, hello)
 	case "version": // aplikasi memeriksa apakah agen sudah ikut diperbarui
 		io.WriteString(f, common.Version+"\n")
+	case "hold": // aplikasi mendengarkan apakah keyboard dan mouse PC ini masih ditahan (AgentInput); diulang supaya ia tahu agennya hidup
+		for {
+			st, next := holdNews.Get()
+			b, _ := json.Marshal(st)
+			if _, err := f.Write(append(b, '\n')); err != nil {
+				return
+			}
+			select {
+			case <-next:
+			case <-time.After(input.HoldBeat):
+			}
+		}
+	case "cover": // lapisan di atas menu Start selama layar privasi tampil
+		privacy.AgentCover(br, f, hello, pid)
 	case "gpu":
 		reply := "ok"
 		if err := boostRekam(hello.Pid); err != nil {
@@ -571,7 +593,7 @@ func AgentInput(br *bufio.Reader, h agent.AgentHello) {
 	in.Virt = true
 	var cur uintptr
 	curName := ""
-	input.ServeInput(br, func(data []byte) {
+	follow := func() { // desktop yang sedang tampil: input hanya sampai ke sana
 		if n := inputDeskName(); n != "" && n != curName {
 			if d, _, _ := agent.ProcOpenInDesk.Call(0, 0, 0x10000000 /* GENERIC_ALL */); d != 0 {
 				if r, _, _ := procSetThreadDsk.Call(d); r != 0 {
@@ -584,8 +606,21 @@ func AgentInput(br *bufio.Reader, h agent.AgentHello) {
 				}
 			}
 		}
+	}
+	hold := &input.Holder{Block: input.BlockPhysical, Free: in.FreePhysical, Tell: func(s input.HoldState) {
+		log.Printf("keyboard dan mouse PC ini ditahan: %s %s", common.YaTidak(s.On), s.Why)
+		holdNews.Set(s)
+	}, Now: time.Now, Locked: func() bool { return config.SessionLocked(agent.OwnSession()) },
+		Normal: func() bool { follow(); return inputDeskName() == "Default" && curName == "Default" }}
+	input.ServeInput(br, func(data []byte) {
+		follow()
 		if strings.TrimSpace(string(data)) == `["sas"]` { // Ctrl+Alt+Delete: dikirim layanan (sas_windows.go)
+			hold.SAS()
 			config.RequestSAS()
+			return
+		}
+		if on, ok := input.HoldOrder(data); ok {
+			hold.Order(on)
 			return
 		}
 		// koordinat mengikuti gambar agen: seluruh layar virtual (GDI) atau monitor yang ditangkap (DXGI)
@@ -594,5 +629,8 @@ func AgentInput(br *bufio.Reader, h agent.AgentHello) {
 		in.Media.Chosen.Monitor = int(agentMon.Load())
 		in.Media.Mu.Unlock()
 		in.Handle(data)
-	}, in.ReleaseAll)
+	}, in.ReleaseAll, hold)
 }
+
+// holdNews = keadaan terakhir tahanan input, untuk peran "hold".
+var holdNews input.HoldNews

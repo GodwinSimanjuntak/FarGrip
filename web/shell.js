@@ -2269,7 +2269,7 @@ function startShell() {
   setSwitch('#setAcct', 'allowAccountAccess', tr('Perangkat dengan akun yang sama bisa meremote PC ini tanpa password'), tr('Akses dari akun yang sama dimatikan. Perangkat akun lain perlu password'));
   setSwitch('#setAllow', 'allowRemote', tr('PC ini bisa diremote lagi'), tr('PC ini menolak semua koneksi remote baru'));
   setSwitch('#setFiles', 'allowFiles', tr('PC yang meremote bisa mengirim file ke PC ini'), tr('Kiriman file ke PC ini ditolak'));
-  setSwitch('#setPrivBlock', 'privacyBlock', tr('Keyboard dan mouse PC ini diblokir selama mode privasi'), tr('Keyboard dan mouse PC ini tetap berfungsi selama mode privasi'));
+  setSwitch('#setPrivBlock', 'privacyBlock', tr('Keyboard dan mouse PC ini sekarang boleh diblokir dari jauh'), tr('Keyboard dan mouse PC ini tidak bisa lagi diblokir dari jauh'));
   setSwitch('#setLock', 'lockOnDisconnect', tr('PC ini dikunci setelah sesi remote terakhir berakhir'), tr('Penguncian otomatis dimatikan'));
   // Tema: disimpan di penyimpanan halaman (bukan config PC), langsung berlaku di dasbor, dialog, dan jendela sesi yang terbuka
   function themeUI() {

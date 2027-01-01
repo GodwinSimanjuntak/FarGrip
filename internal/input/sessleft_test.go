@@ -95,7 +95,7 @@ func TestHostMuteStuckService(t *testing.T) {
 
 // drain = semua pesan yang sampai ke penyuntik.
 func drain(q *inputQueue) (got []string) {
-	for line, ok := q.next(); ok; line, ok = q.next() {
+	for line, ok := q.next(0); ok; line, ok = q.next(0) {
 		got = append(got, string(line))
 	}
 	return got
@@ -253,7 +253,7 @@ func TestInputQueueWakesInjector(t *testing.T) {
 		l := waitLock{q.ready.L, make(chan struct{})}
 		q.ready.L = l
 		got := make(chan string, 1)
-		go func() { line, ok := q.next(); got <- fmt.Sprintf("%s %v", line, ok) }()
+		go func() { line, ok := q.next(0); got <- fmt.Sprintf("%s %v", line, ok) }()
 		testkit.Soon(t, l.waiting, name+": penyuntiknya tidak menunggu")
 		c.wake(q)
 		select {
@@ -279,7 +279,7 @@ func TestServeInput(t *testing.T) {
 	rd, wr := io.Pipe()
 	busy, free, released := make(chan struct{}, 1), make(chan struct{}), make(chan struct{})
 	ended := testkit.Background(func() {
-		ServeInput(bufio.NewReader(rd), func([]byte) { note("suntik"); busy <- struct{}{}; <-free }, func() { note("lepas"); close(released) })
+		ServeInput(bufio.NewReader(rd), func([]byte) { note("suntik"); busy <- struct{}{}; <-free }, func() { note("lepas"); close(released) }, nil)
 		rd.Close() // agentServe
 	})
 	if _, err := wr.Write([]byte(key + "\n")); err != nil {
@@ -314,7 +314,7 @@ func TestServeInput(t *testing.T) {
 			panic("pesan rusak")
 		}
 		note("suntik")
-	}, func() { note("lepas") })
+	}, func() { note("lepas") }, nil)
 	if got := steps(); !slices.Equal(got, []string{"suntik", "suntik", "lepas"}) {
 		t.Errorf("pipa yang ditutup aplikasinya: %v", got)
 	}
@@ -376,10 +376,10 @@ func TestSessionLeftWiring(t *testing.T) {
 	}
 	host, agent := read("host_windows.go"), read("agent_windows.go")
 	for want, src := range map[string]string{
-		"\t\ts.onInput(msg.Data)\n": host,
-		"\tif !s.watch() {":         host,
-		"\tinput.ServeInput(br, ":   agent,
-		"\t}, in.ReleaseAll)\n":     agent,
+		"\t\ts.onInput(msg.Data)\n":   host,
+		"\tif !s.watch() {":           host,
+		"\tinput.ServeInput(br, ":     agent,
+		"\t}, in.ReleaseAll, hold)\n": agent,
 	} {
 		if strings.Count(src, want) != 1 {
 			t.Errorf("%q tidak ada tepat sekali", strings.TrimSpace(want))

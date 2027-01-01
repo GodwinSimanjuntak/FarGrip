@@ -996,6 +996,7 @@ function cleanup(again) {
   S.pc = null; S.ch = {}; S.connected = false; S.game = false; S.last = null; S.net = null; S.src = null; S.slowFor = 0; S.audioRx = null; S.videoRx = null; S.lastA = null; S.lossAvg = 0;
   S.secure = false; S.clipInit = false;
   clearTimeout(S.privT); S.privBusy = '';
+  clearTimeout(S.blockAsk); S.blockAsk = 0; S.block = false; renderBlock();
   if (!again) privForget();
   fmReset();
   if (document.pointerLockElement) document.exitPointerLock();
@@ -1160,7 +1161,7 @@ function moveKind(k) {
 }
 
 function sendCtrl(o) {
-  if (S.viewOnly && (o.t === 'combo' || o.t === 'power' || o.t === 'hostmute' || o.t === 'launch' || (o.t === 'privacy' && o.on))) {
+  if (S.viewOnly && (o.t === 'combo' || o.t === 'power' || o.t === 'hostmute' || o.t === 'launch' || ((o.t === 'privacy' || o.t === 'inputlock') && o.on))) {
     toast(S.hostViewOnly ? tr('PC itu hanya mengizinkan melihat') : tr('Tidak bisa saat mode lihat saja'));
     return;
   }
@@ -1237,6 +1238,7 @@ function onCtrl(m) {
     case 'jam': return Kilat.jam(m);
     case 'deaf': if (S.pulse) { S.pulse.deaf = !!m.on; pulse(); } return; // tidak satu pun yang dikirim dari sini sampai ke PC itu
     case 'privacy': return onPrivacy(m);
+    case 'inputlock': return onBlock(m);
     case 'privmon': return onPrivMon(m);
     case 'privsetup': return onPrivSetup(m);
     case 'privpic': return onPrivPic(m);
@@ -1325,6 +1327,7 @@ function onCtrl(m) {
 //   set                pilihan gambar (PIC); fps, resolusi, dan lainnya di PC itu sendiri hanya bertahan sampai FarGrip di sana dimulai ulang
 //   sound, stats, full suara PC itu diputar di sini, statistik tampil, dan jendelanya layar penuh (aplikasi)
 //   mute               PC itu dibisukan
+//   block              keyboard dan mouse PC itu diblokir
 //   priv, keep, at     layar privasi yang menyala ('' = tidak ada), pilihan "Setelah sesi selesai" (setPrivAfter), dan kapan ia menyala
 //                      menurut jam di sana
 // Mode lihat saja dan mode game tidak diingat: sesi yang tiba-tiba tidak menerima klik terlihat seperti rusak.
@@ -1365,6 +1368,7 @@ function pcStart(m) {
     sendCtrl({ t: 'hostmute', on: true, restore: ccGet().restore });
     renderSecurity();
   }
+  if (c.block && !S.viewOnly && !m.viewOnly) { if (hostHas('inputlock')) blockSend(true, 'again'); } // juga sesudah menyambung ulang: PC itu memegangnya 30 detik
   renderPriv();
   privStart(m, c);
 }
@@ -1723,6 +1727,7 @@ function renderSecurity() {
   $('#secSound').checked = c.restore;
   $('#secMute').checked = !!S.hostMute;
   $('#secIdle').value = c.idle;
+  renderBlock();
 }
 // dikirim ke host begitu kanal kendali terbuka
 function applyHostOpts() { // sesudah menyambung ulang PC itu masih memegang pilihan sesi yang putus
@@ -1760,6 +1765,43 @@ $('#secSound').onchange = (e) => {
   ccSet({ restore: e.target.checked });
   if (S.hostMute) sendCtrl({ t: 'hostmute', on: true, restore: e.target.checked });
 };
+
+// Keyboard dan mouse fisik PC itu diblokir, dan hanya yang dari sini yang jalan. S.block = yang berlaku di sana, S.blockAsk = jawabannya belum datang
+// untuk pilihan S.blockWant. full = lewat layanan FarGrip di sana; tanpa itu jendela Administrator dan mouse di sebagian game tetap lolos.
+function renderBlock() {
+  $('#secBlock').checked = S.blockAsk ? S.blockWant : !!S.block;
+  $('#lockBadge').hidden = !S.block;
+  const note = $('#secBlockNote');
+  note.hidden = !S.block;
+  note.textContent = !S.block ? '' : S.blockFull ? tr('Orang di sana melepasnya dengan Ctrl+Alt+Del. Itu tertulis di layarnya.')
+    : tr('FarGrip di sana jalan tanpa layanannya, jadi jendela Administrator dan mouse di sebagian game tetap bisa dipakai orang di sana. Ctrl+Alt+Shift+F12 melepasnya.');
+}
+// again = dipasang lagi sendiri di awal sambungan
+function blockSend(on, again) {
+  if (on && S.viewOnly) { renderBlock(); return toast(S.hostViewOnly ? tr('PC itu hanya mengizinkan melihat') : tr('Tidak bisa saat mode lihat saja')); }
+  if (!hostCan('inputlock')) return renderBlock();
+  S.blockWant = on;
+  clearTimeout(S.blockAsk);
+  S.blockAsk = setTimeout(() => {
+    S.blockAsk = 0;
+    renderBlock();
+    if (!again) toast(tr('PC remote belum menjawab. Coba lagi sebentar lagi.'), null, null, 6000);
+  }, 8000);
+  sendCtrl({ t: 'inputlock', on, owner: privOwner() });
+  renderBlock();
+}
+function onBlock(m) {
+  clearTimeout(S.blockAsk); S.blockAsk = 0;
+  S.block = !!m.on; S.blockFull = !!m.full;
+  if (!m.err || m.killed) pcSet({ block: S.block }); // ditolak: sesi berikutnya boleh mencobanya lagi
+  const why = trHost(m.err);
+  if (m.killed) toast(why, m.again && tr('Blokir lagi'), () => blockSend(true), 12000);
+  else if (m.err) toast(tr('Keyboard dan mouse PC itu tidak bisa diblokir: {why}', { why }), null, null, 9000);
+  else if (m.held) toast(tr('Dilepas dari sini, tetapi perangkat lain masih memblokirnya.'), null, null, 7000);
+  renderBlock();
+}
+$('#secBlock').onchange = (e) => blockSend(e.target.checked);
+$('#lockBadge').onclick = () => blockSend(false);
 renderSecurity();
 
 // ---------------- overlay privasi ----------------
@@ -1867,7 +1909,10 @@ function renderPriv() {
   $('#privAfterNote').textContent = after === 'keep' ? tr('Yang membukanya: "Tidak ada" di sesi berikutnya, pintasan darurat, atau PC itu dimulai ulang.')
     : after ? tr('Siapa pun yang mengetik atau mengklik di PC remote membukanya. Kalau PC-nya juga dikunci, yang muncul layar kunci Windows.') : '';
   $('#privStill').checked = !!ccGet().still;
-  const g = $('#privGrid');
+  const g = $('#privGrid'), black = g.querySelector('[data-id="black"]');
+  // sejak versi yang punya blokir input, layanan FarGrip di sana menaruh layar privasinya di atas menu Start juga
+  if (black) black.title = hostHas('inputlock') && S.info && S.info.lockscreen === 'ok'
+    ? tr('Semua monitor PC remote ditutup hitam, juga menu Start, notifikasi, dan panah mouse-nya. Monitornya tetap menyala.') : privOf('black').tip;
   if (!g.children.length) privCards();
   const sel = S.privBusy || cur || 'none'; // yang baru diklik langsung bertanda; jawaban PC itu yang menentukan
   g.querySelectorAll('.priv-card').forEach((b) => {
@@ -1922,12 +1967,13 @@ const NO_CAP = {
     tr('PC remote masih memakai FarGrip versi lama, jadi layar privasinya selalu terbuka lagi setelah sesi. Perbarui FarGrip di sana dulu.')],
   privtouch: [tr('FarGrip di PC itu belum dibuka oleh pengguna Windows-nya, jadi belum ada mode privasi.'),
     tr('PC remote masih memakai FarGrip versi lama, jadi layar privasinya belum bisa dibuka dengan menyentuh PC-nya. Perbarui FarGrip di sana dulu.')],
+  inputlock: ['', tr('PC remote masih memakai FarGrip versi lama, jadi keyboard dan mouse-nya belum bisa diblokir. Perbarui FarGrip di sana dulu.')],
   mickam: [tr('FarGrip di PC itu belum dibuka oleh pengguna Windows-nya, jadi mikrofon dan kamera belum bisa dipakai di sana.'),
     tr('PC remote masih memakai FarGrip versi lama, jadi mikrofon dan kamera belum bisa dipakai di sana. Salin versi terbaru ke PC itu.')],
 };
 function hostCan(cap) {
   if (S.info && (S.info.caps || []).includes(cap)) return true;
-  if (sysHost()) toast(sysNote(NO_CAP[cap][0]), null, null, 9000);
+  if (sysHost() && NO_CAP[cap][0]) toast(sysNote(NO_CAP[cap][0]), null, null, 9000);
   else toast(NO_CAP[cap][1], null, null, 6000);
   return false;
 }

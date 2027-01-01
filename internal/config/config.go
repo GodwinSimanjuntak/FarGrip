@@ -120,7 +120,7 @@ type Config struct {
 	// diatur dari halaman Pengaturan aplikasi
 	LockOnDC  bool   `json:"lockOnDisconnect,omitempty"` // kunci PC saat sesi terakhir putus
 	KeepAwake bool   `json:"keepAwake,omitempty"`        // cegah PC tidur selama FarGrip jalan
-	PrivInput bool   `json:"privacyInput,omitempty"`     // mode privasi tidak memblokir keyboard & mouse PC ini
+	PrivInput bool   `json:"privacyInput,omitempty"`     // keyboard dan mouse PC ini tidak boleh diblokir dari jauh, juga selama mode privasi
 	CloseQuit bool   `json:"closeQuit,omitempty"`        // tombol × = keluar, bukan sembunyi ke tray
 	NoRemote  bool   `json:"noRemote,omitempty"`         // tolak semua koneksi remote yang masuk
 	NoAcct    bool   `json:"noAccountAccess,omitempty"`  // tolak sambungan tanpa password dari akun yang sama
@@ -145,6 +145,9 @@ type Config struct {
 
 	// layar tetap dijaga menyala walau sesinya ditinggal, jadi PC ini bisa tidak mengunci diri selama sesi (awake.go)
 	HoldScreen bool `json:"holdScreen,omitempty"`
+
+	// bahasa yang dipilih di aplikasi, untuk tulisan host SYSTEM di layar PC ini; diisi syncOnce, tidak ada di config.json (lang.go)
+	English bool `json:"english,omitempty"`
 
 	AcctLeft []proto.AcctLeft `json:"accountLeft,omitempty"` // pesan keluar akun yang belum sampai ke hub (acctleft.go)
 	// StayHub: akun PC ini dicabut dari tempat lain, jadi PC ini tetap di hub bawaan tanpa akun (ActiveHub di acctrevoke.go).
