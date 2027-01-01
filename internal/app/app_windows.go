@@ -137,6 +137,7 @@ type App struct {
 	hiddenTip bool
 	classOK   bool
 	cascade   int32
+	webEnv    *edge.ICoreWebView2Environment // lingkungan WebView2 semua jendela (webenv_windows.go; thread UI saja)
 
 	brushes   map[uint32]uintptr // kuas latar jendela per warna (thread UI saja)
 	themePref string             // pilihan tema dasbor terakhir: "system" / "light" / "dark" ("" = belum dibaca)
@@ -419,17 +420,19 @@ func (a *App) newWin(session bool, url, title string, show bool) (*Win, error) {
 		winapi.ProcShowWindow.Call(win.hwnd, 5)
 		winapi.ProcUpdateWindow.Call(win.hwnd)
 	}
-	win.web = edge.NewChromium()
-	win.web.DataPath = filepath.Join(config.AppDataDir(), "webview")
-	win.web.MessageCallback = win.onWebMessage
 	// Izin clipboard untuk halaman FarGrip sendiri: teks / gambar dari PC remote masuk ke clipboard PC ini tanpa
 	// pertanyaan "127.0.0.1:8780 wants to see text and images copied to the clipboard" (muncul bila gambar datang
 	// lebih dari ±5 detik setelah klik / ketikan terakhir). go-webview2 membaca jenis izin dengan salah (mengoper
 	// nilai, bukan alamat, ke GetPermissionKind), jadi izin per jenis (SetPermission ClipboardRead) tidak pernah
 	// berlaku; karena itu semua permintaan diizinkan. Aman: jendela ini hanya memuat halaman FarGrip di 127.0.0.1
 	// (tanpa tautan ke situs luar). Mikrofon dan kamera diputuskan guardMedia di bawah.
-	win.web.SetGlobalPermission(edge.CoreWebView2PermissionStateAllow)
-	if err := startWeb(win.web.Embed, win.hwnd); err != nil {
+	if err := a.openWeb(win, func() *edge.Chromium {
+		web := edge.NewChromium()
+		web.DataPath = filepath.Join(config.AppDataDir(), "webview")
+		web.MessageCallback = win.onWebMessage
+		web.SetGlobalPermission(edge.CoreWebView2PermissionStateAllow)
+		return web
+	}); err != nil {
 		win.destroy() // tanpa ini jendela kosongnya tertinggal
 		return nil, err
 	}

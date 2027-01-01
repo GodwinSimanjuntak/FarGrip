@@ -1,4 +1,12 @@
 [
+ {"version": "0.3.6", "date": "2027-01-02",
+  "id": [
+   "Jendela sesi tetap bisa dibuka sesudah Windows memperbarui Microsoft Edge WebView2 di latar belakang. Sebelumnya FarGrip bilang WebView2 tidak bisa dimulai, sampai FarGrip dibuka ulang."
+  ],
+  "en": [
+   "Session windows still open after Windows updates Microsoft Edge WebView2 in the background. Before, FarGrip said that WebView2 can't start, until you reopened FarGrip."
+  ]
+ },
  {"version": "0.3.5", "date": "2027-01-02",
   "id": [
    "VPN yang dinyalakan, dimatikan, atau pindah server di tengah sesi tidak lagi membuka ulang sesinya. Gambarnya kembali begitu VPN-nya siap, dengan ketajaman yang sama, dan file, layar privasi, serta blokir input tetap jalan. Kedua PC perlu versi ini.",

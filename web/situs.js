@@ -131,6 +131,28 @@
     }, { rootMargin: '900px 0px' }).observe(reel);
   }
 
+  // Ajakan ke server Discord: kartu kecil di pojok, lima detik sesudah halamannya dilihat dan sekali tiap kunjungan. Yang menutupnya, atau ikut,
+  // tidak melihatnya lagi di browser ini. Halamannya tidak tertutup dan fokusnya tidak berpindah. Tidak ada di Privasi dan Syarat, dan tidak
+  // tampil bila browsernya tidak mau mengingat apa pun: di sana ia akan muncul terus.
+  const invite = () => {
+    try {
+      if (localStorage.getItem('bd.discord') || sessionStorage.getItem('bd.discord')) return;
+      sessionStorage.setItem('bd.discord', '1');
+    } catch { return; }
+    const make = (tag, attrs, ...inside) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); e.append(...inside); return e; };
+    const join = make('a', { class: 'btn', href: '/discord', target: '_blank', rel: 'noopener' },
+      make('img', { src: '/situs/discord.svg', width: 22, height: 22, alt: '' }), tr('Gabung ke Discord')); // i18n-ok: alamat
+    const shut = make('button', { type: 'button', class: 'invite__close', 'aria-label': tr('Tutup') });
+    const box = make('aside', { class: 'invite', 'aria-labelledby': 'inviteTitle' }, make('h2', { id: 'inviteTitle' }, tr('Punya pertanyaan atau ide?')), join, shut);
+    const done = () => { try { localStorage.setItem('bd.discord', '1'); } catch { /* */ } removeEventListener('keydown', esc, true); box.remove(); };
+    const esc = (e) => { if (e.key === 'Escape' && !(menu && menu.open)) done(); };
+    join.onclick = shut.onclick = done;
+    addEventListener('keydown', esc, true); // mendahului menu di HP: satu Escape menutup satu hal
+    document.body.append(box);
+  };
+  const inviteSoon = () => { if (document.hidden) document.addEventListener('visibilitychange', inviteSoon, { once: true }); else setTimeout(invite, 5000); };
+  if (!/^\/(privacy|terms)$/.test(here)) inviteSoon();
+
   // PC-nya menyala saat bagian itu terlihat, sekali saja
   const pc = document.querySelector('[data-wake]');
   if (pc) new IntersectionObserver((es, io) => { if (es.some((e) => e.isIntersecting)) { pc.classList.add('is-on'); io.disconnect(); } }, { threshold: 0.55 }).observe(pc);

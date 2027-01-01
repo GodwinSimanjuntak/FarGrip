@@ -231,7 +231,7 @@ function checkGlossary(g, entries) { // entries: [[kunci, terjemahan, katalog]]
 // ejaan Britania, dan huruf besar hanya di awal kalimat dan nama.
 const LONG = /\b([Cc]annot|([Cc]an|[Cc]ould|is|are|was|were|does|[Dd]o|did|has|have|had|will|would|should) not)\b/; // "NOT" sebagai penekanan boleh
 const AMERICAN = /\b(cent(er|ered)|colou?rize|colors?|favorites?|behaviors?|gray|canceled|canceling|catalog|(minimi|maximi|recogni|synchroni|organi|initiali|authori)z\w+)\b/i;
-const NAMES = /^(FarGrip|Google|Windows|WebView2|PowerShell|Administrator|Task|Manager|Registry|Editor|Command|Prompt|Terminal|Desktop|Start|Screen|Space|Tab|Alt|Ctrl|Shift|Win|Esc|Del|Delete|Enter|Backspace|Print|WhatsApp|Remote|Settings|Mbps|Tailscale|Linux|Android)$/;
+const NAMES = /^(FarGrip|Google|Windows|WebView2|PowerShell|Administrator|Task|Manager|Registry|Editor|Command|Prompt|Terminal|Desktop|Start|Screen|Space|Tab|Alt|Ctrl|Shift|Win|Esc|Del|Delete|Enter|Backspace|Print|WhatsApp|Remote|Settings|Mbps|Tailscale|Linux|Android|Discord)$/;
 function checkStyle(entries) { // entries: [[tempat, teks Inggris]]
   const out = [];
   for (const [at, v] of entries) {

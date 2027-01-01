@@ -330,7 +330,7 @@ function fakeBangunHub(st) {
 const SITE = ['/', '/download', '/security', '/help', '/license', '/privacy', '/terms'];
 let sitePages = null;
 function fakeSite(st) {
-  st.browser = true;
+  st.browser = true; st.storage = { 'bd.discord': '1', ...st.storage }; // ajakan ke Discord tidak menyela skenario yang lain
   if (!sitePages) sitePages = JSON.parse(require('child_process').execFileSync('go', ['run', './tools/situs', ...SITE, ...SITE.map((p) => '/id' + p), '/login', '/app'], { cwd: path.join(WEB, '..'), maxBuffer: 1 << 26 }));
   st.routes = Object.assign({}, st.routes, Object.fromEntries(Object.entries(sitePages).map(([p, v]) => [p, (req, res) => { res.writeHead(v.status, v.headers); res.end(v.body); }])));
 }
@@ -4948,6 +4948,60 @@ const SCENARIOS = {
     await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto(page.url());
     const a = await page.evaluate(() => { const l = document.getAnimations(), t = Math.max(...l.map((x) => x.effect.getComputedTiming().endTime)); l.forEach((x) => x.finish()); return { n: l.length, t, sisa: document.getAnimations().length, samar: [...document.querySelectorAll('.flow *')].filter((e) => { const s = getComputedStyle(e); return s.opacity !== '1' || s.clipPath !== 'none' || s.filter !== 'none'; }).length }; });
     expect(a.n === 11 && a.t < 5000 && !a.sisa && !a.samar, 'animasi pembukanya: ' + JSON.stringify(a)); // lebih dari 5 detik butuh tombol jeda (WCAG 2.2.2)
+    const csp = await page.evaluate(() => window.__csp); expect(!csp.length, 'pelanggaran CSP: ' + csp.join(', '));
+  },
+
+  // Ajakan ke server Discord: kartu kecil di pojok, lima detik sesudah halamannya dilihat. Tombol utama dan menunya tidak tertutup, fokusnya tidak
+  // berpindah, dan sesudah ditutup atau diikuti kartunya tidak muncul lagi di browser itu
+  async 'situs hub: ajakan ke Discord'(ctx) {
+    const st = baseState(), T = new Date('2027-01-02T08:00:00Z').getTime(); fakeSite(st); st.storage = {}; st.tabs = true;
+    st.routes['/discord'] = (req, res) => { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>undangan</title>'); };
+    const jam = async (pg) => { await pg.clock.install({ time: T }); await pg.clock.pauseAt(T + 1000); await cspWatch(pg); await pg.emulateMedia({ reducedMotion: 'reduce' }); };
+    const { page } = await ctx.open(st, async (pg) => { await jam(pg); await pg.addInitScript(() => { window.__hid = location.hash === '#belakang'; Object.defineProperty(document, 'hidden', { get: () => window.__hid }); }); }, 'help');
+    const go = (p, pg = page) => pg.goto(new URL(p, page.url()).href), ada = (pg = page) => pg.locator('.invite').count(), lupa = () => page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
+    const muncul = async (what, pg = page) => { await pg.clock.runFor(5100); expect(await ada(pg) === 1, 'tidak muncul: ' + what); }, sepi = async (what, pg = page) => { await pg.clock.runFor(8000); expect(!(await ada(pg)), 'muncul: ' + what); };
+    await page.clock.runFor(4900); expect(!(await ada()), 'muncul sebelum lima detik');
+    await page.clock.runFor(200);
+    const v = await page.evaluate(() => { const k = document.querySelector('.invite'), a = k.querySelector('a'); return [k.tagName, k.querySelector('h2').textContent, a.textContent, a.getAttribute('href'), k.querySelector('button').getAttribute('aria-label'), document.activeElement.tagName].join(' | '); });
+    expect(v === 'ASIDE | Have a question or an idea? | Join us on Discord | /discord | Close | BODY', 'isinya: ' + v);
+    expect(await page.getByRole('complementary', { name: 'Have a question or an idea?' }).count() === 1, 'kartunya tanpa nama');
+    // dibiarkan: tidak diulang di halaman berikutnya, dan muncul lagi di kunjungan berikutnya
+    await go('/security'); await sepi('di halaman berikutnya');
+    const lain = await page.context().newPage(); await jam(lain); await go('/license', lain); await muncul('di kunjungan berikutnya', lain);
+    // ditutup di sana: di tab yang lain pun tidak ada lagi
+    await lain.click('.invite button'); expect(!(await ada(lain)), 'tombol tutupnya tidak menutup'); await lain.close();
+    await page.evaluate(() => sessionStorage.clear()); await reload(page); await sepi('sesudah ditutup');
+    // tab yang dibuka di belakang: dihitung sejak dilihat
+    await lupa(); await go('/download#belakang'); await sepi('di tab yang belum dilihat');
+    await page.evaluate(() => { window.__hid = false; document.dispatchEvent(new Event('visibilitychange')); });
+    await page.clock.runFor(4900); expect(!(await ada()), 'muncul sebelum lima detik dilihat'); await page.clock.runFor(200); expect(await ada() === 1, 'tidak muncul sesudah dilihat');
+    for (const p of ['/privacy', '/terms', '/id/privacy']) { await lupa(); await go(p); await sepi('di ' + p); }
+    for (const [w, h] of [[1440, 900], [1024, 700], [820, 1180], [844, 390], [667, 375], [390, 844], [320, 568]]) {
+      const di = w + 'x' + h; await page.setViewportSize({ width: w, height: h }); await lupa(); await go('/'); await page.evaluate(() => document.fonts.ready); await muncul('di ' + di);
+      const g = await page.evaluate(() => { const box = (e) => e.getBoundingClientRect(), k = document.querySelector('.invite'), c = box(k), h2 = k.querySelector('h2');
+        const kena = [...document.querySelectorAll('.hero .actions .btn, .top a, .top summary')].filter((e) => { const r = box(e); return e.checkVisibility() && r.right > c.left && r.left < c.right && r.bottom > c.top && r.top < c.bottom; });
+        return { di: c.left >= 0 && c.top >= 0 && c.right <= innerWidth && c.bottom <= innerHeight, kena: kena.map((e) => e.textContent).join(), lebih: document.documentElement.scrollWidth - innerWidth, sebaris: box(h2).height < 1.5 * parseFloat(getComputedStyle(h2).lineHeight), kecil: [...k.querySelectorAll('a, button')].filter((e) => box(e).height < 44 || box(e).width < 44).length }; });
+      expect(JSON.stringify(g) === '{"di":true,"kena":"","lebih":0,"sebaris":true,"kecil":0}', di + ': ' + JSON.stringify(g));
+      if (!(await visible(page, '.top__menu'))) continue;
+      // menunya di atas kartu, dan satu Escape menutup satu hal
+      await page.click('.top__menu summary');
+      const tutup = await page.evaluate(() => [...document.querySelectorAll('.top__menu nav a, .top__menu nav button')].filter((e) => { const r = e.getBoundingClientRect(); return e.checkVisibility() && !e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }).map((e) => e.textContent).join());
+      expect(!tutup, di + ', menunya tertutup kartu: ' + tutup);
+      const menu = () => page.evaluate(() => document.querySelector('.top__menu').open);
+      await page.keyboard.press('Escape'); expect(!(await menu()) && await ada() === 1, di + ', Escape pertama: menu ' + await menu() + ', kartu ' + await ada());
+      await page.keyboard.press('Escape'); expect(!(await ada()), di + ', Escape kedua tidak menutup kartunya');
+    }
+    // fokus yang berpindah ke bagian bawah layar tidak tertinggal di balik kartunya
+    await page.setViewportSize({ width: 390, height: 844 }); await lupa(); await go('/help'); await muncul('di Bantuan');
+    for (let i = 0; i < 14; i++) { await page.keyboard.press('Tab'); const f = await page.evaluate(() => { const e = document.activeElement, k = document.querySelector('.invite'), r = e.getBoundingClientRect(), c = k.getBoundingClientRect(); return k.contains(e) || r.bottom <= c.top ? '' : e.textContent + ' ' + Math.round(r.top); }); expect(!f, 'fokusnya di balik kartu: ' + f); }
+    // ikut: undangannya di tab baru, dan kartunya tidak kembali
+    const [tab] = await Promise.all([page.context().waitForEvent('page'), page.focus('.invite a').then(() => page.keyboard.press('Enter'))]);
+    await tab.waitForLoadState(); expect(new URL(tab.url()).pathname === '/discord' && await tab.title() === 'undangan', 'yang terbuka: ' + tab.url()); await tab.close();
+    expect(!(await ada()) && new URL(page.url()).pathname === '/help', 'kartunya tinggal sesudah diikuti'); await page.evaluate(() => sessionStorage.clear()); await go('/'); await sepi('sesudah diikuti');
+    // browser yang tidak mau mengingat apa pun: halamannya utuh, tanpa kartu
+    const blok = await page.context().newPage(), galat = []; blok.on('pageerror', (e) => galat.push(String(e))); await jam(blok);
+    await blok.addInitScript(() => { for (const k of ['localStorage', 'sessionStorage']) Object.defineProperty(window, k, { get() { throw new DOMException('diblokir', 'SecurityError'); } }); });
+    await go('/help', blok); await sepi('tanpa penyimpanan', blok); expect(!galat.length && await blok.textContent('h1') === 'Help', 'tanpa penyimpanan: ' + galat.join()); await blok.close();
     const csp = await page.evaluate(() => window.__csp); expect(!csp.length, 'pelanggaran CSP: ' + csp.join(', '));
   },
 
