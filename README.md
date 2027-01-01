@@ -5,7 +5,8 @@
   <a href="https://fargrip.com">Website</a> ·
   <a href="https://fargrip.com/download">Download</a> ·
   <a href="https://fargrip.com/help">Help</a> ·
-  <a href="https://fargrip.com/security">Security</a>
+  <a href="https://fargrip.com/security">Security</a> ·
+  <a href="https://fargrip.com/discord">Discord</a>
 </p>
 
 <p align="center"><img src=".github/images/session.webp" width="900" alt="A Windows PC controlled with FarGrip from a browser. Its desktop fills the window, and the control centre menu is open on the right."></p>
@@ -15,7 +16,7 @@
 
 - **Open your own PCs from one list.** Sign in with the same account on each PC, and you do not need their passwords.
 - **Help someone else.** Ask for the ID and password shown on their PC. You need no account, but FarGrip there has to be signed in to one.
-- **Get a smooth picture,** 60 to 144 fps with a bitrate of up to 500 Mbps, and hear that PC's sound.
+- **Get a smooth picture,** up to 240 fps with a bitrate of up to 500 Mbps, and hear that PC's sound. It is sent when that PC's screen changes, so a still screen uses almost no network.
 - **Copy and paste both ways,** and send or fetch files during a session.
 - **Answer the Windows sign-in screen** and administrator prompts remotely.
 - **Hide what you are doing.** While you work, that PC's monitor can go black or show an animated scene, such as an aquarium or a sleeping cat, with your own words on it, or a picture of your own. Its keyboard and mouse are blocked.
@@ -39,13 +40,13 @@ The installer is not signed for Windows yet, so Windows may warn you about it. D
 
 ## Build it yourself
 
-You need Linux, [Go](https://go.dev/dl/) 1.21 or later (it fetches the exact version by itself), and NSIS for the installer (`apt install nsis`).
+You need Linux, [Go](https://go.dev/dl/) 1.21 or later (it fetches the exact version by itself), NSIS for the installer, and a compiler for the screen recorder: `apt install nsis g++-mingw-w64-x86-64-posix nasm make pkg-config`.
 
 ```bash
 VERSION=1.0.0 ./build.sh
 ```
 
-The results are in `dist/`: the Windows installer, a portable Windows app, and `fargrip-linux`, which is the server. The first build downloads ffmpeg and two other components and checks their hashes. The Android app is built with [android/build.sh](android/build.sh).
+The results are in `dist/`: the Windows installer, a portable Windows app, and `fargrip-linux`, which is the server. The first build downloads ffmpeg and two other components and checks their hashes. It also builds the screen recorder in [`perekam/`](perekam) with the ffmpeg libraries, which takes a while. `BD_NO_PEREKAM=1` leaves it out, and FarGrip then records the screen with the ffmpeg program. The Android app is built with [android/build.sh](android/build.sh).
 
 Run the tests with `go test ./...`. The comments in the code are in Indonesian, and those that mention `rencana/` point to design notes that are not published.
 
@@ -58,6 +59,7 @@ Run the tests with `go test ./...`. The comments in the code are in Indonesian, 
 | [`web/`](web) | The pages: the window of the app, the browser client and the website |
 | [`android/`](android) | The Android app |
 | [`installer/`](installer) | The Windows installer |
+| [`perekam/`](perekam) | The screen recorder, in C |
 | [`tests/`](tests) | Tests of the pages. The tests of the Go code stand next to it |
 | [`docs/`](docs) | Guides |
 
@@ -71,7 +73,7 @@ The server at fargrip.com is free to use, but you do not depend on it. Yours is 
 
 FarGrip is free software under the [GNU General Public License, version 3.0](LICENSE). You may use it, study it, change it and share it. If you share a changed version, you have to share its source code under the same licence. It comes without any warranty.
 
-FarGrip is shipped with ffmpeg, OBS Virtual Camera, Virtual Display Driver and other open source work, each under its own licence: [all licence texts](web/lisensi.txt).
+FarGrip is shipped with ffmpeg and a screen recorder built from a changed version of it, OBS Virtual Camera, Virtual Display Driver and other open source work, each under its own licence: [all licence texts](web/lisensi.txt).
 
 Copyright (C) 2026 Godwin Nathaniel Simanjuntak (Preman Hosting)
 

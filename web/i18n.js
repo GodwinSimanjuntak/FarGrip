@@ -5,8 +5,8 @@
 //   trc('konteks', 'teks', vars)  untuk kata yang punya dua arti; kunci di katalog: '[konteks] teks'
 //   trHost(teks)                  teks jadi dari Go, hub, atau PC lain; yang tidak dikenal dikembalikan apa adanya
 // Bahasa Inggris semua atau tidak sama sekali: dipakai hanya bila setiap katalog halaman ini (i18n-en-*.js) sampai.
-// Kecuali halaman umum hub (halaman.go): isinya sudah jadi dalam satu bahasa, menurut alamatnya (data-isi). Di sana katalognya hanya
-// untuk teks dari skripnya, dan pilihan bahasa yang tersimpan hanya memindahkan pembaca ke alamat Indonesianya.
+// Kecuali halaman umum hub (halaman.go): isinya sudah jadi dalam satu bahasa, menurut alamatnya (data-isi), dan katalognya hanya untuk
+// teks dari skripnya. Pilihan bahasa yang tersimpan tidak berlaku di sana.
 // Tanpa pilihan: halaman aplikasi di hub (servePage di situs.go menandainya dengan data-utama="en") Inggris, aplikasi Android mengikuti
 // bahasa HP-nya, dan halaman PC di LAN Inggris, atau Indonesia bila browsernya berbahasa Indonesia (fresh).
 // Aturan pemakaian dijaga tests/i18n.test.js; rancangannya di rencana/desain/i18n.md.
@@ -162,13 +162,6 @@
     missing, // teks yang dicari tapi belum punya versi Inggris (untuk tes)
   };
 
-  if (ready === 'en' && saved() === 'id') { // pilihannya Indonesia: ke alamat Indonesianya, dan halaman ini tidak sempat tampil
-    done = true; // commit tidak menampilkannya; hanya bila perpindahannya gagal halaman ini tampil juga
-    root.classList.add('i18n-wait');
-    setTimeout(show, 4000);
-    location.replace('/id' + location.pathname + location.search + location.hash);
-    return;
-  }
   if (want !== 'en' || (ready && skipped())) return;
   // Isi halaman ditahan sampai katalognya sampai, supaya teks Indonesia tidak sempat tampil dulu. Bila i18n-dom.js tidak
   // pernah jalan, halaman tetap tampil, dalam bahasa Indonesia: sesudah DOMContentLoaded bahasa tidak bisa berganti lagi.

@@ -30,15 +30,20 @@ func gzipSize(gz []byte) int64 {
 	return int64(binary.LittleEndian.Uint32(gz[len(gz)-4:]))
 }
 
-// ExtractFFmpeg memastikan dir/ffmpeg.exe berisi gz yang sudah dibongkar, dengan SHA-256 sum (hex). Penanda
-// dir/ffmpeg.exe.sha256 mencatat salinan yang sudah dibongkar dan dicek, jadi saat aplikasi mulai cukup penanda +
-// ukuran yang dibaca, bukan meng-hash 100 MB tiap kali. ffmpeg.exe lain di dir (mis. hasil unduhan) diganti.
+// ExtractFFmpeg memastikan dir/ffmpeg.exe berisi gz yang sudah dibongkar, dengan SHA-256 sum (hex).
 func ExtractFFmpeg(gz []byte, sum, dir string) (string, error) {
+	return unpackExe(gz, sum, dir, "ffmpeg.exe")
+}
+
+// unpackExe memastikan dir/name berisi gz yang sudah dibongkar, dengan SHA-256 sum (hex). Penanda dir/name.sha256 mencatat salinan yang
+// sudah dibongkar dan dicek, jadi saat aplikasi mulai cukup penanda + ukuran yang dibaca, bukan meng-hash 100 MB tiap kali. Berkas lain
+// dengan nama itu (mis. hasil unduhan) diganti.
+func unpackExe(gz []byte, sum, dir, name string) (string, error) {
 	sum = strings.ToLower(strings.TrimSpace(sum))
 	if len(gz) == 0 || len(sum) != 64 {
-		return "", errors.New("exe ini tidak membawa ffmpeg")
+		return "", errors.New("exe ini tidak membawa " + name)
 	}
-	dst := filepath.Join(dir, "ffmpeg.exe")
+	dst := filepath.Join(dir, name)
 	mark := dst + ".sha256"
 	if b, err := os.ReadFile(mark); err == nil && strings.TrimSpace(string(b)) == sum {
 		if st, err := os.Stat(dst); err == nil && st.Mode().IsRegular() && st.Size() == gzipSize(gz) {
@@ -50,9 +55,9 @@ func ExtractFFmpeg(gz []byte, sum, dir string) (string, error) {
 	}
 	zr, err := gzip.NewReader(bytes.NewReader(gz))
 	if err != nil {
-		return "", fmt.Errorf("ffmpeg di dalam exe rusak: %w", err)
+		return "", fmt.Errorf("%s di dalam exe rusak: %w", name, err)
 	}
-	tmp, err := os.CreateTemp(dir, "ffmpeg-*.part")
+	tmp, err := os.CreateTemp(dir, name+"-*.part")
 	if err != nil {
 		return "", err
 	}
@@ -61,18 +66,18 @@ func ExtractFFmpeg(gz []byte, sum, dir string) (string, error) {
 	// gzip.Reader juga memeriksa CRC32 dan ukuran di akhir aliran
 	if _, err := io.Copy(io.MultiWriter(tmp, h), zr); err != nil {
 		tmp.Close()
-		return "", fmt.Errorf("bongkar ffmpeg: %w", err)
+		return "", fmt.Errorf("bongkar %s: %w", name, err)
 	}
 	if err := tmp.Close(); err != nil {
 		return "", err
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
-		return "", fmt.Errorf("ffmpeg di dalam exe tidak cocok (sha256 %s, harusnya %s)", got, sum)
+		return "", fmt.Errorf("%s di dalam exe tidak cocok (sha256 %s, harusnya %s)", name, got, sum)
 	}
 	os.Remove(mark) // penanda lama tidak boleh menunjuk berkas yang sedang diganti
 	if err := os.Rename(tmp.Name(), dst); err != nil {
-		// mis. ffmpeg.exe lama sedang dipakai aplikasi lain: biarkan, coba lagi saat mulai berikutnya
-		return "", fmt.Errorf("pasang ffmpeg: %w", err)
+		// mis. yang lama sedang dipakai aplikasi lain: biarkan, coba lagi saat mulai berikutnya
+		return "", fmt.Errorf("pasang %s: %w", name, err)
 	}
 	if err := os.WriteFile(mark, []byte(sum+"\n"), 0o644); err != nil {
 		return "", err

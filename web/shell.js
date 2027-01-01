@@ -298,6 +298,20 @@ function startShell() {
     btn.title = shown ? tr('Sembunyikan password') : tr('Tampilkan password');
     btn.setAttribute('aria-label', btn.title);
   }
+  // Mata di ujung kanan kolom password yang diketik (.pwbox). Semua kolom password di form itu ikut tampil, supaya password baru dan ulangannya
+  // bisa dibandingkan, dan tertutup lagi tiap kali formnya dibuka.
+  function peek(form, on) {
+    for (const eye of form.querySelectorAll('.eye')) {
+      const i = eye.previousElementSibling, at = [i.selectionStart, i.selectionEnd];
+      i.type = on ? 'text' : 'password';
+      if (i === document.activeElement) i.setSelectionRange(...at); // sebagian browser memindahkan kursornya
+      setEye(eye, on);
+    }
+  }
+  $$('.eye').forEach((b) => {
+    b.onmousedown = (e) => e.preventDefault(); // kolomnya tetap terfokus, dan papan ketik di HP tidak tertutup
+    b.onclick = () => peek(b.closest('form'), b.previousElementSibling.type === 'password');
+  });
   const dots = (pw) => '•'.repeat(Math.max(8, (pw || '').length));
 
   // ---------- satu perangkat ----------
@@ -1118,7 +1132,6 @@ function startShell() {
     $('#authCode').hidden = !code;
     $('#authPw2').hidden = !(reg || fresh);
     $('#authRules').hidden = !((reg || make) && rulesApply());
-    $('#authShow').parentElement.hidden = wait || make || mail || code;
     $('#authPw').autocomplete = reg || fg ? 'new-password' : 'current-password';
     $('#authGo').hidden = wait && !G.code; // situs hub: halamannya sedang pindah sendiri
     $('#authBack').hidden = trip ? !WEB : WEB ? !fg : !(code || fresh); // di sana juga tidak ada tab atau Batal untuk kembali
@@ -1134,12 +1147,8 @@ function startShell() {
     st.fg = fgNew();
     googleSeen();
     authMode(m || 'login');
-    $('#authPw').value = ''; $('#authPw2').value = ''; $('#authCode').value = ''; $('#authShow').checked = false; syncShow();
+    $('#authPw').value = ''; $('#authPw2').value = ''; $('#authCode').value = '';
     showAuth('#authEmail');
-  }
-  function syncShow() {
-    const t = $('#authShow').checked ? 'text' : 'password';
-    $('#authPw').type = t; $('#authPw2').type = t;
   }
 
   // ---------- masuk dengan Google ----------
@@ -1257,7 +1266,6 @@ function startShell() {
   const waysAgain = () => (st.acct.google || acctBare() ? loadAcct(true) : null);
   $$('#authModal [data-auth]').forEach((t) => { t.onclick = () => { googleStop(); authMode(t.dataset.auth); $('#authEmail').focus(); }; });
   $('#authOtherGo').onclick = () => { googleStop(); authMode(st.authMode === 'register' ? 'login' : 'register'); $('#authModal').scrollTop = 0; $(HP ? '#authTitle' : '#authEmail').focus(); };
-  $('#authShow').onchange = syncShow;
   $('#authForgot').onclick = () => {
     const mail = st.authMode === 'link' ? st.google.email : ''; // akun Google-nya ikut tersambung begitu password barunya dibuat
     st.fg = fgNew(); authMode('forgot'); forward();
@@ -1377,7 +1385,9 @@ function startShell() {
   }
   for (const q of ['#authPw', '#authPw2']) {
     $(q).addEventListener('input', () => pairOff(false));
-    $(q).addEventListener('change', () => pairOff(!!$('#authPw2').value));
+    // bukan "change": itu tidak datang lagi sesudah matanya diklik. Hanya menyebut, tidak menghapus: Enter dengan ulangan yang masih kosong
+    // memindahkan fokus ke sana, dan sebabnya harus tetap tertulis
+    $(q).addEventListener('blur', () => { if ($('#authPw2').value) pairOff(true); });
   }
 
   // Nasib PC lain sesudah password akun diganti atau akunnya dihapus (dipakai juga di authMode)
@@ -1669,6 +1679,7 @@ function startShell() {
     if (WEB) { closeModal('#authModal'); Hello.close(); if (!guest()) settle(); }
     st.view = view; st.used = true; st.autoMe = 0;
     if (view !== 'me' && view !== 'start' && view !== 'set') st.showPw = false;
+    peek($('#stForm'), false);
     st.hkRec = ''; st.hkMsg = '';
     closePops();
     render(true);
@@ -3027,6 +3038,7 @@ function startShell() {
     wifi: tr('Lewat Wi-Fi, PC biasanya hanya bisa dibangunkan dari Sleep, dan hanya di sebagian laptop. Kabel LAN lebih baik. Tanpa kabel, pakai Sleep, bukan Shut down.'),
     cable: tr('Kabel LAN belum terpasang di kartu ini. Tanpa kabel, sinyalnya tidak sampai.'),
     nowake: tr('Menurut Windows, kartu ini tidak bisa membangunkan PC. Driver terbaru dari pembuat PC atau kartunya kadang menambahkannya.'),
+    shutonly: tr('Windows tidak memberi kartu ini izin membangunkan PC dari Sleep, dan itu biasa di PC jenis ini. Untuk menyala dari Shut down izin itu tidak dipakai, jadi lanjut saja ke ujinya.'),
     magic: tr('Driver kartu ini tidak menyebut setelan sinyal menyala. Ujinya yang memastikan.'),
     fast: tr('Dengan Fast Startup, PC yang di-Shut down sering tidak bisa dinyalakan dari jauh. Sleep tidak terpengaruh.'),
     locked: tr('Di Device Manager, "Allow the computer to turn off this device to save power" untuk kartu ini tidak dicentang, jadi Windows juga tidak mengizinkannya membangunkan PC. Centang di Properties kartu itu, tab Power Management, lalu buka jendela ini lagi.'),
@@ -3039,6 +3051,7 @@ function startShell() {
     const on = c.to === 'on', v = { card: c.card };
     if (c.what === 'fast') return on ? tr('Fast Startup dinyalakan lagi.') : tr('Fast Startup dimatikan.');
     if (c.what === 'magic') return on ? tr('{card} bereaksi pada sinyal menyala.', v) : tr('{card} tidak lagi bereaksi pada sinyal menyala.', v);
+    if (c.what === 'shut') return on ? tr('{card} tetap siaga sesudah PC ini di-Shut down.', v) : tr('{card} tidak lagi siaga sesudah PC ini di-Shut down.', v);
     if (c.what === 'any') return on ? tr('{card} juga membangunkan PC ini karena lalu lintas jaringan biasa.', v) : tr('{card} hanya membangunkan PC ini karena sinyal menyala, bukan lalu lintas jaringan biasa.', v);
     return on ? tr('{card} boleh membangunkan PC ini.', v) : tr('{card} tidak lagi boleh membangunkan PC ini.', v);
   }
@@ -3102,8 +3115,9 @@ function startShell() {
     box.innerHTML = '';
     for (const [name, [val, cls]] of [
       [tr('Jenis'), !c.wired ? [tr('Wi-Fi'), 'warn'] : c.up ? [tr('Kabel'), 'ok'] : [tr('Kabel, belum terpasang'), 'warn']],
-      [tr('Boleh membangunkan PC ini'), yes(c.wake, tr('Belum'), c.wake === 'no' ? tr('Tidak bisa') : tr('Tidak diketahui'))],
+      [f.standby && c.wake === 'no' ? tr('Boleh membangunkan PC ini dari Sleep') : tr('Boleh membangunkan PC ini'), yes(c.wake, tr('Belum'), c.wake === 'no' ? tr('Tidak bisa') : tr('Tidak diketahui'))],
       [tr('Bereaksi pada sinyal menyala (magic packet)'), yes(c.magic, tr('Belum'), tr('Tidak diketahui'))],
+      ...(c.shut ? [[tr('Tetap siaga sesudah Shut down'), yes(c.shut, tr('Belum'), '')]] : []),
       [tr('Fast Startup di Windows'), f.fast === 'on' ? [tr('Nyala'), 'warn'] : [tr('Mati'), 'ok']],
     ]) { const r = el('div'); r.append(el('dt', '', name), el('dd', cls, val)); box.append(r); }
     const tips = $('#wpTips');
@@ -3378,6 +3392,7 @@ function startShell() {
   // fokus ke kolom pertama, kecuali pengguna sudah mengetik di kolom lain dialog itu (jangan merebut fokus di tengah ketikan)
   function openModal(sel, focus) {
     if (sel === '#cfModal') $('#cfAdd').hidden = true; // hanya wakeDev yang menampilkannya
+    peek($(sel), false);
     $(sel).hidden = false;
     setTimeout(() => { if (!$(sel).contains(document.activeElement)) $(focus).focus(); }, 30);
   }

@@ -102,11 +102,14 @@
       return on;
     } catch { return false; }
   }
+  let plain = true; // halamannya dibuka tanpa tautan
+  const homeIcon = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
   // yang di belakang '#' keluar dari alamat dan riwayat tab ini sebelum dipakai; true = ada tautan
   function takeHash() {
     const text = location.hash;
     if (location.href.includes('#')) history.replaceState(null, '', location.pathname + location.search);
     if (text.length < 2) return false;
+    plain = false;
     usePairLink(text);
     return true;
   }
@@ -154,6 +157,9 @@
   // Kredensialnya tidak ada atau sudah berakhir. Yang memang belum dipasangkan cukup melihat caranya.
   function ended(r, first) {
     const was = st.view, kept = refused();
+    // Dibuka begitu saja, tanpa tautan dan tanpa HP yang dipasangkan: menyalakan PC adanya di daftar PC sesudah masuk akun. Ikon di Layar Utama
+    // iPhone punya simpanan sendiri, jadi di sana cara memasangkannya tetap tampil.
+    if (plain && first && r.why === 'none' && !homeIcon()) { location.replace('/login'); return; }
     if (was !== 'pair') show('pair');
     if (r.why === 'none' && (first || was === 'pair')) {
       if (!cookiesOn()) say(noCookie(), 'bad');

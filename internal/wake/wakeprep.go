@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -32,10 +33,12 @@ type WakeCard struct {
 	Wake   string   `json:"wake"`
 	Magic  string   `json:"magic"`
 	Any    string   `json:"any"`    // lalu lintas biasa (bukan paket ajaib) juga boleh membangunkan PC-nya: "on", "off", atau ""
+	Shut   string   `json:"shut"`   // kartunya tetap siaga sesudah Shut down (shutVals): "on", "off", atau "" bila drivernya tidak punya setelan itu
 	Locked bool     `json:"locked"` // "Allow the computer to turn off this device" mati: Windows lalu juga mengunci izin membangunkannya
 	Fix    bool     `json:"fix"`    // langkah Administrator bisa memperbaikinya
 	Advice []string `json:"advice"` // kode saran (advise)
 	Mac    string   `json:"-"`      // alamatnya yang sekarang
+	Off    []string `json:"-"`      // yang mati dari shutVals
 }
 
 // WakeFacts = keadaan PC ini. Fast = Fast Startup: "on", "off", atau "no" (tanpa berkas hibernasi).
@@ -69,7 +72,7 @@ func (f *WakeFacts) advise(sleepOnly bool) {
 	}
 	for i := range f.Cards {
 		c := &f.Cards[i]
-		c.Fix = c.arm() || c.Magic == "off"
+		c.Fix = c.arm() || c.Magic == "off" || c.Shut == "off"
 		c.Advice = []string{}
 		add := func(on bool, code string) {
 			if on {
@@ -79,7 +82,10 @@ func (f *WakeFacts) advise(sleepOnly bool) {
 		add(!c.Wired, "wifi")
 		add(c.Wired && !c.Up, "cable")
 		add(c.Wake != "on" && c.Locked, "locked")
-		add(c.Wake == "no" && !c.Fix && !c.Locked, "nowake")
+		// Modern Standby: Windows jarang memberi kartu jaringannya izin membangunkan dari Sleep, dan dari Shut down izin itu tidak dipakai
+		only := f.Standby && c.Magic == "on"
+		add(c.Wake == "no" && !c.arm() && !c.Locked && !only, "nowake")
+		add(c.Wake == "no" && !c.Locked && only, "shutonly")
 		add(c.Magic == "" && c.Wake != "no", "magic")
 		add(f.Fast == "on", "fast")
 		add(f.Standby, "standby")
@@ -151,6 +157,10 @@ const (
 	patternVal = "*WakeOnPattern"
 )
 
+// shutVals = setelan driver yang membuat kartunya tetap siaga sesudah Shut down, "1" menyala: "Shutdown Wake-On-Lan" di kartu Realtek,
+// "Enable PME" di kartu Intel. Windows tidak punya kata kunci baku untuk ini.
+var shutVals = []string{"S5WakeOnLan", "EnablePME"}
+
 const (
 	WakeOldFile  = "wake-lama.json"  // nilai semula kartu jaringan, di folder data layanan
 	wakeStepFile = "wake-result.txt" // hasil langkah Administrator (penanda, lalu WakeDone)
@@ -200,10 +210,11 @@ type WakeValue struct {
 
 // WakeOldCard = nilai semula satu kartu; yang tidak pernah diubah kosong.
 type WakeOldCard struct {
-	Name  string     `json:"name"`
-	Wake  string     `json:"wake,omitempty"`
-	Magic *WakeValue `json:"magic,omitempty"`
-	Any   *WakeValue `json:"any,omitempty"` // patternVal
+	Name  string               `json:"name"`
+	Wake  string               `json:"wake,omitempty"`
+	Magic *WakeValue           `json:"magic,omitempty"`
+	Any   *WakeValue           `json:"any,omitempty"`  // patternVal
+	Shut  map[string]WakeValue `json:"shut,omitempty"` // shutVals
 }
 
 // WakeOld = isi WakeOldFile. At = kapan setelannya terakhir diubah (wakeResult.Set).
@@ -215,7 +226,7 @@ type WakeOld struct {
 
 func (o WakeOld) Any() bool { return len(o.Cards) > 0 || o.Fast != nil }
 
-// wakeChange = satu setelan yang sungguh berubah. What: "wake", "magic", "any", atau "fast".
+// wakeChange = satu setelan yang sungguh berubah. What: "wake", "magic", "any", "shut", atau "fast".
 type wakeChange struct {
 	Card string `json:"card,omitempty"`
 	What string `json:"what"`
@@ -234,7 +245,7 @@ type WakeDone struct {
 // wakeSys = Windows bagi langkah Administrator. Kartu disebut dengan ID-nya.
 type wakeSys interface {
 	Facts() WakeFacts
-	Value(id, name string) (WakeValue, error)    // setelan driver kartunya (MagicVal, patternVal)
+	Value(id, name string) (WakeValue, error)    // setelan driver kartunya (MagicVal, patternVal, shutVals)
 	SetValue(id, name string, v WakeValue) error // berlaku sesudah restart
 	SetWake(c WakeCard, on bool) error
 	Restart(id string) (reboot bool, err error) // kartunya dimulai ulang, dan ditunggu sampai ada lagi; reboot = baru berlaku sesudah PC dimulai ulang
@@ -310,6 +321,21 @@ func runWakeStep(sys wakeSys, s wakeStep, now time.Time) (d WakeDone) {
 				*x.was = &v
 			}
 		}
+		for _, name := range c.Off {
+			v, err := sys.Value(c.ID, name)
+			if err != nil {
+				d.Error = "setelan kartu jaringan tidak terbaca: " + err.Error()
+				return d
+			}
+			now[name], want[name] = v, WakeValue{true, "1"}
+			if _, ok := was.Shut[name]; !ok {
+				was.Shut = maps.Clone(was.Shut)
+				if was.Shut == nil {
+					was.Shut = map[string]WakeValue{}
+				}
+				was.Shut[name] = v
+			}
+		}
 		if arm && was.Wake == "" {
 			was.Wake = "off"
 		}
@@ -343,6 +369,10 @@ func runWakeStep(sys wakeSys, s wakeStep, now time.Time) (d WakeDone) {
 				fail("catatan nilai semula", sys.Save(old))
 			}
 		}
+		if arm && c.Wake == "no" { // Windows baru menawarkan izinnya sesudah paket ajaibnya menyala. Bila tetap tidak, tidak ada yang gagal (shutonly)
+			x, ok := sys.Facts().card(c.ID)
+			arm = !ok || x.Wake != "no"
+		}
 		if arm {
 			fail("izin membangunkan PC", sys.SetWake(c, true))
 		}
@@ -351,7 +381,7 @@ func runWakeStep(sys wakeSys, s wakeStep, now time.Time) (d WakeDone) {
 		}
 	}
 	after := sys.Facts()
-	if c, ok := after.card(s.Card); !s.Undo && len(errs) == 0 && !d.Reboot && (!ok || c.arm() || c.Magic == "off") {
+	if c, ok := after.card(s.Card); !s.Undo && len(errs) == 0 && !d.Reboot && (!ok || c.Wake == "off" && !c.Locked || c.Magic == "off" || c.Shut == "off") {
 		errs = append(errs, "Windows tidak menerima setelan kartu itu")
 	}
 	d.Changed = wakeDiff(before, after)
@@ -407,7 +437,11 @@ func undoWake(sys wakeSys, now WakeFacts, old *WakeOld, restart bool, fail func(
 		if was.Wake == "off" && c.Wake == "on" {
 			try("izin membangunkan PC", sys.SetWake(c, false))
 		}
-		for name, w := range map[string]*WakeValue{MagicVal: was.Magic, patternVal: was.Any} {
+		vals := map[string]*WakeValue{MagicVal: was.Magic, patternVal: was.Any}
+		for name, v := range was.Shut {
+			vals[name] = &v
+		}
+		for name, w := range vals {
 			if w == nil {
 				continue
 			}
@@ -475,6 +509,9 @@ func wakeDiff(a, b WakeFacts) []wakeChange {
 		}
 		if x.Any != y.Any {
 			out = append(out, wakeChange{x.Name, "any", x.Any, y.Any})
+		}
+		if x.Shut != y.Shut {
+			out = append(out, wakeChange{x.Name, "shut", x.Shut, y.Shut})
 		}
 	}
 	if a.Fast != b.Fast {

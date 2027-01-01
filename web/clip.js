@@ -16,6 +16,7 @@ const CLIP_ONE_OLD = 255 * 1024; // PC sebelum 0.3.1 tidak mengenal potongannya:
 const CLIP_EVENT = 700; // ms menunggu browser menyerahkan isi clipboard sesudah Ctrl+V
 const CLIP_HOLD = 1500; // ms paling lama tombolnya ditahan
 const CLIP_NEWS = 400; // ms sesudah Ctrl+C di sana sampai kabarnya pasti sudah datang
+const CLIP_RETRY = 1500, CLIP_TRIES = 3; // ms sampai teks yang dikirim sendiri dan ditolak dikirim lagi, dan berapa kali
 const CLIP_MINE = 5000; // ms: yang disalin di PC itu sesaat sesudah orang ini memakainya adalah miliknya
 const NUMBERED = APP || !!DROID;
 const WINDOWS = APP || /Windows/.test(navigator.userAgent); // selain itu baris berakhir dengan \n saja
@@ -36,6 +37,7 @@ function clipReset() {
     told: false, mine: true, // PC itu sudah mengabarkan isi barunya, dan yang menyalinnya orang ini
     wait: null, // isi dari PC itu yang menunggu jendela ini dibuka lagi
     part: null, img: null, // potongan yang sedang datang, dan gambar terakhir dari PC itu
+    auto: false, fails: 0, // teks terakhir terkirim sendiri karena jendelanya dibuka lagi, bukan karena Ctrl+V; berapa kali ditolak
   });
 }
 clipReset();
@@ -106,7 +108,17 @@ async function clipFocus() {
   }
   const first = !CB.seq; // belum pernah terlihat: bisa saja dari sebelum sesi
   clipOurs(l);
-  if (!first && !S.viewOnly && clipDue() && l.text && clipBytes(l.text) <= CLIP_ONE) clipText(l.text);
+  if (!first && !S.viewOnly && clipDue() && l.text && clipBytes(l.text) <= CLIP_ONE) { CB.auto = true; CB.fails = 0; clipText(l.text); }
+}
+// Clipboard PC itu sedang dikunci program lain, padahal orangnya tidak sedang menempel apa pun: dicoba lagi tanpa pesan. Yang tetap gagal
+// ikut Ctrl+V berikutnya.
+function clipRetry() {
+  if (++CB.fails > CLIP_TRIES) return;
+  const turn = CB.turn;
+  setTimeout(() => clipRun(async () => {
+    const l = await clipHere('');
+    if (l && l.text && CB.auto && CB.turn === turn && l.seq === CB.seq && clipDue() && !S.viewOnly) clipText(l.text);
+  }), CLIP_RETRY);
 }
 
 // ---------------- dari PC itu ----------------
@@ -117,7 +129,8 @@ function onClip(m) {
   } else if (m.t === 'clip') clipCame({ text: m.text });
   else if (m.t === 'clip-err') {
     Object.assign(CB, { given: false, same: null });
-    toast(tr('Clipboard PC itu sedang dipakai program lain, coba tempel lagi'), null, null, 6000);
+    if (CB.auto) clipRetry();
+    else toast(tr('Clipboard PC itu sedang dipakai program lain, coba tempel lagi'), null, null, 6000);
   } else if (m.t === 'cliptext-big') toast(tr('Teks yang disalin di PC itu terlalu panjang untuk disalin ke sini (maks 8 MB)'), null, null, 6000);
   else if (m.t === 'clipimg-big') toast(tr('Gambar di clipboard PC itu terlalu besar untuk disalin ke sini ({mb} MB, maks 8 MB)', { mb: (m.size / 1048576).toFixed(1) }), null, null, 6000);
   else if (m.t === 'clipimg' || m.t === 'cliptext') onClipPart(m);
@@ -233,6 +246,7 @@ function clipLet(h, skip) {
 }
 
 async function clipPaste(code, got, h) {
+  CB.auto = false;
   // barusan disalin di sana: yang di sini belum tentu yang terbaru
   while (clipDue() && hostHas('cliptext') && performance.now() - CB.copied < CLIP_NEWS) await new Promise((r) => setTimeout(r, 15));
   const l = NUMBERED ? await clipHere(clipDue() ? '' : CB.seq) : null;

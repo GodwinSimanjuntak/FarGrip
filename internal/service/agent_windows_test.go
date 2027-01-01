@@ -1,8 +1,10 @@
 package service
 
 import (
+	"bufio"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,10 +17,11 @@ import (
 
 func TestStartOnDesktop(t *testing.T) {
 	cmd := os.Getenv("SystemRoot") + `\System32\cmd.exe`
-	proc, out, err := startOnDesktop(cmd, []string{"/c", "echo", "halo-agen"}, "Default")
+	proc, in, out, err := startOnDesktop(cmd, []string{"/c", "echo", "halo-agen"}, "Default")
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer in.Close()
 	defer windows.CloseHandle(proc)
 	done := make(chan string, 1)
 	go func() { b, _ := io.ReadAll(out); done <- string(b) }()
@@ -83,26 +86,46 @@ func TestAgentModes(t *testing.T) {
 		return strings.Join(p, " | ")
 	}
 	agentOK.Delete("UjiDesk")
-	if got := str(agentModes("h264_nvenc", "UjiDesk")); got != "DXGI + h264_nvenc | DXGI + libx264 | GDI + libx264" {
+	if got := str(agentModes("h264_nvenc", "UjiDesk", false)); got != "DXGI + h264_nvenc | DXGI + libx264 | GDI + libx264" {
 		t.Errorf("encoder GPU: %s", got)
 	}
 	for _, enc := range []string{"libx264", "", "ffmpeg -i evil", "libx264 (agen SYSTEM)"} {
-		if got := str(agentModes(enc, "UjiDesk")); got != "DXGI + libx264 | GDI + libx264" {
+		if got := str(agentModes(enc, "UjiDesk", false)); got != "DXGI + libx264 | GDI + libx264" {
 			t.Errorf("encoder %q: %s", enc, got)
 		}
 	}
 	agentOK.Store("UjiDesk", agentMode{})
 	defer agentOK.Delete("UjiDesk")
-	if got := str(agentModes("h264_qsv", "UjiDesk")); got != "GDI + libx264 | DXGI + h264_qsv | DXGI + libx264" {
+	if got := str(agentModes("h264_qsv", "UjiDesk", false)); got != "GDI + libx264 | DXGI + h264_qsv | DXGI + libx264" {
 		t.Errorf("yang terakhir berhasil harus dicoba duluan: %s", got)
 	}
 	// cara cadangan yang dipakai hanya karena layarnya mati tidak diingat
 	agentOK.Delete("UjiDesk")
-	if agentKeep("UjiDesk", agentMode{}, true); !agentModes("", "UjiDesk")[0].dda {
+	if agentKeep("UjiDesk", agentMode{}, true); !agentModes("", "UjiDesk", false)[0].dda {
 		t.Error("GDI diingat padahal layarnya mati")
 	}
-	if agentKeep("UjiDesk", agentMode{}, false); agentModes("", "UjiDesk")[0].dda {
+	if agentKeep("UjiDesk", agentMode{}, false); agentModes("", "UjiDesk", false)[0].dda {
 		t.Error("GDI tidak diingat padahal DXGI ditolak")
+	}
+	// perekam terpasang: ia didahulukan. Host SYSTEM tidak tahu encoder mana yang ada, jadi agennya mencoba semuanya lewat perekam
+	agentOK.Delete("UjiDesk")
+	if got := str(agentModes("h264_nvenc", "UjiDesk", true)); got != "perekam + h264_nvenc | DXGI + h264_nvenc | perekam + libx264 | DXGI + libx264 | GDI + libx264" {
+		t.Errorf("perekam: %s", got)
+	}
+	for _, enc := range []string{"libx264 (agen SYSTEM)", "h264_nvenc (agen SYSTEM)"} {
+		if got := str(agentModes(enc, "UjiDesk", true)); got != "perekam + h264_qsv | perekam + h264_nvenc | perekam + h264_amf | perekam + libx264 | DXGI + libx264 | GDI + libx264" {
+			t.Errorf("host SYSTEM (%s): %s", enc, got)
+		}
+	}
+	if got := str(agentModes("ffmpeg -i evil", "UjiDesk", true)); got != "perekam + libx264 | DXGI + libx264 | GDI + libx264" {
+		t.Errorf("encoder yang tidak dikenal: %s", got)
+	}
+	// perekam yang macet: yang tersisa cukup sedikit untuk dicoba semua sebelum aplikasinya menyerah (agentPictureMax)
+	for _, enc := range []string{"h264_qsv", "libx264 (agen SYSTEM)"} {
+		left := slices.DeleteFunc(agentModes(enc, "UjiDesk", true), func(m agentMode) bool { return !m.worthAfterHang() })
+		if got := str(left); got != "DXGI + libx264 | GDI + libx264" {
+			t.Errorf("sesudah perekam macet (%s): %s", enc, got)
+		}
 	}
 }
 
@@ -118,5 +141,42 @@ func TestInputDeskName(t *testing.T) {
 	}
 	if agent.OnSecureDesktop() && inputDeskName() == "Default" {
 		t.Fatal("deteksi desktop aman tidak konsisten")
+	}
+}
+
+// Agen menyusun sendiri argumen perekam dari angka-angka yang dibatasi; klien tidak bisa menyisipkan pilihan lain.
+func TestAgentRekamArgs(t *testing.T) {
+	a := agentFFArgs(agent.AgentHello{FPS: 9999, Bitrate: 999999, MaxW: 99999, Cursor: true}, agentMode{dda: true, own: true, enc: "h264_qsv"}, 0)
+	line := strings.Join(a, " ")
+	for _, want := range []string{"-enc h264_qsv", "-fps 240", "-kbps 100000", "-kursor 1", "vpp_qsv=w=7680"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("%q tidak ada di %s", want, line)
+		}
+	}
+	if line := strings.Join(agentFFArgs(agent.AgentHello{FPS: -1, Bitrate: -1, MaxW: -1}, agentMode{dda: true, own: true, enc: "libx264"}, 0), " "); !strings.Contains(line, "-fps 10 ") || !strings.Contains(line, "-kbps 500 ") {
+		t.Errorf("angka terlalu kecil: %s", line)
+	}
+}
+
+// Layanan hanya mendahulukan perekam layarnya sendiri, bukan proses lain yang disebut klien.
+func TestBoostRekamOnlyOwn(t *testing.T) {
+	if err := boostRekam(os.Getpid()); err != errNotRekam {
+		t.Errorf("proses tes ini: %v", err)
+	}
+	for _, pid := range []int{0, -1, 1 << 30} {
+		if boostRekam(pid) == nil {
+			t.Errorf("proses %d diterima", pid)
+		}
+	}
+}
+
+// Perintah klien sampai ke perekam disusun ulang, yang lain dibuang, dan perekamnya ikut selesai begitu pipanya ditutup.
+func TestAgentOrders(t *testing.T) {
+	r, w := io.Pipe()
+	done := make(chan string, 1)
+	go func() { b, _ := io.ReadAll(r); done <- string(b) }()
+	agentOrders(bufio.NewReader(strings.NewReader("k\nb 8000 266\nq\n-layar x\nb 999999999 1\nc 1\n")), w)
+	if got := <-done; got != "k\nb 8000 266\nb 100000 20\nc 1\n" {
+		t.Errorf("sampai ke perekam: %q", got)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -32,7 +33,7 @@ import (
 // BD_TES_FFMPEG_LOG.
 func init() {
 	mode := os.Getenv("BD_TES_FFMPEG")
-	if mode == "" {
+	if mode == "" || slices.Contains(os.Args, "-layar") { // yang terakhir: dijalankan sebagai perekam tiruan (rekam_windows_test.go)
 		return
 	}
 	order := 1

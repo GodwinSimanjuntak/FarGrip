@@ -307,7 +307,7 @@
         <div class="panel-head"><h2>Remote PC lain</h2><p>Sambungkan ke PC lain memakai ID (atau IP) dan password yang tampil di PC itu. Password boleh kosong kalau PC itu cukup minta izin.</p></div>
         <div class="cp-row">
           <label class="fld"><small>ID atau IP PC tujuan</small><input id="stTarget" class="code" placeholder="123 456 789" spellcheck="false" required></label>
-          <label class="fld"><small>Password</small><input id="stPass" type="password"></label>
+          <label class="fld"><small id="stPassLab">Password</small><span class="pwbox"><input id="stPass" type="password" spellcheck="false" autocapitalize="off" autocorrect="off" aria-labelledby="stPassLab"><button class="eye" type="button" title="Tampilkan password" aria-label="Tampilkan password"><svg aria-hidden="true"><use href="#i-eyeoff"/></svg></button></span></label>
           <button class="primary go" type="submit">Sambungkan</button>
         </div>
         <p class="cp-status" id="stStatus" role="status"></p>
@@ -618,7 +618,7 @@
     <div class="modal-band"><h2 id="pwTitle">Password</h2></div>
     <div class="modal-body">
       <p id="pwSub">Masukkan password yang tampil di PC tujuan.</p>
-      <label class="fld"><small>Password</small><input id="pwInput" type="password" required></label>
+      <label class="fld"><small id="pwInputLab">Password</small><span class="pwbox"><input id="pwInput" type="password" spellcheck="false" autocapitalize="off" autocorrect="off" aria-labelledby="pwInputLab" required><button class="eye" type="button" title="Tampilkan password" aria-label="Tampilkan password"><svg aria-hidden="true"><use href="#i-eyeoff"/></svg></button></span></label>
       <label class="check"><input id="pwRemember" type="checkbox" checked> Ingat password di PC ini</label>
       <p class="modal-err" id="pwErr" role="alert"></p>
       <div class="modal-row"><button class="primary" type="submit">Sambungkan</button><button type="button" class="btn" data-close>Batal</button></div>
@@ -639,11 +639,10 @@
         <p id="authSub">Masuk dengan akun FarGrip kamu.</p>
         <p class="g-code" id="authGCode" translate="no" hidden></p>
         <label class="fld"><small>Email</small><input id="authEmail" type="email" autocomplete="username" spellcheck="false"></label>
-        <label class="fld"><small id="authPwLab">Password</small><input id="authPw" type="password" autocomplete="current-password"></label>
+        <label class="fld"><small id="authPwLab">Password</small><span class="pwbox"><input id="authPw" type="password" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="current-password" aria-labelledby="authPwLab"><button class="eye" id="authShow" type="button" title="Tampilkan password" aria-label="Tampilkan password"><svg aria-hidden="true"><use href="#i-eyeoff"/></svg></button></span></label>
         <label class="fld"><small>Kode 6 angka dari email</small><input id="authCode" class="code" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" hidden></label>
-        <label class="fld"><small>Ulangi password</small><input id="authPw2" type="password" autocomplete="new-password" hidden></label>
+        <label class="fld"><small id="authPw2Lab">Ulangi password</small><span class="pwbox"><input id="authPw2" type="password" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="new-password" aria-labelledby="authPw2Lab" hidden><button class="eye" type="button" title="Tampilkan password" aria-label="Tampilkan password"><svg aria-hidden="true"><use href="#i-eyeoff"/></svg></button></span></label>
         <p class="fld-err" id="authPwErr" role="alert" hidden></p>
-        <label class="check"><input id="authShow" type="checkbox"> Tampilkan password</label>
         <label class="check web-only" id="authKeepRow"><input id="authKeep" type="checkbox"> Tetap masuk di perangkat ini</label>
         <p id="authNote" hidden></p>
         <p class="note old-pcs" hidden></p>
@@ -940,9 +939,9 @@
     <div class="modal-body">
       <p id="acpwSub"></p>
       <p class="note old-pcs" hidden></p>
-      <label class="fld"><small id="acpwOldLab">Password akun sekarang</small><input id="acpwOld" type="password" autocomplete="current-password"></label>
-      <label class="fld"><small>Password baru (minimal 12 karakter)</small><input id="acpwNew" type="password" autocomplete="new-password"></label>
-      <label class="fld"><small>Ulangi password baru</small><input id="acpwNew2" type="password" autocomplete="new-password"></label>
+      <label class="fld"><small id="acpwOldLab">Password akun sekarang</small><span class="pwbox"><input id="acpwOld" type="password" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="current-password" aria-labelledby="acpwOldLab"><button class="eye" type="button" title="Tampilkan password" aria-label="Tampilkan password"><svg aria-hidden="true"><use href="#i-eyeoff"/></svg></button></span></label>
+      <label class="fld"><small id="acpwNewLab">Password baru (minimal 12 karakter)</small><span class="pwbox"><input id="acpwNew" type="password" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="new-password" aria-labelledby="acpwNewLab"><button class="eye" type="button" title="Tampilkan password" aria-label="Tampilkan password"><svg aria-hidden="true"><use href="#i-eyeoff"/></svg></button></span></label>
+      <label class="fld"><small id="acpwNew2Lab">Ulangi password baru</small><span class="pwbox"><input id="acpwNew2" type="password" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="new-password" aria-labelledby="acpwNew2Lab"><button class="eye" type="button" title="Tampilkan password" aria-label="Tampilkan password"><svg aria-hidden="true"><use href="#i-eyeoff"/></svg></button></span></label>
       <p class="modal-err" id="acpwErr" role="alert"></p>
       <div class="modal-row"><button class="g-btn" id="acpwGoogle" type="button" hidden><img src="google-g.webp" width="20" height="20" alt=""><span>Lanjutkan dengan Google</span></button><button class="primary" id="acpwGo" type="submit">Simpan</button><button type="button" class="btn" data-close>Batal</button><button class="link" id="acpwForgot" type="button">Lupa password?</button></div>
     </div>
@@ -1047,6 +1046,7 @@
 <div id="session" hidden>
   <div id="stage" tabindex="0" data-drop="Lepas file untuk dikirim ke remote">
     <video id="video" autoplay playsinline muted disablepictureinpicture></video>
+    <canvas id="kilat" aria-hidden="true" hidden></canvas>
     <div id="padCur" class="pad-cur" aria-hidden="true" hidden></div>
     <div id="secureNote" class="secure-note" role="alert" hidden>
       <svg aria-hidden="true"><use href="#s-shield"/></svg>
@@ -1169,6 +1169,7 @@
             <h3>Bitrate</h3><div class="qchips" id="qcBitrate"></div>
             <p class="cm-note">Angkanya batas tertinggi. Bila jaringannya tidak muat, bitrate turun sendiri. Di atas 100 Mbps butuh jaringan gigabit di kedua PC.</p>
             <h3>FPS</h3><div class="qchips" id="qcFps"></div>
+            <p class="cm-note" id="qcHz" hidden></p>
             <h3>Resolusi</h3><div class="qchips" id="qcRes"></div>
           </div>
         </div>
@@ -1245,7 +1246,7 @@
         <option value="150000">150 Mbps</option><option value="200000">200 Mbps</option>
         <option value="300000">300 Mbps</option><option value="500000">500 Mbps</option>
       </select>
-      <select id="qFps"><option>30</option><option>60</option><option>90</option><option>120</option><option>144</option></select>
+      <select id="qFps"><option>30</option><option>60</option><option>90</option><option>120</option><option>144</option><option>240</option></select>
       <select id="qRes">
         <option value="0">Asli</option><option value="1920">1920</option><option value="1600">1600</option>
         <option value="1280">1280</option><option value="960">960</option>
@@ -1322,6 +1323,7 @@
 <script src="pemandangan.js"></script>
 <script src="overlay.js"></script>
 <script src="app.js"></script>
+<script src="kilat.js"></script>
 <script src="clip.js"></script>
 <script src="touch.js"></script>
 <script src="mickam.js"></script>

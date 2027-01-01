@@ -48,17 +48,30 @@ func writePage(w http.ResponseWriter, b []byte, csp string) {
 	w.Write(b)
 }
 
+// moved mengantar ke alamat barunya, dengan pertanyaannya. Browser menanyakannya lagi tiap kali, jadi alamat lamanya masih bisa dipakai lagi.
+func moved(to string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		at := to
+		if r.URL.RawQuery != "" {
+			at += "?" + r.URL.RawQuery
+		}
+		w.Header().Set("Cache-Control", "no-cache")
+		http.Redirect(w, r, at, http.StatusMovedPermanently)
+	}
+}
+
 // siteRoutes memasang halaman umum dan alamat aplikasinya. "/{$}" hanya alamat "/" persis; berkas lain tetap dari buildMux.
 func (h *Hub) siteRoutes() {
 	for _, p := range sitePages {
-		for _, lang := range siteLangs {
-			at := p.in(lang)
-			if p.path == "/" {
-				at += "{$}"
-			}
-			h.mux.HandleFunc(at, h.serveSite(p, lang))
+		end := map[bool]string{true: "{$}"}[p.path == "/"]
+		for _, lang := range p.langs() {
+			h.mux.HandleFunc(p.in(lang)+end, h.serveSite(p, lang))
+		}
+		if !p.id { // sampai 1 Januari 2027 semua halaman punya versi Indonesia, dan alamatnya sudah beredar
+			h.mux.HandleFunc("/id"+p.path+end, moved(p.path))
 		}
 	}
+	h.mux.HandleFunc("/id", moved("/"))
 	h.serveRobots()
 	h.mux.HandleFunc("/login", servePage("index.html", appCSP))
 	h.mux.HandleFunc("/app", servePage("index.html", appCSP))

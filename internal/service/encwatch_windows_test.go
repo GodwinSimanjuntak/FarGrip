@@ -1,10 +1,12 @@
 package service
 
 import (
+	"bufio"
 	"bytes"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,7 +45,7 @@ func TestAgentStreamToMedia(t *testing.T) {
 	for _, head := range []bool{true, false} {
 		m.Src.Gdi = false
 		out := &onceWriter{}
-		agentVideo(out, agent.AgentHello{FPS: 60, Bitrate: 4000, Head: head, Fails: 2})
+		agentVideo(bufio.NewReader(strings.NewReader("")), out, agent.AgentHello{FPS: 60, Bitrate: 4000, Head: head, Fails: 2})
 		if out.b == nil {
 			t.Fatal("agen tidak mengirim apa pun")
 		}

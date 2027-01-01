@@ -10,11 +10,17 @@ import (
 // SourceURL = kode sumber yang terbuka untuk umum. Dibaca juga oleh tools/licences dan rilis.sh.
 const SourceURL = "https://github.com/GodwinSimanjuntak/FarGrip"
 
-// ServeSource mengantar ke kode sumbernya: halaman dan aplikasi menautkan /source, jadi alamatnya hanya ditulis di sini.
-func ServeSource(w http.ResponseWriter, r *http.Request) {
+// DiscordURL = undangan ke server Discord FarGrip, yang tidak kedaluwarsa.
+const DiscordURL = "https://discord.gg/6pvrU53XKa"
+
+// ServeSource dan ServeDiscord mengantar ke sana: halaman dan aplikasi menautkan /source dan /discord, jadi alamatnya hanya ditulis di sini.
+func ServeSource(w http.ResponseWriter, r *http.Request)  { outside(w, r, SourceURL) }
+func ServeDiscord(w http.ResponseWriter, r *http.Request) { outside(w, r, DiscordURL) }
+
+func outside(w http.ResponseWriter, r *http.Request, to string) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	http.Redirect(w, r, SourceURL, http.StatusFound)
+	http.Redirect(w, r, to, http.StatusFound)
 }
 
 // OpenSource membukanya di browser PC ini: jendela aplikasinya sendiri bukan browser.

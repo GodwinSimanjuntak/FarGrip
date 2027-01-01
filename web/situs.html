@@ -15,80 +15,136 @@
 <link rel="stylesheet" href="situs.css">
 </head>
 <body>
-<a class="lewati" href="#isi">Lewati ke isi</a>
-<header class="atas"><div class="wadah">
-  <a class="merek" href="/" translate="no"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%231D5BD8'/%3E%3Cg fill='none' stroke='%23fff' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M44.6 18.9A18.5 18.5 0 1 0 30.85 50.5' stroke-width='7.5'/%3E%3Cpath d='M30.5 22.5l23 9-10 4-4 10z' fill='%23fff' stroke-width='2.6'/%3E%3C/g%3E%3C/svg%3E" alt="" width="28" height="28">FarGrip</a>
-  <nav class="menu" aria-label="Utama"><a href="/download">Unduh</a><a href="/security">Keamanan</a><a href="/help">Bantuan</a><a href="/bangun">Nyalakan PC</a></nav>
-  <div class="bahasa" role="group" translate="no" aria-label="Bahasa / Language"><button type="button" data-lang="en" lang="en" title="English">EN</button><button type="button" data-lang="id" lang="id" title="Bahasa Indonesia">ID</button></div>
-  <a class="tbl kecil" href="/login" data-masuk>Masuk</a>
-</div></header>
+<a class="skip" href="#main">Lewati ke isi</a>
+<header class="top">
+  <div class="container top__row">
+    <a class="brand" href="/" translate="no"><img src="/situs/logo.svg" alt="" width="28" height="28">FarGrip</a>
+    <nav class="top__nav" aria-label="Utama">
+      <a href="/download">Unduh</a><a href="/security">Keamanan</a><a href="/help">Bantuan</a><a href="/discord" translate="no">Discord</a><a href="/source">Kode sumber</a>
+    </nav>
+    <button class="mode" type="button" data-mode aria-label="Tampilan gelap"><svg class="mode__sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3 7 7M17 17l1.7 1.7M5.3 18.7 7 17M17 7l1.7-1.7"/></svg><svg class="mode__moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8.3 8.3 0 0 1 9.8 4a8.3 8.3 0 1 0 10.2 10.2Z"/></svg></button>
+    <a class="btn btn--quiet btn--small" href="/login" data-signin>Masuk</a>
+    <details class="top__menu"><summary class="btn btn--quiet btn--small">Menu</summary>
+      <nav aria-label="Menu"><a href="/download">Unduh</a><a href="/security">Keamanan</a><a href="/help">Bantuan</a><a href="/discord" translate="no">Discord</a><a href="/source">Kode sumber</a><button class="mode" type="button" data-mode><svg class="mode__sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3 7 7M17 17l1.7 1.7M5.3 18.7 7 17M17 7l1.7-1.7"/></svg><svg class="mode__moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8.3 8.3 0 0 1 9.8 4a8.3 8.3 0 1 0 10.2 10.2Z"/></svg><span>Tampilan gelap</span></button></nav>
+    </details>
+  </div>
+</header>
 
-<main id="isi">
-<section class="buka"><div class="wadah">
-  <div class="kepala">
+<main id="main">
+<section class="hero">
+  <div class="container hero__in">
     <h1>Buka PC-mu dari mana saja.</h1>
-    <div class="samping">
-      <p class="pengantar">Remote desktop gratis dan open source untuk Windows, lewat aplikasi atau browser.</p>
-      <div class="aksi"><a class="tbl utama" href="/download" data-unduh>Unduh untuk Windows</a><a class="tbl" href="/login" data-masuk>Masuk</a></div>
+    <div class="stage" data-film="/situs/session.mp4">
+      <div class="stage__say">
+        <p class="lead">Remote desktop gratis dan open source untuk Windows, lewat aplikasi atau browser.</p>
+        <div class="actions"><a class="btn" href="/download" data-download>Unduh untuk Windows</a><a class="btn btn--quiet" href="/source">Kode sumber</a></div>
+      </div>
+      <div class="stage__pc"><img src="/situs/session.webp" srcset="/situs/session-m.webp 1280w, /situs/session.webp 2560w" sizes="(min-width: 60rem) 70vw, 640px" width="2560" height="1440" fetchpriority="high" alt="Desktop sebuah PC Windows di sesi FarGrip, dengan video yang diputar di Chrome, dan menu Pusat Kontrol yang terbuka"><button class="film" type="button" data-film-toggle aria-label="Jeda filmnya" hidden></button></div>
+      <img class="stage__phone" src="/situs/phone.webp" width="1600" height="739" alt="PC Windows yang sama di HP yang dipegang menyamping">
     </div>
   </div>
-  <figure class="layar">
-    <div class="bingkai di-lebar"><img class="id terang" src="situs/perangkat-id-terang.webp" width="2000" height="1233" alt="Dasbor FarGrip: daftar PC di kiri, layar PC-KANTOR dan tombol Sambungkan di kanan" loading="lazy" decoding="async"><img class="id gelap" src="situs/perangkat-id-gelap.webp" width="2000" height="1233" alt="Dasbor FarGrip: daftar PC di kiri, layar PC-KANTOR dan tombol Sambungkan di kanan" loading="lazy" decoding="async"><img class="en terang" src="situs/perangkat-en-terang.webp" width="2000" height="1233" alt="Dasbor FarGrip: daftar PC di kiri, layar PC-KANTOR dan tombol Sambungkan di kanan" loading="lazy" decoding="async"><img class="en gelap" src="situs/perangkat-en-gelap.webp" width="2000" height="1233" alt="Dasbor FarGrip: daftar PC di kiri, layar PC-KANTOR dan tombol Sambungkan di kanan" loading="lazy" decoding="async"></div>
-    <div class="bingkai di-hp"><img class="id terang" src="situs/hp-id-terang.webp" width="780" height="1360" alt="Dasbor FarGrip di HP: PC-KANTOR siap disambungkan" loading="lazy" decoding="async"><img class="id gelap" src="situs/hp-id-gelap.webp" width="780" height="1360" alt="Dasbor FarGrip di HP: PC-KANTOR siap disambungkan" loading="lazy" decoding="async"><img class="en terang" src="situs/hp-en-terang.webp" width="780" height="1360" alt="Dasbor FarGrip di HP: PC-KANTOR siap disambungkan" loading="lazy" decoding="async"><img class="en gelap" src="situs/hp-en-gelap.webp" width="780" height="1360" alt="Dasbor FarGrip di HP: PC-KANTOR siap disambungkan" loading="lazy" decoding="async"></div>
-    <figcaption>Dasbor FarGrip di browser. Nama PC dan wallpaper-nya contoh.</figcaption>
-  </figure>
-</div></section>
+</section>
 
-<section class="bagian"><div class="wadah dua">
-  <div>
-    <h2>Dua cara menyambung.</h2>
-    <dl class="cara">
-      <div><dt>PC-mu sendiri</dt><dd>Masuk dengan akun yang sama di tiap PC, lalu buka dari satu daftar tanpa password PC-nya.</dd></div>
-      <div><dt>PC orang lain</dt><dd>Minta ID dan password yang tampil di PC itu. Kamu tidak perlu akun, tetapi FarGrip di sana harus sudah masuk akun.</dd></div>
+<section class="centre" data-reel>
+  <div class="centre__pin container">
+    <h2>Tanpa langganan, tanpa fitur terkunci.</h2>
+    <div class="centre__in">
+      <div class="centre__list" role="tablist" aria-label="Yang bisa dilakukan di sesi" aria-orientation="vertical">
+        <button class="item" type="button" role="tab" id="t1" aria-controls="p1" aria-selected="true"><span class="item__say"><b>Gambar yang mulus</b><span>Sampai 240 fps, dengan bitrate sampai 500 Mbps.</span></span></button>
+        <button class="item" type="button" role="tab" id="t2" aria-controls="p2" aria-selected="false" tabindex="-1"><span class="item__say"><b>Suara dan clipboard</b><span>Suara PC itu ikut terdengar, dan salin-tempel jalan dua arah.</span></span></button>
+        <button class="item" type="button" role="tab" id="t3" aria-controls="p3" aria-selected="false" tabindex="-1"><span class="item__say"><b>Transfer file</b><span>Kirim atau ambil file dari jendela sesinya.</span></span></button>
+        <button class="item" type="button" role="tab" id="t4" aria-controls="p4" aria-selected="false" tabindex="-1"><span class="item__say"><b>Mode game</b><span>Mouse terkunci, jadi kamera di dalam game ikut bergerak.</span></span></button>
+        <button class="item" type="button" role="tab" id="t5" aria-controls="p5" aria-selected="false" tabindex="-1"><span class="item__say"><b>Layar kunci dan izin Administrator</b><span>Login Windows dan jendela UAC bisa dijawab dari jauh.</span></span></button>
+        <button class="item" type="button" role="tab" id="t6" aria-controls="p6" aria-selected="false" tabindex="-1"><span class="item__say"><b>Terminal</b><span>Buka PowerShell PC itu dari aplikasi Windows.</span></span></button>
+      </div>
+      <div class="centre__show"><div class="centre__frame"><div class="centre__strip">
+        <div role="tabpanel" id="p1" aria-labelledby="t1"><img src="/situs/feature-quality-820.webp" srcset="/situs/feature-quality-820.webp 820w, /situs/feature-quality.webp 1640w" sizes="(min-width: 60rem) 46vw, 94vw" width="1640" height="1312" loading="lazy" alt="Kualitas gambar di Pusat Kontrol: 500 Mbps dan 144 fps terpilih, di atas video yang diputar di PC itu"></div>
+        <div role="tabpanel" id="p2" aria-labelledby="t2"><img src="/situs/feature-sound-820.webp" srcset="/situs/feature-sound-820.webp 820w, /situs/feature-sound.webp 1640w" sizes="(min-width: 60rem) 46vw, 94vw" width="1640" height="1312" loading="lazy" alt="Tautan sebuah video disalin dari Chrome di OFFICE-PC, lalu ditempel di Chrome laptop"></div>
+        <div role="tabpanel" id="p3" aria-labelledby="t3"><img src="/situs/feature-files-820.webp" srcset="/situs/feature-files-820.webp 820w, /situs/feature-files.webp 1640w" sizes="(min-width: 60rem) 46vw, 94vw" width="1640" height="1312" loading="lazy" alt="Transfer file: dua foto dari folder Pictures di OFFICE-PC sedang diambil ke laptop"></div>
+        <div role="tabpanel" id="p4" aria-labelledby="t4"><img src="/situs/feature-game-820.webp" srcset="/situs/feature-game-820.webp 820w, /situs/feature-game.webp 1640w" sizes="(min-width: 60rem) 46vw, 94vw" width="1640" height="1312" loading="lazy" alt="Sebuah game di jendela sesi: gerakan mouse memutar kameranya"></div>
+        <div role="tabpanel" id="p5" aria-labelledby="t5"><img src="/situs/feature-signin-820.webp" srcset="/situs/feature-signin-820.webp 820w, /situs/feature-signin.webp 1640w" sizes="(min-width: 60rem) 46vw, 94vw" width="1640" height="1312" loading="lazy" alt="Jendela izin Administrator Windows di OFFICE-PC, yang dijawab dari jauh"></div>
+        <div role="tabpanel" id="p6" aria-labelledby="t6"><img src="/situs/feature-terminal-820.webp" srcset="/situs/feature-terminal-820.webp 820w, /situs/feature-terminal.webp 1640w" sizes="(min-width: 60rem) 46vw, 94vw" width="1640" height="1312" loading="lazy" alt="PowerShell di OFFICE-PC dalam jendela FarGrip, menampilkan isi folder Pictures"></div>
+      </div></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="ways">
+  <div class="container ways__in">
+    <div class="ways__show">
+      <img class="shot on-light" src="/situs/devices-light.webp" width="1600" height="963" loading="lazy" alt="Daftar perangkat di FarGrip: empat PC dalam satu akun, OFFICE-PC terpilih dan siap disambungkan">
+      <img class="shot on-dark" src="/situs/devices-dark.webp" width="1600" height="963" loading="lazy" alt="Daftar perangkat di FarGrip: empat PC dalam satu akun, OFFICE-PC terpilih dan siap disambungkan">
+    </div>
+    <div class="ways__say">
+      <h2>Dua cara menyambung.</h2>
+      <dl>
+        <div><dt>PC-mu sendiri</dt><dd>Masuk dengan akun yang sama di tiap PC, lalu buka dari satu daftar tanpa password PC-nya.</dd></div>
+        <div><dt>PC orang lain</dt><dd>Minta ID dan password yang tampil di PC itu. Kamu tidak perlu akun, tetapi FarGrip di sana harus sudah masuk akun.</dd></div>
+      </dl>
+    </div>
+  </div>
+</section>
+
+<section class="wake">
+  <div class="container wake__in">
+    <div class="wake__say">
+      <h2>PC-nya mati? Nyalakan dari HP.</h2>
+      <p class="lead">Masuk di HP, pilih PC-nya, lalu tekan Nyalakan.</p>
+      <p class="note">PC itu harus mendukung Wake-on-LAN, dan di jaringan yang sama ada PC FarGrip lain atau perangkat penjaga yang sedang menyala.</p>
+      <a class="btn btn--quiet" href="/help#turn-on">Cara menyiapkannya</a>
+    </div>
+    <div class="wake__show" data-wake>
+      <img class="wake__pc" src="/situs/screen.webp" width="1600" height="900" loading="lazy" alt="Layar kunci Windows di PC itu, sudah menyala lagi">
+      <div class="wake__phone">
+        <img class="on-light" src="/situs/wake-light.webp" width="1688" height="780" loading="lazy" alt="Daftar PC di HP yang dipegang menyamping: OFFICE-PC mati, dengan tombol Nyalakan">
+        <img class="on-dark" src="/situs/wake-dark.webp" width="1688" height="780" loading="lazy" alt="Daftar PC di HP yang dipegang menyamping: OFFICE-PC mati, dengan tombol Nyalakan">
+        <img class="on-light wake__on" src="/situs/awake-light.webp" width="1688" height="780" loading="lazy" alt="Layar yang sama sesudah diketuk: OFFICE-PC sudah menyala dan bisa disambungkan">
+        <img class="on-dark wake__on" src="/situs/awake-dark.webp" width="1688" height="780" loading="lazy" alt="Layar yang sama sesudah diketuk: OFFICE-PC sudah menyala dan bisa disambungkan">
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="promise">
+  <div class="container promise__in">
+    <h2>Password PC-mu tidak pernah dikirim, bahkan ke server.</h2>
+    <p class="lead">Kedua perangkat saling membuktikan tahu password yang sama, dan isi sesinya terenkripsi dari ujung ke ujung. <a href="/security">Cara kerjanya</a></p>
+  </div>
+</section>
+
+<section class="open">
+  <div class="container open__in">
+    <h2>Open source, sampai ke servernya.</h2>
+    <dl class="rows">
+      <div><dt>Lisensinya</dt><dd>GPL-3.0. Pakai untuk apa saja, termasuk usaha, tanpa biaya. <a href="/license">Baca lisensinya</a></dd></div>
+      <div><dt>Kode sumber</dt><dd>Aplikasi Windows, aplikasi Android, dan servernya ada di satu tempat. <a href="/source">Buka di GitHub</a></dd></div>
+      <div><dt>Servermu sendiri</dt><dd>Satu program untuk Linux, di PC biasa atau Raspberry Pi. <a href="/download">Ambil programnya</a></dd></div>
     </dl>
   </div>
-  <figure class="layar"><div class="bingkai di-lebar"><img class="id terang" src="situs/sesi-id-terang.webp" width="1520" height="1078" alt="Halaman Mulai Sesi: kolom ID dan password, dan tombol Sambungkan" loading="lazy" decoding="async"><img class="id gelap" src="situs/sesi-id-gelap.webp" width="1520" height="1078" alt="Halaman Mulai Sesi: kolom ID dan password, dan tombol Sambungkan" loading="lazy" decoding="async"><img class="en terang" src="situs/sesi-en-terang.webp" width="1520" height="1078" alt="Halaman Mulai Sesi: kolom ID dan password, dan tombol Sambungkan" loading="lazy" decoding="async"><img class="en gelap" src="situs/sesi-en-gelap.webp" width="1520" height="1078" alt="Halaman Mulai Sesi: kolom ID dan password, dan tombol Sambungkan" loading="lazy" decoding="async"></div>
-    <div class="bingkai di-hp"><img class="id terang" src="situs/sesihp-id-terang.webp" width="780" height="1572" alt="Halaman Mulai Sesi: kolom ID dan password, dan tombol Sambungkan" loading="lazy" decoding="async"><img class="id gelap" src="situs/sesihp-id-gelap.webp" width="780" height="1572" alt="Halaman Mulai Sesi: kolom ID dan password, dan tombol Sambungkan" loading="lazy" decoding="async"><img class="en terang" src="situs/sesihp-en-terang.webp" width="780" height="1572" alt="Halaman Mulai Sesi: kolom ID dan password, dan tombol Sambungkan" loading="lazy" decoding="async"><img class="en gelap" src="situs/sesihp-en-gelap.webp" width="780" height="1572" alt="Halaman Mulai Sesi: kolom ID dan password, dan tombol Sambungkan" loading="lazy" decoding="async"></div></figure>
-</div></section>
+</section>
 
-<section class="bagian"><div class="wadah">
-  <h2>Tanpa langganan, tanpa fitur terkunci.</h2>
-  <dl class="baris">
-    <div><dt>Gambar yang mulus</dt><dd>60 sampai 144 fps, dengan bitrate sampai 500 Mbps.</dd></div>
-    <div><dt>Suara dan clipboard</dt><dd>Suara PC itu ikut terdengar, dan salin-tempel jalan dua arah.</dd></div>
-    <div><dt>Transfer file</dt><dd>Kirim atau ambil file dari jendela sesinya.</dd></div>
-    <div><dt>Mode game</dt><dd>Mouse terkunci, jadi kamera di dalam game ikut bergerak.</dd></div>
-    <div><dt>Layar kunci dan izin Administrator</dt><dd>Login Windows dan jendela UAC bisa dijawab dari jauh.</dd></div>
-    <div><dt>Terminal</dt><dd>Buka PowerShell PC itu dari aplikasi Windows.</dd></div>
-  </dl>
-</div></section>
-
-<section class="pita"><div class="wadah dua">
-  <figure class="layar"><div class="bingkai"><img class="id terang" src="situs/bangun-id-terang.webp" width="780" height="1236" alt="Halaman Nyalakan PC di HP: PC-STUDIO sedang mati, dengan tombol Nyalakan" loading="lazy" decoding="async"><img class="id gelap" src="situs/bangun-id-gelap.webp" width="780" height="1236" alt="Halaman Nyalakan PC di HP: PC-STUDIO sedang mati, dengan tombol Nyalakan" loading="lazy" decoding="async"><img class="en terang" src="situs/bangun-en-terang.webp" width="780" height="1236" alt="Halaman Nyalakan PC di HP: PC-STUDIO sedang mati, dengan tombol Nyalakan" loading="lazy" decoding="async"><img class="en gelap" src="situs/bangun-en-gelap.webp" width="780" height="1236" alt="Halaman Nyalakan PC di HP: PC-STUDIO sedang mati, dengan tombol Nyalakan" loading="lazy" decoding="async"></div></figure>
-  <div class="teks">
-    <h2>PC-nya mati? Nyalakan dari HP.</h2>
-    <p class="pengantar">Pasangkan HP sekali lewat kode QR dari aplikasinya, lalu tekan Nyalakan.</p>
-    <p class="redup">PC itu harus mendukung Wake-on-LAN, dan di jaringan yang sama ada PC FarGrip lain atau perangkat penjaga yang sedang menyala.</p>
-    <a class="tbl" href="/bangun">Buka Nyalakan PC</a>
+<section class="close">
+  <div class="container close__in">
+    <div class="close__say">
+      <h2>Pasang di PC yang mau dibuka.</h2>
+      <p class="lead">Di perangkat yang mengendalikan cukup browser.</p>
+      <a class="btn" href="/download">Unduh untuk Windows</a>
+    </div>
+    <div>
+      <img class="shot on-light" src="/situs/install-light.webp" width="1440" height="880" loading="lazy" alt="FarGrip di PC yang mau dibuka: siap diremote, dengan ID dan password-nya">
+      <img class="shot on-dark" src="/situs/install-dark.webp" width="1440" height="880" loading="lazy" alt="FarGrip di PC yang mau dibuka: siap diremote, dengan ID dan password-nya">
+    </div>
   </div>
-</div></section>
-
-<section class="bagian"><div class="wadah"><div class="ungkap">
-  <h2>Password PC-mu tidak pernah dikirim, bahkan ke server.</h2>
-  <p class="pengantar">Kedua perangkat saling membuktikan tahu password yang sama, dan isi sesinya terenkripsi dari ujung ke ujung. <a href="/security">Cara kerjanya</a></p>
-</div></div></section>
-
-<section class="bagian"><div class="wadah tutup">
-  <div><h2>Pasang di PC yang mau dibuka.</h2><p class="pengantar">Di perangkat yang mengendalikan cukup browser.</p></div>
-  <div class="aksi"><a class="tbl utama" href="/download">Unduh untuk Windows</a></div>
-</div></section>
+</section>
 </main>
 
-<footer class="kaki"><div class="wadah">
-  <a class="merek" href="/" translate="no"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%231D5BD8'/%3E%3Cg fill='none' stroke='%23fff' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M44.6 18.9A18.5 18.5 0 1 0 30.85 50.5' stroke-width='7.5'/%3E%3Cpath d='M30.5 22.5l23 9-10 4-4 10z' fill='%23fff' stroke-width='2.6'/%3E%3C/g%3E%3C/svg%3E" alt="" width="28" height="28">FarGrip</a>
-  <nav aria-label="Halaman lain"><a href="/download">Unduh</a><a href="/login">Masuk</a><a href="/bangun">Nyalakan PC</a><a href="/security">Keamanan</a><a href="/help">Bantuan</a><a href="/license">Sumber terbuka</a><a href="/privacy">Privasi</a><a href="/terms">Syarat</a></nav>
-</div></footer>
-
+<footer class="foot">
+  <div class="container">
+    <p class="foot__mark" translate="no">FarGrip</p>
+    <nav class="foot__nav" aria-label="Halaman lain"><a href="/download">Unduh</a><a href="/login">Masuk</a><a href="/security">Keamanan</a><a href="/help">Bantuan</a><a href="/discord" translate="no">Discord</a><a href="/license">Sumber terbuka</a><a href="/privacy">Privasi</a><a href="/terms">Syarat</a><a href="mailto:support@fargrip.com" translate="no">support@fargrip.com</a></nav>
+    <p class="foot__legal">Hak cipta © 2026 Godwin Nathaniel Simanjuntak (Preman Hosting). Berlisensi GPL-3.0.</p>
+  </div>
+</footer>
 <script src="i18n-dom.js"></script>
 <script src="situs.js"></script>
 </body>

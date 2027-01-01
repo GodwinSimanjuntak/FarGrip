@@ -1,0 +1,346 @@
+--- a/libavfilter/vsrc_ddagrab.c
++++ b/libavfilter/vsrc_ddagrab.c
+@@ -48,6 +48,10 @@
+ 
+ #include "vsrc_ddagrab_shaders.h"
+ 
++#include "perekam.h"
++
++Perekam ff_perekam;
++
+ // avutil/time.h takes and returns time in microseconds
+ #define TIMER_RES 1000000
+ #define TIMER_RES64 INT64_C(1000000)
+@@ -104,6 +108,11 @@
+     int        allow_fallback;
+     int        force_fmt;
+     int        dup_frames;
++    int        gate;
++    int        cursor_on;       // the pointer is drawn into last_frame
++    int        stale;           // buffer_texture is newer than last_frame
++    int        cursor_x, cursor_y;
++    ID3D11Texture2D *cursor_tex; // only compared, never used
+ } DdagrabContext;
+ 
+ #define OFFSET(x) offsetof(DdagrabContext, x)
+@@ -129,6 +138,8 @@
+                                                    OFFSET(force_fmt),  AV_OPT_TYPE_BOOL,       { .i64 = 0    },       0,       1, FLAGS },
+     { "dup_frames", "duplicate frames to maintain framerate",
+                                                    OFFSET(dup_frames), AV_OPT_TYPE_BOOL,       { .i64 = 1    },       0,       1, FLAGS },
++    { "gate",       "output frames when the desktop changes, see gerbang.h",
++                                                   OFFSET(gate),       AV_OPT_TYPE_BOOL,       { .i64 = 0    },       0,       1, FLAGS },
+     { NULL }
+ };
+ 
+@@ -784,9 +795,11 @@
+ 
+     av_assert1(!dda->probed_texture);
+ 
++    if (dda->gate)
++        dda->time_timeout = 50; // still 0 here, and the screen may stay off for hours
+     do {
+         ret = next_frame_internal(avctx, &dda->probed_texture, 1);
+-    } while(ret == AVERROR(EAGAIN));
++    } while(ret == AVERROR(EAGAIN) && !atomic_load(&ff_perekam.henti));
+     if (ret < 0)
+         return ret;
+ 
+@@ -1087,6 +1100,260 @@
+     return ret;
+ }
+ 
++static int set_frame_props(AVFrame *frame, DXGI_FORMAT format)
++{
++    frame->sample_aspect_ratio = (AVRational){1, 1};
++
++    if (format == DXGI_FORMAT_B8G8R8A8_UNORM ||
++        format == DXGI_FORMAT_R10G10B10A2_UNORM) {
++        // According to MSDN, all integer formats contain sRGB image data
++        frame->color_range     = AVCOL_RANGE_JPEG;
++        frame->color_primaries = AVCOL_PRI_BT709;
++        frame->color_trc       = AVCOL_TRC_IEC61966_2_1;
++        frame->colorspace      = AVCOL_SPC_RGB;
++    } else if(format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
++        // According to MSDN, all floating point formats contain sRGB image data with linear 1.0 gamma.
++        frame->color_range     = AVCOL_RANGE_JPEG;
++        frame->color_primaries = AVCOL_PRI_BT709;
++        frame->color_trc       = AVCOL_TRC_LINEAR;
++        frame->colorspace      = AVCOL_SPC_RGB;
++    } else {
++        return AVERROR_BUG;
++    }
++
++    return 0;
++}
++
++/*
++ * gate=1: a frame is output as soon as the desktop has changed, not at fixed times. When, and how often the last one is repeated, is
++ * decided in gerbang.h. The caller controls it through ff_perekam.
++ */
++static int64_t gate_now(void)
++{
++    static LARGE_INTEGER freq;
++    LARGE_INTEGER c;
++
++    if (!freq.QuadPart)
++        QueryPerformanceFrequency(&freq);
++    QueryPerformanceCounter(&c);
++    return c.QuadPart / freq.QuadPart * 1000000 + c.QuadPart % freq.QuadPart * 1000000 / freq.QuadPart;
++}
++
++static int64_t gate_ticks(void)
++{
++    LARGE_INTEGER c;
++    QueryPerformanceCounter(&c);
++    return c.QuadPart;
++}
++
++/* The next last_frame: a copy of src, with the pointer on top if it was asked for. */
++static int gate_compose(AVFilterLink *outlink, ID3D11Texture2D *src, int cursor)
++{
++    AVFilterContext *avctx = outlink->src;
++    DdagrabContext *dda = avctx->priv;
++    D3D11_BOX box = { dda->offset_x, dda->offset_y, 0, dda->offset_x + dda->width, dda->offset_y + dda->height, 1 };
++    AVFrame *frame = ff_get_video_buffer(outlink, dda->width, dda->height);
++    int ret;
++
++    if (!frame)
++        return AVERROR(ENOMEM);
++
++    ID3D11DeviceContext_CopySubresourceRegion(
++        dda->device_hwctx->device_context,
++        (ID3D11Resource*)frame->data[0], (UINT)(intptr_t)frame->data[1],
++        0, 0, 0,
++        (ID3D11Resource*)src, 0,
++        &box);
++
++    ret = cursor ? draw_mouse_pointer(avctx, frame) : 0;
++    if (ret >= 0)
++        ret = set_frame_props(frame, dda->raw_format);
++    if (ret >= 0)
++        ret = av_frame_replace(dda->last_frame, frame);
++    av_frame_free(&frame);
++    if (ret < 0)
++        return ret;
++
++    ID3D11DeviceContext_Flush(dda->device_hwctx->device_context);
++    dda->cursor_on  = cursor;
++    dda->cursor_x   = dda->mouse_x;
++    dda->cursor_y   = dda->mouse_y;
++    dda->cursor_tex = dda->mouse_texture;
++    return 0;
++}
++
++/* The duplication ends when the screen mode changes, a game goes full screen, or Windows shows its secure desktop. */
++static int gate_reopen(AVFilterContext *avctx)
++{
++    DdagrabContext *dda = avctx->priv;
++    DXGI_OUTPUT_DESC was = dda->output_desc;
++    int64_t start = gate_now();
++    int level = av_log_get_level(), ret;
++
++    release_resource(&dda->dxgi_outdupl);
++    av_log_set_level(AV_LOG_QUIET);
++    while ((ret = init_dxgi_dda(avctx)) < 0 && gate_now() - start < 1500000 && !atomic_load(&ff_perekam.henti))
++        Sleep(gate_now() - start < 200000 ? 5 : 50);
++    av_log_set_level(level);
++    if (ret < 0) {
++        av_log(avctx, AV_LOG_ERROR, "Desktop duplication lost: %s\n", av_err2str(ret));
++    } else if (wcscmp(was.DeviceName, dda->output_desc.DeviceName)) { // the monitors were rearranged
++        av_log(avctx, AV_LOG_ERROR, "Output parameters changed!\n");
++        ret = AVERROR_OUTPUT_CHANGED;
++    }
++    return ret;
++}
++
++static int gate_pointer_moved(const DdagrabContext *dda)
++{
++    return dda->mouse_x != dda->cursor_x || dda->mouse_y != dda->cursor_y || dda->mouse_texture != dda->cursor_tex;
++}
++
++/* Before a new frame is output: last_frame with the newest desktop and pointer. Not done for every change, because a mouse reports up to
++ * 1000 moves per second and each of them would copy the whole screen. */
++static int gate_finish(AVFilterLink *outlink)
++{
++    DdagrabContext *dda = outlink->src->priv;
++
++    if (!dda->cursor_on || (!dda->stale && !gate_pointer_moved(dda)))
++        return 0;
++    dda->stale = 0;
++    return gate_compose(outlink, dda->buffer_texture, 1);
++}
++
++/* Waits up to ms for a change. 1 = the desktop is new, 2 = only the pointer moved, 0 = nothing yet. */
++static int gate_grab(AVFilterLink *outlink, int ms)
++{
++    AVFilterContext *avctx = outlink->src;
++    DdagrabContext *dda = avctx->priv;
++    int cursor = dda->draw_mouse && atomic_load(&ff_perekam.kursor);
++    IDXGIResource *resource = NULL;
++    ID3D11Texture2D *tex = NULL;
++    DXGI_OUTDUPL_FRAME_INFO info;
++    D3D11_TEXTURE2D_DESC desc;
++    int64_t took;
++    HRESULT hr;
++    int ret;
++
++    if (dda->last_frame->buf[0] && cursor != dda->cursor_on) { // switched on or off
++        if (cursor)
++            ID3D11DeviceContext_CopySubresourceRegion(dda->device_hwctx->device_context, (ID3D11Resource*)dda->buffer_texture, 0,
++                dda->offset_x, dda->offset_y, 0, (ID3D11Resource*)dda->last_frame->data[0], (UINT)(intptr_t)dda->last_frame->data[1], NULL);
++        dda->stale = 0;
++        ret = gate_compose(outlink, dda->buffer_texture, cursor);
++        ff_perekam.tampil = ff_perekam.ambil = gate_ticks();
++        return ret < 0 ? ret : 1;
++    }
++
++    hr = IDXGIOutputDuplication_AcquireNextFrame(dda->dxgi_outdupl, ms, &info, &resource);
++    took = gate_ticks();
++    if (hr == DXGI_ERROR_WAIT_TIMEOUT)
++        return 0;
++    if (hr == DXGI_ERROR_ACCESS_LOST || hr == DXGI_ERROR_INVALID_CALL)
++        return gate_reopen(avctx);
++    if (FAILED(hr)) {
++        av_log(avctx, AV_LOG_ERROR, "AcquireNextFrame failed: %lx\n", hr);
++        return AVERROR_EXTERNAL;
++    }
++
++    ret = dda->draw_mouse ? update_mouse_pointer(avctx, &info) : 0;
++    if (ret < 0)
++        goto done;
++
++    if (info.LastPresentTime.QuadPart && info.AccumulatedFrames) {
++        hr = IDXGIResource_QueryInterface(resource, &IID_ID3D11Texture2D, (void**)&tex);
++        if (FAILED(hr)) {
++            ret = AVERROR_EXTERNAL;
++            goto done;
++        }
++        ID3D11Texture2D_GetDesc(tex, &desc);
++        if (desc.Format != dda->raw_format || (int)desc.Width != dda->raw_width || (int)desc.Height != dda->raw_height) {
++            av_log(avctx, AV_LOG_ERROR, "Output parameters changed!\n");
++            ret = AVERROR_OUTPUT_CHANGED;
++            goto done;
++        }
++        if (cursor) { // without the pointer, for when only that moves
++            ID3D11DeviceContext_CopyResource(dda->device_hwctx->device_context, (ID3D11Resource*)dda->buffer_texture, (ID3D11Resource*)tex);
++            ID3D11DeviceContext_Flush(dda->device_hwctx->device_context);
++            dda->stale = 1;
++        } else if ((ret = gate_compose(outlink, tex, 0)) < 0) {
++            goto done;
++        }
++        ff_perekam.tampil = info.LastPresentTime.QuadPart;
++        ff_perekam.ambil = took;
++        ret = 1;
++    } else if (cursor && gate_pointer_moved(dda)) {
++        if (!dda->stale) { // a desktop that waits for its turn keeps its own times
++            ff_perekam.tampil = info.LastMouseUpdateTime.QuadPart;
++            ff_perekam.ambil = took;
++        }
++        ret = 2;
++    }
++
++done:
++    release_resource(&tex);
++    release_resource(&resource);
++    hr = IDXGIOutputDuplication_ReleaseFrame(dda->dxgi_outdupl);
++    if (ret >= 0 && FAILED(hr) && hr != DXGI_ERROR_ACCESS_LOST && hr != DXGI_ERROR_INVALID_CALL) {
++        av_log(avctx, AV_LOG_ERROR, "DDA ReleaseFrame failed: %lx\n", hr);
++        ret = AVERROR_EXTERNAL;
++    }
++    return ret;
++}
++
++static int gate_request_frame(AVFilterLink *outlink)
++{
++    DdagrabContext *dda = outlink->src->priv;
++    Gerbang *g = &ff_perekam.gerbang;
++    AVFrame *frame;
++    int ret, fresh;
++
++    if (dda->probed_texture) { // the picture that showed the size and format
++        ret = gate_compose(outlink, dda->probed_texture, dda->draw_mouse && atomic_load(&ff_perekam.kursor));
++        release_resource(&dda->probed_texture);
++        IDXGIOutputDuplication_ReleaseFrame(dda->dxgi_outdupl);
++        if (ret < 0)
++            return ret;
++        gerbang_mulai(g, ff_perekam.fps, ff_perekam.ekor, dda->width * dda->height);
++        ff_perekam.tampil = ff_perekam.ambil = gate_ticks();
++        fresh = gerbang_datang(g, gate_now());
++        goto out;
++    }
++
++    for (;;) {
++        int64_t now = gate_now(), wait;
++
++        if (atomic_load(&ff_perekam.henti))
++            return AVERROR_EOF;
++        if (atomic_exchange(&ff_perekam.minta, 0))
++            gerbang_minta(g, now);
++        wait = gerbang_tunggu(g, now);
++        if (!wait) {
++            fresh = gerbang_kirim(g, now);
++            break;
++        }
++        // short enough to notice what the caller asks for
++        ret = gate_grab(outlink, wait >= 8000 ? 8 : (int)((wait + 999) / 1000));
++        if (ret < 0)
++            return ret;
++        if (ret == 1 ? gerbang_datang(g, gate_now()) : ret == 2 && gerbang_geser(g, gate_now())) {
++            fresh = 1;
++            break;
++        }
++    }
++
++out:
++    if (fresh && (ret = gate_finish(outlink)) < 0)
++        return ret;
++    frame = av_frame_clone(dda->last_frame);
++    if (!frame)
++        return AVERROR(ENOMEM);
++    ff_perekam.baru = fresh;
++    ff_perekam.lepas = gate_ticks();
++    frame->pts = gate_now();
++    return ff_filter_frame(outlink, frame);
++}
++
+ static int ddagrab_request_frame(AVFilterLink *outlink)
+ {
+     AVFilterContext *avctx = outlink->src;
+@@ -1102,6 +1369,9 @@
+     HRESULT hr;
+     int ret;
+ 
++    if (dda->gate)
++        return gate_request_frame(outlink);
++
+     /* time_frame is in units of microseconds divided by the time_base.
+      * This means that adding a clean 1M to it is the equivalent of adding
+      * 1M*time_base microseconds to it, except it avoids all rounding error.
+@@ -1204,25 +1474,9 @@
+             goto fail;
+     }
+ 
+-    frame->sample_aspect_ratio = (AVRational){1, 1};
+-
+-    if (desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM ||
+-        desc.Format == DXGI_FORMAT_R10G10B10A2_UNORM) {
+-        // According to MSDN, all integer formats contain sRGB image data
+-        frame->color_range     = AVCOL_RANGE_JPEG;
+-        frame->color_primaries = AVCOL_PRI_BT709;
+-        frame->color_trc       = AVCOL_TRC_IEC61966_2_1;
+-        frame->colorspace      = AVCOL_SPC_RGB;
+-    } else if(desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+-        // According to MSDN, all floating point formats contain sRGB image data with linear 1.0 gamma.
+-        frame->color_range     = AVCOL_RANGE_JPEG;
+-        frame->color_primaries = AVCOL_PRI_BT709;
+-        frame->color_trc       = AVCOL_TRC_LINEAR;
+-        frame->colorspace      = AVCOL_SPC_RGB;
+-    } else {
+-        ret = AVERROR_BUG;
++    ret = set_frame_props(frame, desc.Format);
++    if (ret < 0)
+         goto fail;
+-    }
+ 
+     ret = av_frame_replace(dda->last_frame, frame);
+     if (ret < 0)

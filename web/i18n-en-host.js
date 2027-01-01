@@ -181,7 +181,6 @@ bdLang.addHost('en', 'host', {
 // ---------- komponen video (ffmpeg) ----------
 "ffmpeg terunduh tapi encoder tidak jalan (cek log)": "ffmpeg was downloaded, but the encoder doesn't work (check the log)",
 "ffmpeg.exe tidak ada di dalam zip": "ffmpeg.exe is missing from the zip",
-"libx264 (agen SYSTEM)": "libx264 (SYSTEM agent)",
 
 // ---------- lapor bug / saran ----------
 "Laporan hanya bisa dikirim lewat hub HTTPS, supaya isinya tidak terkirim polos": "Reports can only be sent through an HTTPS hub, so their contents are never sent unencrypted",
@@ -302,6 +301,9 @@ bdLang.addHost('en', 'host', {
 ["mulai ulang kartu jaringan: {rest}", "restarting the network adapter: {rest}"],
 ["{kartu}: kartu jaringannya sedang tidak terpasang", "{kartu}: this network adapter isn't connected right now"],
 ["Fast Startup: {rest}", "Fast Startup: {rest}"],
+
+// ---------- komponen video ----------
+["{encoder} (agen SYSTEM)", "{encoder} (SYSTEM agent)"],
 
 // ---------- akun, laporan ----------
 ["Server menolak permintaan ({status})", "The server refused the request ({status})"],

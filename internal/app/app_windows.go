@@ -33,6 +33,7 @@ import (
 	"fargrip/internal/diag"
 	"fargrip/internal/host"
 	"fargrip/internal/hub"
+	"fargrip/internal/install"
 	"fargrip/internal/migrate"
 	"fargrip/internal/network"
 	"fargrip/internal/privacy"
@@ -103,10 +104,11 @@ type Win struct {
 	capture    atomic.Bool  // hook keyboard meneruskan tombol sistem ke sesi di jendela ini
 	localKeys  atomic.Value // map[string]bool: kombinasi yang tetap di PC ini (Pengaturan › Keyboard)
 	closing    bool
-	url        string      // halaman jendela ini (dimuat ulang bila tampilannya mati)
-	media      *mediaGuard // penjaga izin mikrofon dan kamera (mediaperm_windows.go)
-	probe      int         // nomor pemeriksaan tampilan terakhir (checkPage)
-	probeOK    bool        // pemeriksaan itu sudah dijawab halaman
+	gone       chan struct{} // ditutup bersama jendelanya
+	url        string        // halaman jendela ini (dimuat ulang bila tampilannya mati)
+	media      *mediaGuard   // penjaga izin mikrofon dan kamera (mediaperm_windows.go)
+	probe      int           // nomor pemeriksaan tampilan terakhir (checkPage)
+	probeOK    bool          // pemeriksaan itu sudah dijawab halaman
 }
 
 type App struct {
@@ -226,6 +228,10 @@ func runApp(args []string) {
 		a.restart = true
 		winapi.ProcPostMessage.Call(a.main.hwnd, wmAppQuit, 0, 0)
 	}
+	if !webViewReady() {
+		privacy.WinScreen{}.Hide()
+		return
+	}
 	main, err := a.newWin(false, fmt.Sprintf("http://127.0.0.1:%d/?app=1", a.r.Port), common.AppName, !o.Minimized)
 	if err != nil {
 		privacy.WinScreen{}.Hide()
@@ -290,6 +296,32 @@ func (a *App) winOf(hwnd uintptr) *Win {
 	a.winsMu.Lock()
 	defer a.winsMu.Unlock()
 	return a.wins[hwnd]
+}
+
+// webViewReady: komponen yang menampilkan jendelanya ada, atau dipasang sekarang bila pengguna mau. Installer sudah memasangnya; ini untuk
+// versi portable, dan untuk PC yang komponennya dihapus.
+func webViewReady() bool {
+	if install.HasWebView() {
+		return true
+	}
+	const yesNo, info, yes = 0x4, 0x40, 6
+	r, _, _ := winapi.ProcMessageBox.Call(0, uintptr(unsafe.Pointer(winapi.Utf16(common.Lt("FarGrip butuh Microsoft Edge WebView2 untuk menampilkan jendelanya, dan komponen itu belum ada di PC ini.\n\nPasang sekarang dari Microsoft? Sesudah itu FarGrip terbuka sendiri.",
+		"FarGrip needs Microsoft Edge WebView2 to show its window, and this PC doesn't have it yet.\n\nInstall it from Microsoft now? FarGrip opens by itself afterwards.")))), uintptr(unsafe.Pointer(winapi.Utf16(common.AppName))), yesNo|info)
+	if r != yes {
+		return false
+	}
+	dir, err := os.MkdirTemp("", "fargrip-webview-")
+	if err == nil {
+		defer os.RemoveAll(dir)
+		err = install.GetWebView(dir, false)
+	}
+	if err != nil {
+		log.Printf("WebView2: %v", err)
+		messageBox(common.Lt("Microsoft Edge WebView2 belum terpasang: ", "Microsoft Edge WebView2 couldn't be installed: ") + err.Error() +
+			common.Lt("\n\nPasang sendiri dari https://go.microsoft.com/fwlink/p/?LinkId=2124703, lalu buka FarGrip lagi.", "\n\nInstall it yourself from https://go.microsoft.com/fwlink/p/?LinkId=2124703, then open FarGrip again."))
+		return false
+	}
+	return true
 }
 
 // startWeb menjalankan WebView2 di jendela hwnd. Kegagalan yang baru dikabarkan Windows lewat callback tidak dikenali go-webview2:
@@ -363,7 +395,7 @@ func (a *App) newWin(session bool, url, title string, show bool) (*Win, error) {
 		a.cascade++
 		x, y = x+off, y+off
 	}
-	win := &Win{a: a, session: session, url: url}
+	win := &Win{a: a, session: session, url: url, gone: make(chan struct{})}
 	win.hwnd, _, _ = winapi.ProcCreateWindowEx.Call(0, uintptr(unsafe.Pointer(winapi.Utf16(windowClass))),
 		uintptr(unsafe.Pointer(winapi.Utf16(title))), wsOverlappedWindow,
 		uintptr(x), uintptr(y), uintptr(w), uintptr(h), 0, 0, a.hinst, 0)
@@ -393,6 +425,13 @@ func (a *App) newWin(session bool, url, title string, show bool) (*Win, error) {
 		return nil, err
 	}
 	win.guardMedia()
+	if session {
+		go func() { // layanan Wi-Fi Windows bisa lama menjawab
+			release := network.CalmWiFi()
+			<-win.gone
+			release()
+		}()
+	}
 	if win.ctl2 = win.web.GetController().GetICoreWebView2Controller2(); win.ctl2 != nil {
 		win.ctl2.PutDefaultBackgroundColor(win.webBG())
 	}
@@ -636,6 +675,9 @@ func appWndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		a.winsMu.Lock()
 		delete(a.wins, hwnd)
 		a.winsMu.Unlock()
+		if w.gone != nil {
+			close(w.gone)
+		}
 		if w.media != nil {
 			w.media.w.Store(nil)
 		}

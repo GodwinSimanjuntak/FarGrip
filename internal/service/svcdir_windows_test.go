@@ -1088,10 +1088,11 @@ func TestSvcDirChildLog(t *testing.T) {
 	}
 	agentFFLog = config.SvcData.ChildLog("agent-ffmpeg.log") // seperti RunAgent
 	defer func() { windows.CloseHandle(agentFFLog); agentFFLog = 0 }()
-	p, out, err := startOnDesktop(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), []string{"/c", "echo", "keluaran-ffmpeg", "1>&2"}, "default")
+	p, in, out, err := startOnDesktop(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), []string{"/c", "echo", "keluaran-ffmpeg", "1>&2"}, "default")
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer in.Close()
 	defer out.Close()
 	defer windows.CloseHandle(p)
 	if ev, err := windows.WaitForSingleObject(p, 20000); ev != windows.WAIT_OBJECT_0 {

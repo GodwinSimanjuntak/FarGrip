@@ -5,7 +5,7 @@ import (
 )
 
 type AgentHello struct {
-	Role    string               `json:"role"` // "video" | "input" | "sync" | "update" | "version" | "layar"
+	Role    string               `json:"role"` // "video" | "input" | "sync" | "update" | "version" | "layar" | "gpu"
 	FPS     int                  `json:"fps"`
 	Bitrate int                  `json:"bitrate"`
 	MaxW    int                  `json:"maxWidth"`
@@ -20,4 +20,5 @@ type AgentHello struct {
 	W       int                  `json:"w,omitempty"`
 	H       int                  `json:"h,omitempty"`
 	GPU     string               `json:"gpu,omitempty"`
+	Pid     int                  `json:"pid,omitempty"` // role "gpu": perekam layar yang didahulukan di kartu grafis
 }

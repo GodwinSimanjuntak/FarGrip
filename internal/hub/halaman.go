@@ -19,27 +19,38 @@ import (
 	"fargrip/web"
 )
 
-// Halaman umum hub dikirim sudah jadi dalam satu bahasa: Inggris di alamat biasa, Indonesia di bawah /id/. Dengan begitu mesin pencari,
-// pratinjau tautan, dan browser tanpa JavaScript membaca isi yang benar. Sumbernya tetap satu, yaitu halaman Indonesia di web/ dan katalog
-// i18n-en-situs.js, dan cara menerjemahkannya sama dengan scan di web/i18n.js.
+// Halaman umum hub berbahasa Inggris, dan dikirim sudah jadi: mesin pencari, pratinjau tautan, dan browser tanpa JavaScript membaca isi yang
+// benar. Privasi dan Syarat juga ada dalam bahasa Indonesia, di bawah /id/, karena layanannya dikelola di Indonesia. Sumbernya halaman
+// Indonesia di web/ dan katalog i18n-en-situs.js, dan cara menerjemahkannya sama dengan scan di web/i18n.js.
 
-type sitePage struct{ path, file string }
+type sitePage struct {
+	path, file string
+	id         bool // ada juga versi Indonesianya
+}
 
 var sitePages = []sitePage{
-	{"/", "situs.html"},
-	{"/download", "unduh.html"},
-	{"/security", "keamanan.html"},
-	{"/help", "bantuan.html"},
-	{"/license", "lisensi.html"},
-	{"/privacy", "privasi.html"}, // keduanya hanya tentang layanan di fargrip.com
-	{"/terms", "syarat.html"},
+	{"/", "situs.html", false},
+	{"/download", "unduh.html", false},
+	{"/security", "keamanan.html", false},
+	{"/help", "bantuan.html", false},
+	{"/license", "lisensi.html", false},
+	{"/privacy", "privasi.html", true}, // keduanya hanya tentang layanan di fargrip.com
+	{"/terms", "syarat.html", true},
 }
 
 var siteLangs = []string{"en", "id"}
 
-// in = alamat halaman ini dalam satu bahasa.
+// langs = bahasa halaman ini. Yang pertama di alamat biasa.
+func (p sitePage) langs() []string {
+	if p.id {
+		return siteLangs
+	}
+	return siteLangs[:1]
+}
+
+// in = alamat halaman ini untuk pembaca satu bahasa: alamat biasa bila halamannya tidak ada dalam bahasa itu.
 func (p sitePage) in(lang string) string {
-	if lang == "id" {
+	if lang == "id" && p.id {
 		return "/id" + p.path
 	}
 	return p.path
@@ -124,9 +135,11 @@ func siteHTML(src []byte, p sitePage, lang, site string, en map[string]string) (
 		t := z.Token()
 		switch kind {
 		case html.TextToken:
-			if v := t.Data; quiet == "" && strings.TrimSpace(v) != "" && lang != "id" {
-				out.WriteString(escText.Replace(say(v)))
-				continue
+			if v := t.Data; quiet == "" && strings.TrimSpace(v) != "" {
+				if s := curly(say(v)); s != v {
+					out.WriteString(escText.Replace(s))
+					continue
+				}
 			}
 		case html.EndTagToken:
 			if quiet == t.Data {
@@ -148,6 +161,7 @@ func siteHTML(src []byte, p sitePage, lang, site string, en map[string]string) (
 			for i := range t.Attr {
 				a, v := &t.Attr[i], t.Attr[i].Val
 				switch {
+				case attr(t, "hreflang") != "": // tautan ke halaman yang sama dalam bahasa lain
 				case a.Key == "href" || a.Key == "src":
 					a.Val = siteLink(v, lang)
 				case quiet == "" && !own && slices.Contains(readAttrs, a.Key):
@@ -183,6 +197,27 @@ func siteHTML(src []byte, p sitePage, lang, site string, en map[string]string) (
 		}
 		out.Write(raw)
 	}
+}
+
+// Angka dan satuannya tidak terpisah di ujung baris.
+var unitSpace = regexp.MustCompile(`(\d) (Mbps|fps|MB|KB|GB)\b`)
+
+// curly memberi tanda petik dan apostrof bentuk cetaknya. Di sumber dan katalog keduanya lurus, karena kuncinya harus persis sama.
+func curly(s string) string {
+	r := []rune(unitSpace.ReplaceAllString(s, "$1\u00a0$2"))
+	for i, c := range r {
+		switch {
+		case c == '\'':
+			r[i] = '’'
+		case c != '"':
+		case i > 0 && !unicode.IsSpace(r[i-1]) && !strings.ContainsRune("([/", r[i-1]), // menutup kata di depannya
+			i == 0 && (len(r) == 1 || !unicode.IsLetter(r[1]) && !unicode.IsDigit(r[1])): // atau unsur di depannya
+			r[i] = '”'
+		default:
+			r[i] = '“'
+		}
+	}
+	return string(r)
 }
 
 var voidTag = map[string]bool{"area": true, "base": true, "br": true, "col": true, "embed": true, "hr": true, "img": true, "input": true, "link": true, "meta": true, "source": true, "track": true, "wbr": true}
@@ -242,10 +277,12 @@ func siteHead(p sitePage, lang, site, title, about string) string {
 		line(`<meta property="og:image:alt" content="%s">`, map[string]string{"en": "A Windows PC opened with FarGrip on a computer and on a phone", "id": "PC Windows dibuka dengan FarGrip di komputer dan di HP"}[lang])
 		line(`<meta name="twitter:card" content="summary_large_image">`)
 		line(`<link rel="canonical" href="%s">`, site+p.in(lang))
-		for _, l := range siteLangs {
-			line(`<link rel="alternate" hreflang="%s" href="%s">`, l, site+p.in(l))
+		if p.id {
+			for _, l := range siteLangs {
+				line(`<link rel="alternate" hreflang="%s" href="%s">`, l, site+p.in(l))
+			}
+			line(`<link rel="alternate" hreflang="x-default" href="%s">`, site+p.path)
 		}
-		line(`<link rel="alternate" hreflang="x-default" href="%s">`, site+p.path)
 		if p.path == "/" {
 			b.WriteString(`<script type="application/ld+json">` + siteFacts(p, lang, site, about) + "</script>\n")
 		}
@@ -258,8 +295,8 @@ func siteFacts(p sitePage, lang, site, about string) string {
 	type m = map[string]any
 	ref := func(id string) m { return m{"@id": site + "/#" + id} }
 	b, _ := json.Marshal(m{"@context": "https://schema.org", "@graph": []m{
-		{"@type": "WebSite", "@id": site + "/#website", "name": common.AppName, "url": site + "/", "inLanguage": siteLangs, "publisher": ref("org")},
-		{"@type": "Organization", "@id": site + "/#org", "name": common.AppName, "url": site + "/", "logo": site + "/icon-192.png", "sameAs": []string{common.SourceURL}},
+		{"@type": "WebSite", "@id": site + "/#website", "name": common.AppName, "url": site + "/", "inLanguage": "en", "publisher": ref("org")},
+		{"@type": "Organization", "@id": site + "/#org", "name": common.AppName, "url": site + "/", "logo": site + "/icon-192.png", "sameAs": []string{common.SourceURL, common.DiscordURL}},
 		{"@type": "SoftwareApplication", "@id": site + "/#app", "name": common.AppName, "url": site + p.in(lang), "description": about, "inLanguage": siteLangs,
 			"applicationCategory": "UtilitiesApplication", "operatingSystem": "Windows", "image": site + siteShot,
 			"downloadUrl": site + sitePage{path: "/download"}.in(lang), "license": "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -335,11 +372,13 @@ func (h *Hub) serveRobots() {
 		b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n" + `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">` + "\n")
 		for _, p := range sitePages {
 			same := ""
-			for _, l := range siteLangs {
-				same += fmt.Sprintf(`<xhtml:link rel="alternate" hreflang="%s" href="%s"/>`, l, html.EscapeString(h.Site+p.in(l)))
+			if p.id {
+				for _, l := range siteLangs {
+					same += fmt.Sprintf(`<xhtml:link rel="alternate" hreflang="%s" href="%s"/>`, l, html.EscapeString(h.Site+p.in(l)))
+				}
+				same += fmt.Sprintf(`<xhtml:link rel="alternate" hreflang="x-default" href="%s"/>`, html.EscapeString(h.Site+p.path))
 			}
-			same += fmt.Sprintf(`<xhtml:link rel="alternate" hreflang="x-default" href="%s"/>`, html.EscapeString(h.Site+p.path))
-			for _, l := range siteLangs {
+			for _, l := range p.langs() {
 				fmt.Fprintf(&b, "<url><loc>%s</loc>%s</url>\n", html.EscapeString(h.Site+p.in(l)), same)
 			}
 		}
@@ -353,6 +392,6 @@ func (h *Hub) serveRobots() {
 			title, about := siteParts(p)
 			s += "- [" + title + "](" + h.Site + p.path + "): " + about + "\n"
 		}
-		return s + "\n## Source\n\n- [GitHub](" + common.SourceURL + "): the Windows app, the Android app and the server\n"
+		return s + "\n## Source\n\n- [GitHub](" + common.SourceURL + "): the Windows app, the Android app and the server\n\n## Community\n\n- [Discord](" + common.DiscordURL + "): questions, ideas and news about new versions\n"
 	})
 }

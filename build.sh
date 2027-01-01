@@ -31,6 +31,7 @@
 # Kamera virtual OBS (DLL-nya saja, ±0,8 MB) dari zip resmi OBS Studio versi patokan (obsCamVersion di camsetup.go, ±235 MB) ikut di
 # dalam kedua exe Windows. BD_NO_CAMERA=1: tanpa itu.
 # Driver layar virtual (Virtual Display Driver, ±0,2 MB) dari rilis resminya (vddVersion di virtscreen.go) juga. BD_NO_VIRT=1: tanpa itu.
+# Perekam layar sendiri (perekam/) juga. BD_NO_PEREKAM=1: tanpa itu, layarnya direkam ffmpeg.
 # BD_PREPARE_ONLY=1: hanya siapkan ffmpeg.exe (dist/ffmpeg), kamera virtualnya (internal/lend/kameraembed), dan layar virtualnya (internal/privacy/layarembed), untuk
 # tes di Windows.
 set -euo pipefail
@@ -141,8 +142,30 @@ Licence: MIT, see MttVDD-LICENSE.txt
 TXT
   VIRT=1
 fi
+
+# Perekam layar (perekam/): program kecil dari kode sendiri dan pustaka ffmpeg. Dibangun di mesin yang punya mingw-w64, nasm, dan make; di
+# mesin lain cukup salin perekam.exe dan perekam.exe.sumber dari sana ke folder $cache di bawah. Yang dibangun dari kode lain ditolak.
+REKAM=""
+REKAMDIR=internal/media/perekamembed
+rm -rf "$REKAMDIR"
+if [[ -z "${BD_NO_PEREKAM:-}" ]]; then
+  cache="${XDG_CACHE_HOME:-$HOME/.cache}/fargrip/perekam"
+  sumber=$(perekam/bangun.sh sumber)
+  if [[ "$(cat "$cache/perekam.exe.sumber" 2>/dev/null)" != "$sumber" ]]; then
+    if ! command -v "${AWALAN:-x86_64-w64-mingw32-}g++" >/dev/null 2>&1; then
+      echo "Perekam layar untuk kode ini belum ada di $cache. Bangun dengan perekam/bangun.sh di mesin yang punya mingw-w64 (atau BD_NO_PEREKAM=1)" >&2
+      exit 1
+    fi
+    perekam/bangun.sh "$cache"
+  fi
+  mkdir -p "$REKAMDIR"
+  gzip -9 -n -c "$cache/perekam.exe" > "$REKAMDIR/perekam.exe.gz"
+  sha256sum "$cache/perekam.exe" | cut -d' ' -f1 > "$REKAMDIR/perekam.exe.sha256"
+  REKAM=1
+fi
 EMBED="${CAM:+kameraembed}"
 EMBED+="${VIRT:+${EMBED:+,}layarembed}"
+EMBED+="${REKAM:+${EMBED:+,}perekamembed}"
 
 mkdir -p dist
 rm -f dist/FarGrip-Setup-*.exe dist/FarGrip-portable.exe

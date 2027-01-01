@@ -35,4 +35,7 @@
   if (mq.addEventListener) mq.addEventListener('change', apply); else if (mq.addListener) mq.addListener(apply);
   window.addEventListener('storage', (e) => { if (e.key === KEY || e.key === null) apply(); });
   apply();
+  // Jendela sesi aplikasi Windows (?s=, app.js): sejak lukisan pertama tertulis "Menyambungkan…" (style.css), bukan halaman kosong atau halaman
+  // lain selama skripnya dimuat
+  if (window.chrome && window.chrome.webview && new URLSearchParams(location.search).get('s')) document.documentElement.classList.add('sesi');
 })();

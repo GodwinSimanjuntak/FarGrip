@@ -24,7 +24,7 @@ const exists = (name) => fs.existsSync(path.join(WEB, name));
 
 // skrip halaman -> katalognya. bangun.* (halaman /bangun) ikut diperiksa begitu ada.
 const SCOPES = { shell: ['shell.js'], app: ['app.js', 'clip.js'], misc: ['term.js', 'feedback.js', 'webhub.js', 'mickam.js', 'touch.js', 'droid.js'], bangun: ['bangun.js'], google: ['google.js'], situs: ['situs.js', 'unduh.js'] };
-const NO_TEXT = ['theme.js', 'i18n.js', 'i18n-dom.js', 'pake.js', 'acctauth.js', 'qr.js', 'mickam-suara.js', 'pemandangan-data.js', 'pemandangan.js', 'overlay.js', 'sambut.js']; // skrip halaman tanpa teks antarmuka
+const NO_TEXT = ['theme.js', 'i18n.js', 'i18n-dom.js', 'pake.js', 'acctauth.js', 'qr.js', 'mickam-suara.js', 'pemandangan-data.js', 'pemandangan.js', 'overlay.js', 'sambut.js', 'kilat.js']; // skrip halaman tanpa teks antarmuka
 const CATALOGS = ['html', 'shell', 'app', 'misc', 'bangun', 'google', 'situs', 'host'];
 const PAGE_CAT = { 'index.html': 'html', 'bangun.html': 'bangun', 'google.html': 'google', 'situs.html': 'situs', 'unduh.html': 'situs', 'keamanan.html': 'situs', 'bantuan.html': 'situs', 'lisensi.html': 'situs', 'privasi.html': 'situs', 'syarat.html': 'situs' }; // halaman -> katalog teks tetapnya
 const PAGES = Object.keys(PAGE_CAT);
@@ -206,7 +206,7 @@ const cssTexts = (src) => [...src.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^
 // content: "teks" di CSS yang belum punya pasangan :lang(en)
 function cssWithoutEnglish(file, src) {
   const rules = cssTexts(src);
-  const en = new Set(rules.filter((r) => r.sel.includes(':lang(en)')).map((r) => r.sel.replace(/^(html)?:lang\(en\) /, '')));
+  const en = new Set(rules.flatMap((r) => r.sel.split(/,\s*/)).filter((s) => s.includes(':lang(en)')).map((s) => s.replace(/^(html)?:lang\(en\) /, '').replace(':lang(en)', '')));
   return rules.filter((r) => !r.sel.includes(':lang(') && !en.has(r.sel)).map((r) => 'web/' + file + ': ' + r.sel + ' menampilkan "' + r.text + '" tanpa aturan :lang(en)');
 }
 
@@ -561,9 +561,9 @@ function main() {
     assert.ok(!x.cls.size && x.w.bdLang.lang === 'id');
   });
   // Halaman umum hub datang sudah jadi dalam bahasa alamatnya (halaman.go): isinya tidak pernah disentuh, dan tidak pernah ditahan
-  test('halaman umum hub: bahasanya menurut alamatnya, dan pilihan hanya memindahkan pembaca Indonesia', () => {
+  test('halaman umum hub: bahasanya menurut alamatnya, apa pun pilihannya', () => {
     const page = (isi, more) => load({ data: { katalog: 'situs', isi }, catalogs: { situs: { Unduh: 'Download' } }, pathname: '/download', ...more });
-    for (const o of [{}, { stored: 'en' }, { stored: 'fr' }, { blocked: true }, { hint: 'id' }]) {
+    for (const o of [{}, { stored: 'en' }, { stored: 'id' }, { stored: 'fr' }, { blocked: true }, { hint: 'id' }]) {
       const x = page('en', o), tag = JSON.stringify(o);
       assert.deepStrictEqual(x.names, ['situs'], tag);
       assert.ok(x.w.bdLang.lang === 'en' && x.w.bdLang.locale === 'en-GB' && x.w.tr('Unduh') === 'Download' && !x.scans.length && !x.cls.size && !x.moved.length, tag);
@@ -572,12 +572,6 @@ function main() {
       const x = page('id', { ...o, pathname: '/id/download' }), tag = JSON.stringify(o);
       assert.ok(x.w.bdLang.lang === 'id' && x.w.tr('Unduh') === 'Unduh' && !x.names.length && !x.scans.length && !x.cls.size && !x.moved.length, tag);
     }
-    // ke alamat Indonesianya, dan halaman Inggrisnya tidak sempat tampil; bila perpindahannya gagal, halaman itu tampil juga
-    const go = page('en', { stored: 'id' });
-    assert.deepStrictEqual([go.moved, go.names, go.cls.has('i18n-wait'), go.timers.length], [['/id/download?a=1#b'], [], true, 1]);
-    go.timers[0][1]();
-    assert.ok(!go.cls.size);
-    assert.deepStrictEqual(page('en', { stored: 'id', pathname: '/' }).moved, ['/id/?a=1#b']);
     // katalog yang tidak sampai: isinya tetap Inggris. Yang tidak pernah dijawab: dimuat ulang sekali, lalu tanpa katalog
     const none = page('en', { catalogs: { situs: null } });
     assert.ok(none.w.bdLang.lang === 'en' && !none.cls.size && none.w.tr('Unduh') === 'Unduh');

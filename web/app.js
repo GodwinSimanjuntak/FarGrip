@@ -284,6 +284,7 @@ async function startSessionWindow() {
   document.body.classList.remove('dash');
   $('#session').hidden = false;
   $('#waiting').hidden = false; $('#waiting').textContent = tr('Menyambungkan…');
+  document.documentElement.classList.remove('sesi'); // yang sama sudah tampil sejak lukisan pertama (theme.js)
   post({ cmd: 'theme', on: true }); post({ cmd: 'caption', on: true });
   await loadLocal();
   let t = null;
@@ -697,6 +698,8 @@ async function onOffer(sdp, relay) {
       try { if ('jitterBufferTarget' in e.receiver) e.receiver.jitterBufferTarget = 0; } catch { /* */ }
       video.srcObject = new MediaStream([e.track]);
       video.play().catch(() => {});
+      S.videoRx = e.receiver;
+      Kilat.open(e.track);
     } else {
       S.audioRx = e.receiver;
       audioBuffer();
@@ -951,6 +954,7 @@ function sessionDiag() {
   if (!S.term && q.fps.length) {
     Object.assign(ev, { rtt: Math.round(median(q.rtt)), fps: Math.round(mean(q.fps)), kbps: Math.round(mean(q.kbps)), res: q.res,
       enc: (S.info && S.info.encoder) || '' });
+    if (q.lag.length) Object.assign(ev, { lag: Math.round(mean(q.lag)), fast: Kilat.on });
   }
   diagEvent(ev);
 }
@@ -967,6 +971,7 @@ function cleanup(again) {
   S.seq++;
   clearInterval(S.pulseTimer); S.pulse = null; knockStop();
   if (S.connected) { sessionDiag(); if (again) holdPicture(); }
+  Kilat.close();
   if (!again) { dropPicture(); $('#waiting').classList.remove('over'); }
   S.q = null;
   S.wall = null;
@@ -988,7 +993,7 @@ function cleanup(again) {
   sayBye(again);
   if (S.pc) { const pc = S.pc; setTimeout(() => { try { pc.close(); } catch { /* */ } }, 150); }
   if (S.ws) { const w = S.ws; S.ws = null; try { w.close(); } catch { /* */ } }
-  S.pc = null; S.ch = {}; S.connected = false; S.game = false; S.last = null; S.net = null; S.src = null; S.slowFor = 0; S.audioRx = null; S.lastA = null; S.lossAvg = 0;
+  S.pc = null; S.ch = {}; S.connected = false; S.game = false; S.last = null; S.net = null; S.src = null; S.slowFor = 0; S.audioRx = null; S.videoRx = null; S.lastA = null; S.lossAvg = 0;
   S.secure = false; S.clipInit = false;
   clearTimeout(S.privT); S.privBusy = '';
   if (!again) privForget();
@@ -1027,7 +1032,7 @@ function onConnected() {
   S.connected = true; S.discAt = S.aliveAt = 0;
   S.wayUp = S.cable; S.cable = null;
   // ringkasan kualitas sesi untuk data diagnostik (dikirim saat sesi selesai, bila diizinkan)
-  S.q = { t0: Date.now(), rtt: [], fps: [], kbps: [], via: '', res: '' };
+  S.q = { t0: Date.now(), rtt: [], fps: [], kbps: [], lag: [], via: '', res: '' };
   if (S.term) return termConnected();
   if (S.reconnecting) { S.reconnecting = false; S.rc = 0; } else { pcWindow(); webKeys(); }
   $('#home').hidden = true;
@@ -1229,6 +1234,7 @@ function onCtrl(m) {
     case 'bye': return hostBye(m.reason);
     case 'wall': return onWall(m);
     case 'mickam': return bdLend.msg(m);
+    case 'jam': return Kilat.jam(m);
     case 'deaf': if (S.pulse) { S.pulse.deaf = !!m.on; pulse(); } return; // tidak satu pun yang dikirim dari sini sampai ke PC itu
     case 'privacy': return onPrivacy(m);
     case 'privmon': return onPrivMon(m);
@@ -1292,6 +1298,7 @@ function onCtrl(m) {
         path: pathOf(m.path, m.via), via: typeof m.via === 'string' ? m.via.slice(0, 60) : '',
         shut: typeof m.shut === 'string' ? m.shut.slice(0, 60) : '', smooth: !!m.smooth, up };
       audioBuffer();
+      Kilat.path();
       bdLend.path();
       if (m.kbps < m.max && !m.smooth && !up && !S.netWarned) { // Mulus memang mulai rendah lalu naik: bukan tanda jaringan padat
         S.netWarned = true;
@@ -1469,8 +1476,9 @@ function closeMenus() { document.querySelectorAll('.drop.show').forEach((d) => d
 
 // Browser menyerahkan mousemove sekali per gambar layar ini, jadi di layar 60 Hz gerakannya baru dikirim ±8 ms kemudian. pointerrawupdate
 // datang saat itu juga, tetapi hanya di halaman aman (aplikasi dan https); sesudah yang pertama, mousemove tidak dipakai lagi. Mouse
-// game melapor sampai 8000 kali per detik: dikirim paling sering tiap RAW_GAP, dan yang terakhir selalu menyusul.
-const RAW_GAP = 4; // ms
+// game melapor sampai 8000 kali per detik: dikirim paling sering tiap rawGap, dan yang terakhir selalu menyusul. Di jalur dekat 1000 kali per
+// detik, secepat mouse game yang biasa; lewat internet lebih jarang, karena tiap gerakan satu paket.
+const rawGap = () => (S.net && S.net.near ? 1 : 4); // ms
 const raw = { on: false, at: 0, timer: 0, wait: null };
 function rawSend() {
   const e = raw.wait;
@@ -1484,7 +1492,7 @@ stage.addEventListener('pointerrawupdate', (e) => {
   raw.on = true;
   const w = raw.wait || { movementX: 0, movementY: 0 };
   raw.wait = { clientX: e.clientX, clientY: e.clientY, movementX: w.movementX + e.movementX, movementY: w.movementY + e.movementY };
-  const left = raw.at + RAW_GAP - performance.now();
+  const left = raw.at + rawGap() - performance.now();
   if (left <= 0) rawSend(); else if (!raw.timer) raw.timer = setTimeout(rawSend, left);
 });
 stage.addEventListener('mousemove', (e) => { if (!raw.on) mouseMoved(e); });
@@ -2398,6 +2406,14 @@ function renderQuality() {
     });
   });
   noteFps();
+  noteHz();
+}
+
+// Layar PC itu tidak pernah menggambar lebih sering dari monitornya, jadi FPS di atasnya tidak menambah gambar baru.
+function noteHz() {
+  const m = (S.info && S.info.monitors || [])[S.settings ? S.settings.monitor : 0], hz = m && m.Hz, pick = +$('#qFps').value;
+  $('#qcHz').hidden = !(hz > 0 && pick > hz + 1);
+  if (!$('#qcHz').hidden) $('#qcHz').textContent = tr('Layar PC itu {hz} Hz, jadi paling banyak {hz} gambar baru per detik.', { hz });
 }
 
 // Alasan FPS yang berjalan di bawah pilihan ("why" di pesan "src"); host lama tidak mengirimnya. secure dan agent: layarnya
@@ -2588,10 +2604,11 @@ function tooSlow(got, shown, drop, lossy) {
 
 // Sesinya memutar lewat VPN yang membawa semua lalu lintas, di PC itu atau di sini, dan jalan langsungnya tidak terbuka. Hanya orangnya yang
 // bisa membukanya, jadi ia diberi tahu, sekali per sesi, sesudah beberapa detik berturut-turut terbukti jauh. "shut" datang dari PC itu
-// (vpnGate.shutBy): VPN kantor yang hanya membawa jaringan kantornya tidak disebut.
+// (vpnGate.shutBy): VPN kantor yang hanya membawa jaringan kantornya tidak disebut. Tailscale pun memutar bila PC itu memakai VPN lain:
+// paketnya ikut keluar lewat server VPN itu.
 const VPN_FAR = 100, VPN_FOR = 5; // ms, detik
 function vpnNote(path, rtt) {
-  const there = path === PATHS.vpn && S.net && S.net.shut, here = !there && path !== 'LAN' && S.wayShut;
+  const there = S.net && S.net.shut && (path === PATHS.vpn || (PRIVATE_NETS.includes(path) && S.net.shut !== path)) ? S.net.shut : '', here = !there && path !== 'LAN' && S.wayShut;
   S.vpnFar = (there || here) && rtt != null && rtt >= VPN_FAR ? (S.vpnFar || 0) + 1 : 0;
   if (S.vpnFar < VPN_FOR || S.vpnSaid) return;
   S.vpnSaid = true;
@@ -2645,26 +2662,30 @@ async function updateStats() {
       (codec && /red/i.test(codec.mimeType || '') ? '  RED' : '');
   }
 
+  const lag = Kilat.second(dFrames);
   const rtt = pair && pair.currentRoundTripTime != null ? Math.round(pair.currentRoundTripTime * 1000) : null;
   const path = pathLabel(r, pair, rtt);
   vpnNote(path, rtt);
   if (S.q) {
     const q = S.q;
-    if (q.fps.length >= 7200) { q.rtt.shift(); q.fps.shift(); q.kbps.shift(); } // 2 jam terakhir
+    if (q.fps.length >= 7200) { q.rtt.shift(); q.fps.shift(); q.kbps.shift(); }
+    if (q.lag.length >= 7200) q.lag.shift(); // 2 jam terakhir
     if (rtt != null) q.rtt.push(rtt);
     q.fps.push(v.framesPerSecond || 0);
     q.kbps.push(Math.max(0, mbps * 1000));
+    if (lag) q.lag.push(lag.avg);
     q.via = path === 'Relay' ? 'relay' : path;
     q.res = (v.frameWidth || '?') + '×' + (v.frameHeight || '?');
   }
   const badge = $('#badge');
-  badge.textContent = `${path} · ${rtt == null ? '?' : rtt} ms`;
+  badge.textContent = rtt == null ? path.replace('?', '…') : `${path} · ${rtt} ms`; // jedanya menyusul begitu terukur
   badge.className = 'badge ' + (rtt == null ? '' : rtt < 40 ? 'good' : rtt < 100 ? 'mid' : 'bad');
   if (!$('#stats').hidden) {
     $('#stats').textContent = [
       `${v.frameWidth || '?'}×${v.frameHeight || '?'}  ${Math.round(v.framesPerSecond || 0)} fps`,
       statLine(tr('bitrate'), `${mbps.toFixed(1)} Mbps`),
       statLine(tr('jalur'), `${pathText(path)}  rtt ${rtt == null ? '?' : rtt} ms`),
+      lag ? statLine(tr('jeda'), tr('{n} ms  (di PC itu {there}, sampai tampil {rest})  terlama {worst}', { n: lag.avg.toFixed(0), there: lag.there.toFixed(0), rest: Math.max(0, lag.avg - lag.there).toFixed(0), worst: lag.worst.toFixed(0) })) : '',
       statLine(tr('decode'), `${decMs.toFixed(1)} ms  (${v.decoderImplementation || '?'})`),
       statLine(tr('buffer'), `${jbMs.toFixed(0)} ms`),
       statLine(tr('hilang'), tr('{n} paket  drop {drop} frame', { n: v.packetsLost || 0, drop: v.framesDropped || 0 })),

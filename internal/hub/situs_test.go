@@ -48,7 +48,10 @@ func TestSitePages(t *testing.T) {
 		if p == "/download" {
 			mark = `src="/unduh.js"`
 		}
-		pages[p], pages["/id"+p] = look{mark, adminCSP, en}, look{mark, adminCSP, id}
+		pages[p] = look{mark, adminCSP, en}
+		if p == "/privacy" || p == "/terms" {
+			pages["/id"+p] = look{mark, adminCSP, id}
+		}
 	}
 	for path, p := range pages {
 		code, hdr, body := get(hub, path)
@@ -68,8 +71,8 @@ func TestSitePages(t *testing.T) {
 			if strings.HasPrefix(m[1], "/dl/") {
 				continue
 			}
-			if m[1] == "/source" { // ke GitHub
-				if code, hdr, _ := get(hub, m[1]); code != http.StatusFound || hdr.Get("Location") != common.SourceURL {
+			if to := map[string]string{"/source": common.SourceURL, "/discord": common.DiscordURL}[m[1]]; to != "" { // ke GitHub dan Discord
+				if code, hdr, _ := get(hub, m[1]); code != http.StatusFound || hdr.Get("Location") != to {
 					t.Errorf("%s: %d ke %q", m[1], code, hdr.Get("Location"))
 				}
 				continue
@@ -78,6 +81,18 @@ func TestSitePages(t *testing.T) {
 				t.Errorf("%s menautkan %s: %d", path, m[1], code)
 			}
 		}
+		// juga gambar per lebar layar dan filmnya, yang alamatnya harus berlaku dari /id/
+		for _, m := range regexp.MustCompile(`\s(?:srcset|data-film)="([^"]*)"`).FindAllStringSubmatch(body, -1) {
+			for _, one := range strings.Split(m[1], ",") {
+				file, _, _ := strings.Cut(strings.TrimSpace(one), " ")
+				if code, _, _ := get(hub, file); code != 200 || !strings.HasPrefix(file, "/") {
+					t.Errorf("%s memakai %q: %d", path, file, code)
+				}
+			}
+		}
+		if p.csp == adminCSP && strings.Contains(body, `href="/bangun`) { // menyalakan PC hanya lewat akun, atau HP yang dipasangkan
+			t.Errorf("%s menautkan /bangun", path)
+		}
 		if p.csp == adminCSP && regexp.MustCompile(`<style|\sstyle=|\son\w+=|<script>`).MatchString(body) {
 			t.Errorf("%s memuat gaya atau skrip di dalam halaman, yang ditolak CSP-nya", path)
 		}
@@ -85,6 +100,23 @@ func TestSitePages(t *testing.T) {
 	for file, want := range pageAddr {
 		if code, hdr, _ := get(hub, file); code != http.StatusFound || hdr.Get("Location") != want {
 			t.Errorf("%s: %d ke %q, seharusnya ke %s", file, code, hdr.Get("Location"), want)
+		}
+	}
+
+	// berkas yang sudah dimiliki browser tidak dikirim lagi, dan film di halaman depan bisa diambil sebagian (Safari memintanya begitu)
+	for _, c := range []struct {
+		key, val string
+		code     int
+	}{{"If-None-Match", `"` + webBuild() + `"`, http.StatusNotModified}, {"If-None-Match", `"lain"`, http.StatusOK}, {"Range", "bytes=0-1", http.StatusPartialContent}} {
+		req, _ := http.NewRequest("GET", hub.URL+"/situs/session.mp4", nil)
+		req.Header.Set(c.key, c.val)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != c.code || (c.code != http.StatusNotModified && resp.Header.Get("Content-Type") != "video/mp4") {
+			t.Errorf("%s %s: %d %v, seharusnya %d", c.key, c.val, resp.StatusCode, resp.Header, c.code)
 		}
 	}
 

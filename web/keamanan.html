@@ -15,19 +15,26 @@
 <link rel="stylesheet" href="situs.css">
 </head>
 <body>
-<a class="lewati" href="#isi">Lewati ke isi</a>
-<header class="atas"><div class="wadah">
-  <a class="merek" href="/" translate="no"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%231D5BD8'/%3E%3Cg fill='none' stroke='%23fff' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M44.6 18.9A18.5 18.5 0 1 0 30.85 50.5' stroke-width='7.5'/%3E%3Cpath d='M30.5 22.5l23 9-10 4-4 10z' fill='%23fff' stroke-width='2.6'/%3E%3C/g%3E%3C/svg%3E" alt="" width="28" height="28">FarGrip</a>
-  <nav class="menu" aria-label="Utama"><a href="/download">Unduh</a><a href="/security" aria-current="page">Keamanan</a><a href="/help">Bantuan</a><a href="/bangun">Nyalakan PC</a></nav>
-  <div class="bahasa" role="group" translate="no" aria-label="Bahasa / Language"><button type="button" data-lang="en" lang="en" title="English">EN</button><button type="button" data-lang="id" lang="id" title="Bahasa Indonesia">ID</button></div>
-  <a class="tbl kecil" href="/login" data-masuk>Masuk</a>
-</div></header>
+<a class="skip" href="#main">Lewati ke isi</a>
+<header class="top">
+  <div class="container top__row">
+    <a class="brand" href="/" translate="no"><img src="/situs/logo.svg" alt="" width="28" height="28">FarGrip</a>
+    <nav class="top__nav" aria-label="Utama">
+      <a href="/download">Unduh</a><a href="/security" aria-current="page">Keamanan</a><a href="/help">Bantuan</a><a href="/discord" translate="no">Discord</a><a href="/source">Kode sumber</a>
+    </nav>
+    <button class="mode" type="button" data-mode aria-label="Tampilan gelap"><svg class="mode__sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3 7 7M17 17l1.7 1.7M5.3 18.7 7 17M17 7l1.7-1.7"/></svg><svg class="mode__moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8.3 8.3 0 0 1 9.8 4a8.3 8.3 0 1 0 10.2 10.2Z"/></svg></button>
+    <a class="btn btn--quiet btn--small" href="/login" data-signin>Masuk</a>
+    <details class="top__menu"><summary class="btn btn--quiet btn--small">Menu</summary>
+      <nav aria-label="Menu"><a href="/download">Unduh</a><a href="/security" aria-current="page">Keamanan</a><a href="/help">Bantuan</a><a href="/discord" translate="no">Discord</a><a href="/source">Kode sumber</a><button class="mode" type="button" data-mode><svg class="mode__sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3 7 7M17 17l1.7 1.7M5.3 18.7 7 17M17 7l1.7-1.7"/></svg><svg class="mode__moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8.3 8.3 0 0 1 9.8 4a8.3 8.3 0 1 0 10.2 10.2Z"/></svg><span>Tampilan gelap</span></button></nav>
+    </details>
+  </div>
+</header>
 
-<main id="isi">
-<div class="isi wadah">
-  <h1>Keamanan</h1>
-  <p class="pengantar">Yang dilindungi, yang dilihat server, dan batas yang perlu kamu tahu.</p>
-  <div class="pokok">
+<main id="main">
+<div class="page container">
+  <header class="page__head"><h1>Keamanan</h1>
+  <p class="lead">Yang dilindungi, yang dilihat server, dan batas yang perlu kamu tahu.</p></header>
+  <div class="topics">
     <section><h2>Password PC tidak pernah dikirim</h2><div><p>Saat menyambung, kedua sisi saling membuktikan tahu password yang sama tanpa mengirimkannya (SPAKE2). Server hanya meneruskan pesannya, dan tidak bisa menebak password PC dari yang lewat.</p></div></section>
     <section><h2>Isi sesi terenkripsi dari ujung ke ujung</h2><div><p>Gambar, suara, ketikan, dan file mengalir langsung antara dua perangkat bila bisa. Kalau jaringannya tidak mengizinkan, server meneruskan paketnya, tetap dalam keadaan terenkripsi.</p><p>Sidik jari enkripsinya ikut terikat pada pembuktian password tadi, jadi server tidak bisa menyusup di tengah.</p></div></section>
     <section><h2>Password akun</h2><div><p>Password akun juga tidak dikirim; server menerima nilai turunannya. Dari nilai itu pengelola server secara teori bisa mencoba menebak password yang lemah. Pakai password akun yang panjang dan tidak dipakai di tempat lain.</p></div></section>
@@ -36,16 +43,18 @@
     <section><h2>Mengeluarkan perangkat</h2><div><p>PC yang dihapus dari akun masih memegang kunci akunmu sampai password akun diganti. Kalau sebuah PC hilang, dijual, atau dipakai orang lain, ganti password akun saat itu juga.</p></div></section>
     <section><h2>Menerima tanpa password</h2><div><p>Kalau PC disetel cukup disetujui di tempat, tidak ada password yang dibuktikan, jadi perlindungan dari server di tengah tidak berlaku. Pakai password untuk PC yang penting.</p></div></section>
     <section><h2>Yang disimpan server</h2><div><p>Email akun, nilai turunan password, nomor akun Google bila kamu memakainya untuk masuk, daftar PC di akunmu dengan nama dan kapan terakhir tersambung, wallpaper kecil tiap PC, dan data untuk menyalakan PC bila kamu mengaktifkannya. Laporan bug dan data diagnostik hanya ada di sana kalau kamu mengirim atau mengizinkannya.</p><p>Isi sesi dan password PC tidak pernah disimpan.</p></div></section>
-    <section><h2>Update</h2><div><p>Aplikasi yang dipasang dari installer hanya menerima update yang bertanda tangan kunci rilis. Installernya sendiri belum ditandatangani untuk Windows, jadi unduh hanya dari situs ini.</p><p><a href="/download">Buka halaman unduhan</a></p></div></section>
+    <section><h2>Soal update</h2><div><p>Aplikasi yang dipasang dari installer hanya menerima update yang bertanda tangan kunci rilis. Installernya sendiri belum ditandatangani untuk Windows, jadi unduh hanya dari situs ini.</p><p><a href="/download">Buka halaman unduhan</a></p></div></section>
   </div>
 </div>
 </main>
 
-<footer class="kaki"><div class="wadah">
-  <a class="merek" href="/" translate="no"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%231D5BD8'/%3E%3Cg fill='none' stroke='%23fff' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M44.6 18.9A18.5 18.5 0 1 0 30.85 50.5' stroke-width='7.5'/%3E%3Cpath d='M30.5 22.5l23 9-10 4-4 10z' fill='%23fff' stroke-width='2.6'/%3E%3C/g%3E%3C/svg%3E" alt="" width="28" height="28">FarGrip</a>
-  <nav aria-label="Halaman lain"><a href="/download">Unduh</a><a href="/login">Masuk</a><a href="/bangun">Nyalakan PC</a><a href="/security">Keamanan</a><a href="/help">Bantuan</a><a href="/license">Sumber terbuka</a><a href="/privacy">Privasi</a><a href="/terms">Syarat</a></nav>
-</div></footer>
-
+<footer class="foot">
+  <div class="container">
+    <p class="foot__mark" translate="no">FarGrip</p>
+    <nav class="foot__nav" aria-label="Halaman lain"><a href="/download">Unduh</a><a href="/login">Masuk</a><a href="/security">Keamanan</a><a href="/help">Bantuan</a><a href="/discord" translate="no">Discord</a><a href="/license">Sumber terbuka</a><a href="/privacy">Privasi</a><a href="/terms">Syarat</a><a href="mailto:support@fargrip.com" translate="no">support@fargrip.com</a></nav>
+    <p class="foot__legal">Hak cipta © 2026 Godwin Nathaniel Simanjuntak (Preman Hosting). Berlisensi GPL-3.0.</p>
+  </div>
+</footer>
 <script src="i18n-dom.js"></script>
 <script src="situs.js"></script>
 </body>

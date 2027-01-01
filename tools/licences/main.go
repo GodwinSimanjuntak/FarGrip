@@ -81,12 +81,22 @@ func susun() ([]byte, error) {
 		{"ffmpeg " + ffmpeg, "GNU GPL 3", "The unmodified \"essentials\" build by gyan.dev. FarGrip runs it as a separate program.\n" +
 			"Build, and the list of libraries in it: https://github.com/GyanD/codexffmpeg/releases/tag/" + ffmpeg + "\n" +
 			"Source code: https://github.com/FFmpeg/FFmpeg/tree/n" + ffmpeg, nil, baca("lisensi/GPL-3.0.txt")},
+		{"FarGrip screen recorder", "GNU GPL 3", "perekam.exe, built from the folder perekam in FarGrip's source code. It contains:\n" +
+			"ffmpeg " + isi("perekam/bangun.sh", `FFMPEG=(\S+)`) + " (libavcodec, libavfilter, libswscale, libavutil), GNU GPL 3, with the change in perekam/ddagrab.patch: https://ffmpeg.org\n" +
+			"x264, GNU GPL 2 or any later version, commit " + isi("perekam/bangun.sh", `X264=(\S+)`) + ": https://code.videolan.org/videolan/x264\n" +
+			"The libraries below, up to nv-codec-headers. Exact versions and checksums: perekam/bangun.sh", nil, baca("lisensi/GPL-3.0.txt")},
+		{"Intel Video Processing Library " + isi("perekam/bangun.sh", `VPL=(\S+)`), "MIT", "Source code: https://github.com/intel/libvpl", nil, baca("lisensi/libvpl.txt")},
+		{"AMD AMF headers " + isi("perekam/bangun.sh", ` AMF=(\S+)`), "MIT", "Source code: https://github.com/GPUOpen-LibrariesAndSDKs/AMF", nil, baca("lisensi/AMF.txt")},
+		{"nv-codec-headers " + isi("perekam/bangun.sh", `NVH=(\S+)`), "MIT", "Source code: https://github.com/FFmpeg/nv-codec-headers", nil, baca("lisensi/nv-codec-headers.txt")},
 		{"OBS Virtual Camera " + obs, "GNU GPL 2", "Part of OBS Studio, unmodified: obs-virtualcam-module64.dll, obs-virtualcam-module32.dll and placeholder.png.\n" +
 			"Licensed under version 2 or any later version.\nSource code: https://github.com/obsproject/obs-studio/tree/" + obs, nil, baca("lisensi/GPL-2.0.txt")},
 		{"Virtual Display Driver " + vdd, "MIT", "Unmodified: MttVDD.inf, MttVDD.cat and MttVDD.dll.\n" +
 			"Source code: https://github.com/VirtualDrivers/Virtual-Display-Driver/tree/" + vdd, nil, baca("lisensi/MttVDD.txt")},
 		{"xterm.js", "MIT", "", nil, baca("web/vendor/xterm/LICENSE")},
 		{"Hanken Grotesk", "SIL OFL 1.1", "", nil, baca("web/hanken-OFL.txt")},
+		{"Big Buck Bunny", "CC BY 3.0", "Copyright (C) 2008 Blender Foundation, https://www.bigbuckbunny.org\n" +
+			"A short excerpt, cropped and scaled down, plays in the films on the FarGrip website (web/situs).", nil,
+			"Licensed under the Creative Commons Attribution 3.0 licence:\nhttps://creativecommons.org/licenses/by/3.0/legalcode\n"},
 	}
 	goroot, err := exec.Command("go", "env", "GOROOT").Output()
 	if err != nil {

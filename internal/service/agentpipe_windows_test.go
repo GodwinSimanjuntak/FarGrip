@@ -848,6 +848,54 @@ func TestAgentPipeOverlapped(t *testing.T) {
 	testkit.Within(t, "Close selagi baca menunggu", func() { f.Close(); <-read })
 }
 
+// Gambarnya tetap lewat selagi agen menunggu perintah untuk perekam di pipa yang sama. Sisi agennya sinkron: satu baca yang menunggu di sana
+// menahan semua tulisan.
+func TestAgentPipeOrders(t *testing.T) {
+	testPipe(t, testkit.PipePrefixForTest)
+	srv := os.NewFile(uintptr(testInstance(t)), "agen")
+	h, err := agent.OpenAgentPipe(install.AgentBusyWait)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl := os.NewFile(uintptr(h), "klien")
+	t.Cleanup(func() { srv.Close() })
+	t.Cleanup(func() { cl.Close() })
+	r, w := io.Pipe()
+	orders := make(chan string, 8)
+	go func() {
+		for sc := bufio.NewScanner(r); sc.Scan(); {
+			orders <- sc.Text()
+		}
+		close(orders)
+	}()
+	go agentOrders(bufio.NewReader(&orderPipe{f: srv, left: []byte("k\n")}), w)
+	next := func(want string) {
+		t.Helper()
+		testkit.Within(t, want, func() {
+			if got := <-orders; got != want {
+				t.Errorf("sampai ke perekam: %q, harusnya %q", got, want)
+			}
+		})
+	}
+	next("k") // sudah terbaca bersama AgentHello
+	time.Sleep(200 * time.Millisecond)
+	picture := make([]byte, 200<<10)
+	for i := 0; i < 3; i++ {
+		testkit.Within(t, "mengirim gambar selagi menunggu perintah", func() { srv.Write(picture) })
+		testkit.Within(t, "menerimanya", func() {
+			if _, err := io.ReadFull(cl, make([]byte, len(picture))); err != nil {
+				t.Error(err)
+			}
+		})
+		if _, err := cl.Write([]byte("b 8000 266\n")); err != nil {
+			t.Fatal(err)
+		}
+		next("b 8000 266")
+	}
+	cl.Close()
+	next("") // klien pergi: perekamnya ikut selesai
+}
+
 // Selagi agen memeriksa satu klien, belum ada instance yang menunggu: klien berikutnya menunggu sebentar, dan agennya
 // tetap terhitung menjawab. Yang tidak selesai-selesai memeriksa tidak.
 func TestAgentPipeBusy(t *testing.T) {

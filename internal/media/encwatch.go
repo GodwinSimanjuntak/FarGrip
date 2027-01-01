@@ -20,9 +20,11 @@ const (
 	// pertamanya ada 2 sampai 27 ms kemudian (diukur di Windows Server 2025). Versi yang tidak begitu tertutup oleh batas yang makin
 	// longgar (FirstPictureLimit) dan mulai ulang.
 	firstPictureMax = 8 * time.Second
-	// agentPictureMax: agen SYSTEM mencoba sampai tiga cara tangkap, masing-masing AgentTryMax (agentVideo).
+	// agentPictureMax: agen SYSTEM mencoba beberapa cara tangkap, masing-masing paling lama AgentTryMax (agentVideo). Yang gagal biasanya
+	// berhenti sendiri saat itu juga; yang macet paling banyak tiga.
 	agentPictureMax = 20 * time.Second
 	AgentTryMax     = 5 * time.Second
+	AgentRekamMax   = 3 * time.Second // perekam sendiri: programnya kecil, jadi yang belum mengirim apa pun selama ini macet
 	// stallAfter: sesudah gagal sebanyak ini berturut-turut pengontrol dikabari, ±25 detik sesudah yang pertama dimulai. Percobaannya
 	// jalan terus, jadi PC yang hanya lambat bisa sempat menampilkan pemberitahuan itu sebelum gambarnya datang.
 	stallAfter = 2
@@ -52,12 +54,23 @@ func AgentPicks(s network.VideoSettings, gdi bool) network.VideoSettings {
 	return s
 }
 
+// OwnPicks = AgentPicks bila agennya memakai perekam sendiri, yang sanggup lebih dari 60 fps.
+func OwnPicks(s network.VideoSettings) network.VideoSettings {
+	fps := clampInt(s.FPS, 10, 240)
+	s = AgentPicks(s, false)
+	s.FPS = fps
+	return s
+}
+
 // videoSource = dari mana gambar encoder yang sedang jalan: ffmpeg proses ini (gpu = tanpa penyaring layar diam, jadi tanpa
-// LongTail), atau agen SYSTEM (gdi = cara cadangannya).
-type videoSource struct{ Agent, Gdi, gpu bool }
+// LongTail), atau agen SYSTEM (gdi = cara cadangannya, own = perekam sendiri).
+type videoSource struct{ Agent, Gdi, own, gpu bool }
 
 // uses = semua yang ikut menentukan argumen ffmpeg di sumber itu, bila encoder diminta memakai s.
 func (v videoSource) uses(s network.VideoSettings) network.VideoSettings {
+	if v.Agent && v.own {
+		return OwnPicks(s)
+	}
 	if v.Agent {
 		return AgentPicks(s, v.Gdi)
 	}
@@ -71,7 +84,10 @@ func (v videoSource) uses(s network.VideoSettings) network.VideoSettings {
 // sebentar, jadi hanya bila ada argumen ffmpeg yang memang berubah. run dan want = hasil SharedSettings.
 func (v videoSource) stale(run, want network.VideoSettings) bool { return v.uses(run) != v.uses(want) }
 
-// cpuEncoder: gambarnya dikodekan CPU. Host SYSTEM selalu begitu, dengan nama encodernya sendiri (NewAgentMedia).
+// AgentSuffix di belakang nama encoder: gambarnya dari agen SYSTEM, yang memilih encodernya sendiri.
+const AgentSuffix = " (agen SYSTEM)"
+
+// cpuEncoder: gambarnya dikodekan CPU, juga di agen SYSTEM.
 func cpuEncoder(name string) bool { return strings.HasPrefix(name, "libx264") }
 
 // PickedKbps = batas bitrate sebuah sesi begitu pilihan di menu berganti dari was ke now; cur = batasnya sekarang. Yang sedang
@@ -209,7 +225,9 @@ func (l *screenLight) Get() (off bool, lit time.Time) {
 
 // AgentHead = baris JSON yang ditulis agen sebelum aliran FLV-nya, bila diminta (AgentHello.Head).
 type AgentHead struct {
-	GDI bool `json:"gdi"` // layar ditangkap dengan cara cadangan
+	GDI bool   `json:"gdi"`           // layar ditangkap dengan cara cadangan
+	Own bool   `json:"own,omitempty"` // alirannya dari perekam sendiri (rekam.go), dan perintah untuknya diterima lewat pipa yang sama
+	Enc string `json:"enc,omitempty"` // encoder yang dipakai
 }
 
 // readAgentHead mengambil baris itu dari br. Aliran tanpa baris itu (langsung FLV) tidak disentuh, dan ok = false.

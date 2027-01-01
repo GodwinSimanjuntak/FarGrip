@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"math"
 	"sync"
 	"time"
 
@@ -20,6 +21,8 @@ const (
 	paceSlow  = 0.8                    // di bawah sebagian ini dari yang diminta = lambat
 	paceFor   = 5                      // detik lambat (yang mengikuti mengurangi satu) sebelum fps diturunkan
 	paceOK    = time.Minute            // pilihan yang bertahan selama ini: jeda mencoba lagi mulai dari awal
+	workLeast = 10                     // gambar per detik dari perekam yang cukup untuk dinilai
+	workFull  = 0.8                    // perekam yang mengerjakan gambar selama bagian waktu ini tidak sempat menunggu yang berikutnya
 )
 
 // paceWaits = jeda sebelum pilihan pengguna dicoba lagi, sesudah gagal sekali, dua kali, dan seterusnya. Yang pertama pendek:
@@ -34,6 +37,9 @@ type grabCount struct {
 	seen bool
 	n    int
 	span time.Duration
+
+	jobs int           // perekam: gambar yang dikerjakan ...
+	busy time.Duration // ... dan lamanya
 }
 
 func (g *grabCount) add(now time.Duration) {
@@ -46,10 +52,25 @@ func (g *grabCount) add(now time.Duration) {
 	g.last, g.seen = now, true
 }
 
-// rate = frame per detik sejak terakhir dipanggil; 0 = tidak cukup terukur.
-func (g *grabCount) rate() (fps float64) {
+// work mencatat satu gambar dari perekam, yang dikerjakan selama d. Perekam hanya mengirim yang berubah, jadi banyaknya tidak bercerita
+// tentang PC ini; lamanya ya.
+func (g *grabCount) work(d time.Duration) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.jobs, g.busy = g.jobs+1, g.busy+max(0, d)
+}
+
+// rate = frame per detik sejak terakhir dipanggil, over yang lalu; 0 = tidak cukup terukur. Untuk perekam: yang sanggup dikerjakannya, dan tak
+// terhingga selagi ia sempat menunggu gambar berikutnya. Kartu grafis yang menganggur bekerja pelan, jadi lamanya saja tidak berarti lambat.
+func (g *grabCount) rate(over time.Duration) (fps float64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.jobs >= workLeast {
+		if fps = math.Inf(1); g.busy.Seconds() >= workFull*over.Seconds() {
+			fps = float64(g.jobs) / g.busy.Seconds()
+		}
+	}
+	g.jobs, g.busy = 0, 0
 	if g.span >= time.Second/2 {
 		fps = float64(g.n) / g.span.Seconds()
 	}
@@ -60,7 +81,7 @@ func (g *grabCount) rate() (fps float64) {
 // reset: encoder baru, jeda sebelumnya tidak dihitung.
 func (g *grabCount) reset() {
 	g.mu.Lock()
-	g.n, g.span, g.seen = 0, 0, false
+	g.n, g.span, g.seen, g.jobs, g.busy = 0, 0, false, 0, 0
 	g.mu.Unlock()
 }
 

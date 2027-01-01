@@ -639,6 +639,38 @@ type StreamCtl struct {
 	Flow atomic.Bool   // kirimannya diukur dan dijatah wire (mode Otomatis lewat internet, flowctl.go)
 	Wire *wire
 	Pace *pacer // meratakan paket satu gambar (sendpace.go); nil = tidak
+
+	stamp atomic.Pointer[FrameStamp]
+}
+
+// FrameStamp = cap waktu RTP sebuah gambar, dan kapan gambar itu tampil di layar PC ini (WireClock). Dari satu pasangan pengontrol bisa
+// menghitung berapa lama tiap gambar di jalan: cap waktu gambar lainnya berjarak sama dengan waktu tampilnya.
+type FrameStamp struct {
+	TS uint32
+	At time.Duration
+}
+
+// FrameAt = kapan gambar yang sedang ditulis ke para penonton tampil di layar PC ini (WireClock, ns); 0 = tidak diketahui.
+var FrameAt atomic.Int64
+
+// Stamp = gambar terakhir yang waktunya diketahui; nil = belum ada.
+func (s *StreamCtl) Stamp() *FrameStamp {
+	if s == nil {
+		return nil
+	}
+	return s.stamp.Load()
+}
+
+func (s *StreamCtl) mark(ts uint32) {
+	if s == nil {
+		return
+	}
+	at := time.Duration(FrameAt.Load())
+	if at == 0 {
+		s.stamp.Store(nil)
+	} else if p := s.stamp.Load(); p == nil || p.TS != ts {
+		s.stamp.Store(&FrameStamp{ts, at})
+	}
 }
 
 // DupOn: setiap paket dikirim dua kali (DupFactory). Aman dipanggil pada nil.
@@ -999,6 +1031,7 @@ func (x *rtpExt) BindLocalStream(info *interceptor.StreamInfo, w interceptor.RTP
 		var sc *StreamCtl
 		if x.f.Stream != nil {
 			sc = x.f.Stream(ssrc)
+			sc.mark(h.Timestamp)
 		}
 		if pd != 0 {
 			mn, mx := sc.Delay()

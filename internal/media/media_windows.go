@@ -2,15 +2,15 @@
 
 package media
 
-// Pipeline video: ffmpeg (ddagrab = DXGI Desktop Duplication) -> encoder GPU -> FLV di stdout.
-// FLV dipakai karena tiap frame punya panjang eksplisit, jadi frame bisa langsung dikirim
-// tanpa menunggu frame berikutnya (latensi minimum). Frame diubah ke Annex-B lalu dikirim
-// ke track WebRTC.
+// Pipeline video: perekam layar sendiri (rekam.go), atau bila tidak bisa ffmpeg (ddagrab = DXGI Desktop Duplication) -> encoder GPU ->
+// FLV di stdout. FLV dipakai karena tiap frame punya panjang eksplisit, jadi frame bisa langsung dikirim
+// tanpa menunggu frame berikutnya. Frame diubah ke Annex-B lalu dikirim ke track WebRTC.
 
 import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -36,7 +36,9 @@ import (
 
 type Media struct {
 	Ffmpeg      string
+	Rekam       string // perekam.exe; "" = ffmpeg saja
 	EncoderName string
+	OnEncoder   func() // encoder yang dipakai ternyata lain: pengontrolnya dikabari
 	Video       *webrtc.TrackLocalStaticSample
 
 	Mu        sync.Mutex
@@ -60,10 +62,19 @@ type Media struct {
 	StartedAt time.Time
 	revivedAt time.Time // Revive terakhir
 	lastWrite time.Time
+	lastAt    time.Duration // waktu gambar terakhir (PreciseNow): cap waktu RTP mengikutinya
+
+	recording bool      // yang sedang jalan perekam, bukan ffmpeg
+	ctl       *rekamCtl // perintah untuknya; nil = ffmpeg
+	rekamOff  time.Time // perekamnya baru saja gagal: ffmpeg yang dipakai sampai saat ini
+	tunedAt   time.Time // terakhir kali bitrate-nya diganti selagi jalan
+	noTune    bool      // encodernya ternyata menolaknya
 
 	grab    grabCount // frame yang ditangkap, untuk menilai apakah PC ini sanggup
-	thinned bool      // frame yang sama dibuang sebelum encoder (IdleFilter), jadi grab diisi dari stderr ffmpeg
-	heavy   bool      // pernah tidak sanggup karena bitrate-nya (tooHeavy)
+	lag     lagMeter
+	calm    chan struct{} // ditutup saat penonton terakhir pergi (network.CalmWiFi)
+	thinned bool          // frame yang sama dibuang sebelum encoder (IdleFilter), jadi grab diisi dari stderr ffmpeg
+	heavy   bool          // pernah tidak sanggup karena bitrate-nya (tooHeavy)
 	pace    paceCtl
 	paced   time.Time // terakhir kali dinilai
 
@@ -85,6 +96,7 @@ type Media struct {
 type pastEncoder struct {
 	gen   int64
 	cmd   *exec.Cmd
+	ctl   *rekamCtl
 	run   network.VideoSettings
 	moved time.Time
 }
@@ -140,6 +152,7 @@ func NewMedia(ffmpeg, encoder string) (*Media, error) {
 	}
 	m := &Media{
 		Ffmpeg: ffmpeg,
+		Rekam:  FindRekam(),
 		Video:  track,
 		Chosen: StartVideo(),
 	}
@@ -152,16 +165,35 @@ func NewMedia(ffmpeg, encoder string) (*Media, error) {
 	return m, nil
 }
 
-// pick menguji encoder satu per satu; yang pertama jalan dipakai.
+// pick menguji encoder satu per satu; yang pertama jalan dipakai. Encoder kartu grafis didahulukan, lewat perekam dulu; yang tidak bisa
+// lewat perekam memakai ffmpeg.
 func (m *Media) pick() (string, error) {
-	for _, e := range EncoderOrder {
-		t := time.Now()
-		if err := m.probe(e); err != nil {
-			log.Printf("encoder %s tidak tersedia: %v", e, err)
-			continue
+	gpu, cpu := EncoderOrder[:len(EncoderOrder)-1], EncoderOrder[len(EncoderOrder)-1:]
+	for _, names := range [][]string{gpu, cpu} {
+		for _, own := range []bool{true, false} {
+			if own && m.Rekam == "" {
+				continue
+			}
+			for _, e := range names {
+				t, by, err := time.Now(), "ffmpeg", error(nil)
+				if own {
+					by, err = "perekam", probeRekam(m.Rekam, e)
+				} else {
+					err = m.probe(e)
+				}
+				if err != nil {
+					log.Printf("encoder %s tidak tersedia lewat %s: %v", e, by, err)
+					continue
+				}
+				log.Printf("encoder dipilih: %s lewat %s (uji %v)", e, by, time.Since(t).Round(time.Millisecond))
+				if !own {
+					m.Mu.Lock()
+					m.Rekam = ""
+					m.Mu.Unlock()
+				}
+				return e, nil
+			}
 		}
-		log.Printf("encoder dipilih: %s (uji %v)", e, time.Since(t).Round(time.Millisecond))
-		return e, nil
 	}
 	return "", fmt.Errorf("tidak ada encoder video yang jalan")
 }
@@ -191,8 +223,8 @@ func (m *Media) Encoder() string {
 	return m.EncoderName
 }
 
-// NewAgentMedia = sumber video untuk host SYSTEM (akses tanpa pengawasan): selalu lewat agen SYSTEM
-// (DXGI + x264 pada desktop input aktif, termasuk layar login; GDI bila DXGI ditolak).
+// NewAgentMedia = sumber video untuk host SYSTEM (akses tanpa pengawasan): selalu lewat agen SYSTEM, di desktop input aktif, termasuk
+// layar login. Agennya memilih encodernya sendiri: kartu grafis lewat perekam, x264, dan GDI bila DXGI ditolak.
 func NewAgentMedia() (*Media, error) {
 	track, err := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{
 		MimeType: webrtc.MimeTypeH264, ClockRate: 90000, SDPFmtpLine: H264FmtpHigh,
@@ -200,7 +232,7 @@ func NewAgentMedia() (*Media, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Media{Video: track, EncoderName: "libx264 (agen SYSTEM)", SecureOn: true, AgentOnly: true,
+	return &Media{Video: track, EncoderName: "libx264" + AgentSuffix, SecureOn: true, AgentOnly: true,
 		Chosen: StartVideo()}, nil
 }
 
@@ -252,7 +284,7 @@ func (m *Media) Args(enc string, s network.VideoSettings, probe bool) []string {
 	// Tanpa keyframe berkala (GOP 5 menit): keyframe besar tiap beberapa detik membuat lonjakan data yang
 	// memicu paket hilang di jalur internet. Keyframe hanya dibuat saat perlu (penonton baru / pemulihan),
 	// dengan restart encoder.
-	gop := fmt.Sprint(s.FPS * 300)
+	gop := fmt.Sprint(min(s.FPS*300, 60000)) // encoder Intel menyimpannya dalam 16 bit
 	a := []string{"-hide_banner", "-loglevel", "error", "-nostdin"}
 	a = append(a, "-init_hw_device", "d3d11va=dx")
 	switch enc {
@@ -275,10 +307,11 @@ func (m *Media) Args(enc string, s network.VideoSettings, probe bool) []string {
 		if enc == "h264_nvenc" {
 			a = append(a, "-preset", "p1", "-tune", "ull", "-zerolatency", "1", "-delay", "0")
 		} else {
-			// Tanpa -async_depth 1 h264_amf ditanya sekali saja sesudah tiap frame, selama 1 ms, dan gambarnya baru diambil begitu
-			// frame berikutnya masuk: satu frame lebih lambat dari dua encoder lainnya (ff_amf_receive_packet, ffmpeg 8.1.2). Karena
-			// gambarnya sekarang ditunggu, tiap frame harus menghasilkan gambar: -frame_skipping 0.
-			a = append(a, "-usage", "ultralowlatency", "-quality", "speed", "-async_depth", "1", "-frame_skipping", "0")
+			// Tanpa low_delay h264_amf tidak ditanya sama sekali sesudah frame pertama, jadi tiap gambar baru diambil begitu frame
+			// berikutnya masuk; tanpa -async_depth 1 ia ditanya sekali saja, selama 1 ms. Dua-duanya satu frame lebih lambat dari encoder
+			// lainnya (ff_amf_receive_packet, ffmpeg 8.1.2). Karena gambarnya sekarang ditunggu, tiap frame harus menghasilkan gambar:
+			// -frame_skipping 0.
+			a = append(a, "-usage", "ultralowlatency", "-quality", "speed", "-flags", "+low_delay", "-async_depth", "1", "-frame_skipping", "0")
 		}
 	default: // libx264 (CPU). Sliced threads bawaan "zerolatency" dipakai: frame threads menahan frame (delay).
 		a = append(a, "-filter_hw_device", "dx")
@@ -355,9 +388,7 @@ func (m *Media) Apply(s network.VideoSettings) {
 		m.refused = 0
 	}
 	m.Chosen = s
-	if m.Users > 0 && m.staleLocked() {
-		m.startLocked()
-	}
+	m.refreshLocked()
 }
 
 // ScreenSize = ukuran layar nomor n; 1080p bila tidak diketahui.
@@ -422,12 +453,57 @@ func (m *Media) staleLocked() bool {
 	return src.stale(m.Run, m.EffLocked())
 }
 
+// refreshLocked menyesuaikan encoder yang jalan dengan pengaturan yang berlaku.
+func (m *Media) refreshLocked() {
+	if m.Users > 0 && m.staleLocked() && !m.tuneLocked(m.EffLocked()) {
+		m.startLocked()
+	}
+}
+
+// tuneLocked memasang pengaturan next di perekam yang sedang jalan, tanpa memulainya ulang; false = tidak bisa.
+func (m *Media) tuneLocked(next network.VideoSettings) bool {
+	if m.ctl == nil || !m.Live || m.prev != nil {
+		return false
+	}
+	was, now := m.Src.uses(m.Run), m.Src.uses(next)
+	lines, ok := rekamTune(m.EncoderName, was, now)
+	if !ok || m.noTune && len(lines) > 0 && lines[0][0] == 'b' || !m.ctl.say(lines...) {
+		return false
+	}
+	if len(lines) > 0 && lines[0][0] == 'b' {
+		m.tunedAt = time.Now()
+		log.Printf("encoder %s: %d -> %d kbps tanpa mulai ulang", m.EncoderName, was.BitrateKbps, now.BitrateKbps)
+	}
+	m.Run = next
+	return true
+}
+
+// keyLocked meminta gambar utuh dari perekam yang sedang jalan, untuk pengaturan yang berlaku sekarang; false = tidak bisa.
+func (m *Media) keyLocked() bool {
+	if m.ctl == nil {
+		return false
+	}
+	if !m.Live { // gambar pertamanya memang utuh, dan belum dikirim
+		return !m.staleLocked()
+	}
+	return (!m.staleLocked() || m.tuneLocked(m.EffLocked())) && m.ctl.say("k")
+}
+
 func (m *Media) AddUser() {
 	m.Mu.Lock()
 	defer m.Mu.Unlock()
 	m.Users++
 	if m.Users == 1 {
 		m.startLocked()
+		if m.calm == nil {
+			end := make(chan struct{})
+			m.calm = end
+			go func() { // layanan Wi-Fi Windows bisa lama menjawab
+				release := network.CalmWiFi()
+				<-end
+				release()
+			}()
+		}
 	}
 }
 
@@ -439,12 +515,17 @@ func (m *Media) RemoveUser() {
 		m.Users = 0
 		m.StopLocked()
 		m.Fails, m.slow, m.blind, m.heavy = 0, 0, time.Time{}, false
+		if m.calm != nil {
+			close(m.calm)
+			m.calm = nil
+		}
 		log.Printf("encoder berhenti (tidak ada penonton)")
 	}
 }
 
-// RequestKeyframe: ffmpeg tidak bisa dipaksa IDR dari luar, jadi encoder direstart (frame pertama selalu IDR). Keyframe-nya datang
-// ±0,4 detik kemudian, dan di PC yang tidak sanggup menjalankan dua encoder SEMUA penonton tersendat selama itu, jadi:
+// RequestKeyframe: perekam membuatnya saat itu juga, di aliran yang sama (keyLocked). ffmpeg tidak bisa dipaksa IDR dari luar, jadi encoder
+// direstart (frame pertama selalu IDR). Keyframe-nya datang ±0,4 detik kemudian, dan di PC yang tidak sanggup menjalankan dua encoder
+// SEMUA penonton tersendat selama itu, jadi:
 //   - force (penonton baru tersambung): selalu restart; tanpa keyframe berkala, penonton baru tidak punya
 //     cara lain untuk mulai.
 //   - PLI/FIR (paket hilang yang tidak tertolong NACK): dibatasi; dilewati bila keyframe baru saja dikirim, dan bila encoder
@@ -453,7 +534,7 @@ func (m *Media) RemoveUser() {
 func (m *Media) RequestKeyframe(force bool) {
 	m.Mu.Lock()
 	defer m.Mu.Unlock()
-	if m.Users > 0 && (force || m.keyDueLocked()) {
+	if m.Users > 0 && (force || m.keyDueLocked()) && !m.keyLocked() {
 		m.startLocked()
 	}
 }
@@ -466,11 +547,15 @@ func (m *Media) KeyframeDue() bool {
 }
 
 func (m *Media) keyDueLocked() bool {
+	since := time.Since(time.Unix(0, m.lastKey.Load()))
+	if m.ctl != nil {
+		return m.Users > 0 && m.Live && since >= rekamKeyEvery
+	}
 	limit := 2 * time.Second
 	if m.Users > 1 {
 		limit = 4 * time.Second
 	}
-	return m.Users > 0 && m.Live && time.Since(m.StartedAt) >= limit && time.Since(time.Unix(0, m.lastKey.Load())) >= 1500*time.Millisecond
+	return m.Users > 0 && m.Live && time.Since(m.StartedAt) >= limit && since >= 1500*time.Millisecond
 }
 
 // Revive: layar PC ini baru menyala lagi. Selama mati, tangkapannya bisa gagal berulang dan percobaan berikutnya baru
@@ -542,9 +627,7 @@ func (m *Media) setNetCap(sid string, kbps, spares int, ease bool) {
 		}
 		m.spares[sid] = spares
 	}
-	if m.Users > 0 && m.staleLocked() {
-		m.startLocked()
-	}
+	m.refreshLocked()
 }
 
 // SetPath mencatat jalur p sesi yang baru tersambung (perlakuannya, dan lewat relay atau tidak) dan batas bitrate awalnya.
@@ -565,9 +648,7 @@ func (m *Media) ChangePath(sid string, p *network.PathState, kbps int) {
 		return
 	}
 	m.setPathLocked(sid, p, kbps)
-	if m.Users > 0 && m.staleLocked() {
-		m.startLocked()
-	}
+	m.refreshLocked()
 }
 
 func (m *Media) setPathLocked(sid string, p *network.PathState, startKbps int) {
@@ -588,9 +669,7 @@ func (m *Media) EndSession(sid string) {
 	delete(m.phone, sid)
 	delete(m.Caps, sid)
 	delete(m.spares, sid)
-	if m.Users > 0 && m.staleLocked() {
-		m.startLocked()
-	}
+	m.refreshLocked()
 }
 
 // EffLocked = pengaturan yang benar-benar dipakai encoder. Monitor pilihan yang sedang tidak ada (dicabut, atau desktopnya di layar virtual)
@@ -629,9 +708,7 @@ func (m *Media) refuseLocked(why string) bool {
 func (m *Media) ScreensChanged() {
 	m.Mu.Lock()
 	defer m.Mu.Unlock()
-	if m.Users > 0 && m.staleLocked() {
-		m.startLocked()
-	}
+	m.refreshLocked()
 }
 
 // BlindFor = sudah berapa lama penontonnya tidak mendapat gambar baru; 0 selama ada gambar, tidak ada penonton, atau layarnya memang mati atau
@@ -646,6 +723,17 @@ func (m *Media) BlindFor() time.Duration {
 	return time.Since(m.blind)
 }
 
+// Lag = rata-rata jeda gambar belakangan ini di PC ini, dalam milidetik: dari tampil sampai ditangkap, lalu sampai selesai dikodekan. Nol =
+// tidak diketahui.
+func (m *Media) Lag() (grab, enc float64) {
+	m.Mu.Lock()
+	defer m.Mu.Unlock()
+	if !m.recording && !m.Src.own {
+		return 0, 0
+	}
+	return m.lag.grab, m.lag.enc
+}
+
 // Viewers = jumlah penonton.
 func (m *Media) Viewers() int {
 	m.Mu.Lock()
@@ -654,17 +742,29 @@ func (m *Media) Viewers() int {
 }
 
 // JudgePace menilai apakah PC ini sanggup menangkap dan meng-encode secepat yang diminta (paceCtl). Dipanggil rateLoop tiap
-// sesi, dihitung sekali per detik. Hanya di mode Otomatis, dan gambar dari agen SYSTEM tidak dinilai.
+// sesi, dihitung sekali per detik. Hanya di mode Otomatis, dan gambar dari agen SYSTEM tidak dinilai. Encoder kartu grafis lewat perekam
+// juga tidak: gambar yang tidak sempat dikodekan dilewatinya dan yang terbaru yang dikirim, jadi menurunkan FPS-nya hanya menambah jeda.
 func (m *Media) JudgePace(now time.Time) {
 	m.Mu.Lock()
 	defer m.Mu.Unlock()
-	if now.Sub(m.paced) < 900*time.Millisecond {
+	over := now.Sub(m.paced)
+	if over < 900*time.Millisecond {
 		return
 	}
 	m.paced = now
-	got := m.grab.rate()
+	got := m.grab.rate(over)
 	if m.Chosen.Mode != network.ModeAuto || m.Users == 0 || m.SecureOn || now.Sub(m.StartedAt) < 2*time.Second {
 		return
+	}
+	if m.recording && !cpuEncoder(m.EncoderName) {
+		if m.pace.limit > 0 { // dari ffmpeg yang tadi menggantikan perekamnya
+			m.pace = paceCtl{}
+			m.refreshLocked()
+		}
+		return
+	}
+	if m.recording && got < 1.1*float64(network.SmoothFPS) { // sudah sepelan pilihan terendahnya: menurunkannya tidak meringankan apa pun
+		got = 0
 	}
 	// tanpa gambar, di layar kunci tanpa agen, dan selagi layarnya mati, yang tertangkap tidak bercerita tentang PC ini
 	if off, lit := ScreenLit.Get(); !m.Live || m.hiddenLocked() || off || now.Sub(lit) < 2*time.Second {
@@ -685,9 +785,7 @@ func (m *Media) JudgePace(now time.Time) {
 	} else {
 		log.Printf("fps pilihan dicoba lagi")
 	}
-	if m.staleLocked() {
-		m.startLocked()
-	}
+	m.refreshLocked()
 }
 
 // SrcMsg = pesan "src" untuk pengontrol sesi sid: fps yang terkirim detik terakhir, FPS yang sedang diminta dari encoder, dan
@@ -758,12 +856,13 @@ func (m *Media) swapLocked(next network.VideoSettings) {
 		return
 	}
 	if m.prev == nil {
-		m.prev = &pastEncoder{gen: m.Gen.Load(), cmd: m.Cmd, run: m.Run}
+		m.prev = &pastEncoder{gen: m.Gen.Load(), cmd: m.Cmd, ctl: m.ctl, run: m.Run}
 	} else if m.prev.moved = (time.Time{}); m.Cmd != nil { // penggantinya sudah diganti lagi sebelum mengirim gambar
 		m.Cmd.Process.Kill()
+		m.ctl.end()
 	}
 	m.Gen.Add(1)
-	m.Live, m.Cmd = false, nil
+	m.Live, m.Cmd, m.ctl = false, nil, nil
 }
 
 // aloneLocked: penggantinya gagal selagi encoder yang lama masih jalan, mis. karena kartu grafisnya hanya sanggup satu. Dicoba lagi
@@ -781,6 +880,7 @@ func (m *Media) aloneLocked() bool {
 func (m *Media) dropPrevLocked() {
 	if m.prev != nil {
 		m.prev.cmd.Process.Kill()
+		m.prev.ctl.end()
 		m.prev = nil
 	}
 }
@@ -799,7 +899,8 @@ func (m *Media) StopLocked() {
 	if m.Cmd != nil && m.Cmd.Process != nil {
 		m.Cmd.Process.Kill()
 	}
-	m.Cmd = nil
+	m.ctl.end()
+	m.Cmd, m.ctl = nil, nil
 }
 
 // againLocked memulai encoder lagi sesudah wait, kecuali sudah dimulai atau dihentikan yang lain lebih dulu.
@@ -843,6 +944,10 @@ func (m *Media) checkFirst(gen int64, limit time.Duration) {
 		time.AfterFunc(d, func() { m.checkFirst(gen, limit) })
 		return
 	}
+	if m.restRekamLocked(fmt.Sprintf("tanpa satu gambar pun dalam %v", limit)) {
+		m.startLocked()
+		return
+	}
 	m.Fails++
 	m.slow++
 	wait := retryWait(m.Fails)
@@ -852,12 +957,23 @@ func (m *Media) checkFirst(gen int64, limit time.Duration) {
 	m.againLocked(wait)
 }
 
+// restRekamLocked: perekam yang sedang jalan tidak bisa merekam layar ini, jadi sementara ffmpeg yang dipakai. false = yang jalan bukan
+// perekam.
+func (m *Media) restRekamLocked(why string) bool {
+	if !m.recording {
+		return false
+	}
+	log.Printf("perekam dengan %s gagal (%s): ffmpeg yang dipakai %v ini", m.EncoderName, why, rekamRest)
+	m.rekamOff = time.Now().Add(rekamRest)
+	return true
+}
+
 func (m *Media) startLocked() {
 	eff := m.EffLocked()
 	m.swapLocked(eff)
 	WatchScreenLit()
 	gen := m.Gen.Load()
-	m.Run, m.Src.Agent, m.thinned = eff, m.SecureOn, false
+	m.Run, m.Src.Agent, m.Src.own, m.thinned, m.recording = eff, m.SecureOn, false, false, false
 	m.grab.reset()
 	if m.SecureOn {
 		if rc, err := openAgentVideo(eff, m.EncoderName, m.slow); err == nil {
@@ -898,13 +1014,29 @@ func (m *Media) startLocked() {
 			m.Src.Agent = false
 		}
 	}
-	args := m.Args(m.EncoderName, eff, false)
-	cmd := exec.Command(m.Ffmpeg, args...)
+	m.recording = m.Rekam != "" && time.Now().After(m.rekamOff)
+	bin, args := m.Ffmpeg, []string(nil)
+	if m.recording {
+		m.Rekam = settledRekam(m.Rekam)
+		bin, args = m.Rekam, rekamArgs(m.EncoderName, eff, screenName(eff.Monitor), false)
+	} else {
+		args = m.Args(m.EncoderName, eff, false)
+	}
+	rekam := m.recording
+	cmd := exec.Command(bin, args...)
 	winapi.HideWindow(cmd)
 	if m.EncoderName != "libx264" {
 		// encoder GPU hampir tidak memakai CPU, jadi prioritas di atas normal tidak mengganggu PC itu, tapi gambar tetap
 		// mulus saat CPU penuh. libx264 tetap normal: di atas normal ia bisa merebut CPU dari aplikasi di PC itu.
 		cmd.SysProcAttr.CreationFlags |= 0x00008000 // ABOVE_NORMAL_PRIORITY_CLASS
+	}
+	var stdin io.WriteCloser
+	if rekam {
+		var err error
+		if stdin, err = cmd.StdinPipe(); err != nil {
+			log.Printf("perekam pipe: %v", err)
+			return
+		}
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -921,6 +1053,11 @@ func (m *Media) startLocked() {
 		}}
 	}
 	if err := cmd.Start(); err != nil {
+		if m.restRekamLocked(err.Error()) { // mis. ditahan antivirus
+			stdin.Close()
+			m.startLocked()
+			return
+		}
 		m.Fails++
 		wait := time.Duration(min(m.Fails, 10)) * time.Second
 		log.Printf("ffmpeg gagal start: %v (coba lagi %v)", err, wait)
@@ -937,10 +1074,18 @@ func (m *Media) startLocked() {
 	m.Cmd = cmd
 	m.StartedAt = time.Now()
 	limit := FirstPictureLimit(firstPictureWait, m.slow)
+	if rekam {
+		m.ctl = newRekamCtl(stdin)
+		limit = min(limit, rekamFirst)
+	}
 	time.AfterFunc(min(limit, overlapWait), func() { m.checkFirst(gen, limit) })
-	log.Printf("encoder %s jalan: monitor %d, %d fps, %d kbps", m.EncoderName, eff.Monitor, eff.FPS, eff.BitrateKbps)
+	log.Printf("encoder %s jalan%s: monitor %d, %d fps, %d kbps", m.EncoderName, map[bool]string{true: " lewat perekam"}[rekam], eff.Monitor, eff.FPS, eff.BitrateKbps)
 	go func() {
-		m.readFLV(gen, stdout)
+		if rekam {
+			m.readRekam(gen, stdout)
+		} else {
+			m.readFLV(gen, stdout)
+		}
 		cmd.Wait()
 		m.Mu.Lock()
 		defer m.Mu.Unlock()
@@ -951,12 +1096,18 @@ func (m *Media) startLocked() {
 		if m.Gen.Load() != gen {
 			return // dihentikan dengan sengaja
 		}
-		log.Printf("ffmpeg berhenti sendiri: %s", lastLine(errb.String()))
+		code := cmd.ProcessState.ExitCode()
+		log.Printf("%s berhenti sendiri (kode %d): %s", map[bool]string{true: "perekam", false: "ffmpeg"}[rekam], code, lastLine(errb.String()))
 		if m.refuseLocked(errb.String()) {
 			m.startLocked()
 			return
 		}
 		if m.aloneLocked() {
+			return
+		}
+		if rekam && m.rekamEndedLocked(code) {
+			m.StopLocked() // prosesnya sudah tidak ada: penggantinya tidak menunggunya
+			m.startLocked()
 			return
 		}
 		// Contoh: layar UAC/lock screen, ganti resolusi. Coba lagi; jeda makin panjang bila gagal terus.
@@ -970,15 +1121,47 @@ func (m *Media) startLocked() {
 	}()
 }
 
+// rekamEndedLocked: perekam berhenti sendiri dengan kode keluar code. true = mulai lagi sekarang juga.
+func (m *Media) rekamEndedLocked(code int) bool {
+	switch {
+	case code == rekamScreenGone: // layar kunci dan UAC ditangani seperti ffmpeg yang berhenti
+		return false
+	case !m.Live:
+		return m.restRekamLocked(fmt.Sprintf("kode %d", code))
+	case code == rekamScreenChanged:
+		winapi.ForgetMonitors()
+		return time.Since(m.StartedAt) >= time.Second // yang berganti terus menunggu seperti biasa
+	case code == rekamEncoderFailed && time.Since(m.tunedAt) < 2*time.Second:
+		log.Printf("encoder %s tidak menerima bitrate baru selagi jalan: sesudah ini dimulai ulang", m.EncoderName)
+		m.noTune = true
+		return true
+	}
+	return false
+}
+
 // ReadAgent membaca aliran agen: cara tangkapnya dulu (AgentHead), lalu gambarnya.
 func (m *Media) ReadAgent(gen int64, r io.Reader) {
 	br := bufio.NewReaderSize(r, 1<<20)
-	if h, ok := readAgentHead(br); ok {
-		m.Mu.Lock()
-		if m.Gen.Load() == gen {
-			m.Src.Gdi = h.GDI
+	h, _ := readAgentHead(br)
+	m.Mu.Lock()
+	renamed := false
+	if m.Gen.Load() == gen {
+		m.Src.Gdi, m.Src.own = h.GDI, h.Own
+		if w, ok := r.(io.WriteCloser); ok && h.Own {
+			m.ctl = newRekamCtl(w)
 		}
-		m.Mu.Unlock()
+		if m.AgentOnly && h.Enc != "" && m.EncoderName != h.Enc+AgentSuffix {
+			m.EncoderName, renamed = h.Enc+AgentSuffix, true
+		}
+	}
+	tell := m.OnEncoder
+	m.Mu.Unlock()
+	if renamed && tell != nil {
+		go tell()
+	}
+	if h.Own {
+		m.readRekam(gen, br)
+		return
 	}
 	m.readFLV(gen, br)
 }
@@ -999,6 +1182,11 @@ func init() { network.WireClock = PreciseNow }
 func PreciseNow() time.Duration {
 	var c int64
 	procQPC.Call(uintptr(unsafe.Pointer(&c)))
+	return qpcTime(c)
+}
+
+// qpcTime = PreciseNow untuk nilai QueryPerformanceCounter c, juga yang dibaca proses lain di PC ini.
+func qpcTime(c int64) time.Duration {
 	f := qpcTicks()
 	return time.Duration(c/f)*time.Second + time.Duration(c%f)*time.Second/time.Duration(f)
 }
@@ -1083,30 +1271,77 @@ func (m *Media) readFLV(gen int64, r io.Reader) {
 			}
 			first = false
 			lastTS = ts
-			// cek generasi dan tulis di bawah kunci yang sama: frame dari encoder lama tidak boleh
-			// menyelip setelah gambar pertama encoder baru
-			m.Mu.Lock()
-			if m.Gen.Load() == gen {
-				m.dropPrevLocked()
-				m.Fails, m.slow, m.Live, m.blind = 0, 0, true, time.Time{}
-				if !m.thinned { // semua yang ditangkap juga keluar
-					m.grab.add(PreciseNow())
-				}
-			} else if p := m.prev; p == nil || p.gen != gen {
-				m.Mu.Unlock()
+			if !m.picture(gen, au, key, 0, dur, nil) {
 				return
-			} else if p.moved.IsZero() && len(au) > StillPicture && now.Sub(m.StartedAt) >= overlapWait {
-				p.moved = now
 			}
-			common.WriteFrame(m.Video, au, dur)
-			m.lastWrite = now
-			if key {
-				m.lastKey.Store(now.UnixNano())
-			}
-			m.Mu.Unlock()
-			m.Frames.Add(1)
-			m.Bytes.Add(int64(len(au)))
 		}
+	}
+}
+
+// picture meneruskan satu gambar dari encoder gen ke penontonnya. ffmpeg menyebut jaraknya ke gambar sebelumnya (dur); perekam menyebut
+// kapan gambar itu tampil (at) dan rinciannya (h). false = encoder itu sudah tidak dipakai.
+func (m *Media) picture(gen int64, au []byte, key bool, at, dur time.Duration, h *rekamHead) bool {
+	now := time.Now()
+	// cek generasi dan tulis di bawah kunci yang sama: frame dari encoder lama tidak boleh
+	// menyelip setelah gambar pertama encoder baru
+	m.Mu.Lock()
+	if m.Gen.Load() == gen {
+		m.dropPrevLocked()
+		if !m.Live && h != nil {
+			log.Printf("gambar pertama perekam sesudah %v", now.Sub(m.StartedAt).Round(time.Millisecond))
+			if !m.Src.Agent && m.Cmd != nil {
+				go boostRekam(m.Cmd.Process.Pid)
+			}
+		}
+		m.Fails, m.slow, m.Live, m.blind = 0, 0, true, time.Time{}
+		switch {
+		case h != nil:
+			m.grab.work(h.Work)
+		case !m.thinned: // semua yang ditangkap juga keluar
+			m.grab.add(PreciseNow())
+		}
+	} else if p := m.prev; p == nil || p.gen != gen {
+		m.Mu.Unlock()
+		return false
+	} else if p.moved.IsZero() && len(au) > StillPicture && now.Sub(m.StartedAt) >= overlapWait {
+		p.moved = now
+	}
+	if h != nil { // ulangan bisa selesai sesudah gambar baru berikutnya tampil: waktunya tidak pernah mundur
+		if m.lastAt == 0 {
+			m.lastAt = at - time.Millisecond
+		}
+		at = max(at, m.lastAt+time.Millisecond)
+		dur = rtpGap(m.lastAt, at)
+	} else {
+		at = PreciseNow()
+	}
+	network.FrameAt.Store(0) // ffmpeg tidak menyebutnya
+	if h != nil {
+		network.FrameAt.Store(int64(at))
+		if h.Fresh {
+			m.lag.add(qpcTime(h.Took)-qpcTime(h.Shown), qpcTime(h.Done)-qpcTime(h.Took))
+		}
+	}
+	common.WriteFrame(m.Video, au, dur)
+	m.lastWrite, m.lastAt = now, at
+	if key {
+		m.lastKey.Store(now.UnixNano())
+	}
+	m.Mu.Unlock()
+	m.Frames.Add(1)
+	m.Bytes.Add(int64(len(au)))
+	return true
+}
+
+// boostRekam mendahulukan perekam pid di kartu grafis lewat layanan FarGrip; tanpa layanan ia hanya punya prioritas yang boleh diminta
+// pengguna biasa.
+func boostRekam(pid int) {
+	defer common.Guard("prioritas perekam")
+	switch err := agent.AgentBoost(pid); {
+	case err == nil:
+		log.Printf("perekam didahulukan di kartu grafis")
+	case !errors.Is(err, windows.ERROR_FILE_NOT_FOUND):
+		common.LogRare("perekam tidak bisa didahulukan di kartu grafis: %v", err)
 	}
 }
 

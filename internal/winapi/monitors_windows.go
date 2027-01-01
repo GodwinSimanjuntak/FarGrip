@@ -15,6 +15,7 @@ type Monitor struct {
 	X, Y, W, H int32
 	Primary    bool
 	Name       string
+	Hz         int // seberapa sering monitornya digambar ulang; 0 = tidak diketahui
 }
 
 type MonitorInfoEx struct {
@@ -30,12 +31,29 @@ var monEnumCB = syscall.NewCallback(func(h, hdc, r, lp uintptr) uintptr {
 	mi.Size = uint32(unsafe.Sizeof(mi))
 	ProcGetMonitorInfo.Call(h, uintptr(unsafe.Pointer(&mi)))
 	monCache = append(monCache, Monitor{
-		X: mi.Monitor.L, Y: mi.Monitor.T,
+		Hz: monitorHz(&mi.Device[0]),
+		X:  mi.Monitor.L, Y: mi.Monitor.T,
 		W: mi.Monitor.R - mi.Monitor.L, H: mi.Monitor.B - mi.Monitor.T,
 		Primary: mi.Flags&1 != 0, Name: syscall.UTF16ToString(mi.Device[:]),
 	})
 	return 1
 })
+
+// monitorHz = dmDisplayFrequency mode yang sedang dipakai layar bernama name.
+func monitorHz(name *uint16) int {
+	var mode [55]uint32         // DEVMODEW, 220 byte
+	mode[17] = 220              // dmSize di byte 68, dmDriverExtra (2 byte berikutnya) = 0
+	const current = ^uintptr(0) // ENUM_CURRENT_SETTINGS
+	if r, _, _ := procEnumMode.Call(uintptr(unsafe.Pointer(name)), current, uintptr(unsafe.Pointer(&mode[0]))); r == 0 {
+		return 0
+	}
+	if hz := mode[46]; hz > 1 && hz < 1000 { // 0 dan 1 = bawaan perangkatnya
+		return int(hz)
+	}
+	return 0
+}
+
+var procEnumMode = User32.NewProc("EnumDisplaySettingsW")
 
 var (
 	monMu      sync.Mutex

@@ -76,7 +76,8 @@ func pageTexts(t *testing.T, src []byte, mine string) (out []string) {
 	return out
 }
 
-// Halaman umum sampai sudah dalam bahasanya: tanpa JavaScript pun isinya Inggris di "/" dan Indonesia di "/id/".
+// Halaman umum sampai sudah dalam bahasanya: tanpa JavaScript pun isinya Inggris, dan Privasi serta Syarat Indonesia di bawah "/id/". Alamat
+// Indonesia halaman yang lain mengantar ke yang Inggris.
 func TestSiteLanguages(t *testing.T) {
 	get, en := siteHub(t, testSite), siteCatalog()
 	if len(en) < 150 {
@@ -92,7 +93,16 @@ func TestSiteLanguages(t *testing.T) {
 		}
 		asli := pageTexts(t, src, "id")
 		id, inggris := pageTexts(t, get(p.in("id")).Body.Bytes(), "id"), pageTexts(t, get(p.in("en")).Body.Bytes(), "en")
-		if !slices.Equal(id, asli) {
+		if w := get("/id" + p.path + "?a=1"); p.id != (w.Code == 200) || !p.id && (w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != p.path+"?a=1" || w.Header().Get("Cache-Control") != "no-cache") {
+			t.Errorf("/id%s: %d ke %q", p.path, w.Code, w.Header().Get("Location"))
+		}
+		cetak := slices.Clone(asli) // tanda petiknya, hanya di teks
+		for i, s := range cetak {
+			if name, _, ok := strings.Cut(s, "="); !ok || !slices.Contains(readAttrs, name) {
+				cetak[i] = strings.Join(strings.Fields(curly(s)), " ")
+			}
+		}
+		if p.id && !slices.Equal(id, cetak) {
 			t.Errorf("%s: teks Indonesianya berubah", p.in("id"))
 		}
 		if len(inggris) != len(asli) {
@@ -109,6 +119,8 @@ func TestSiteLanguages(t *testing.T) {
 			}
 			if name != "" {
 				want = name + "=" + want
+			} else {
+				want = strings.Join(strings.Fields(curly(want)), " ")
 			}
 			if inggris[i] != want {
 				t.Errorf("%s: %q menjadi %q, seharusnya %q", p.path, s, inggris[i], want)
@@ -145,13 +157,13 @@ func TestSiteLanguages(t *testing.T) {
 			}
 			return "lebih banyak dari sumbernya"
 		}
-		for _, l := range siteLangs {
+		for _, l := range p.langs() {
 			if x := lost(get(p.in(l)).Body.Bytes(), l); x != "" {
 				t.Errorf("%s: unsurnya berbeda dari %s, mulai dari %s", p.in(l), p.file, x)
 			}
 		}
 	}
-	if w := get("/id"); w.Code != http.StatusMovedPermanently && w.Code != http.StatusTemporaryRedirect || w.Header().Get("Location") != "/id/" {
+	if w := get("/id"); w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != "/" {
 		t.Errorf("/id: %d ke %q", w.Code, w.Header().Get("Location"))
 	}
 	if w := get("/id/login"); w.Code != 404 {
@@ -159,11 +171,22 @@ func TestSiteLanguages(t *testing.T) {
 	}
 }
 
+func TestCurly(t *testing.T) {
+	for in, want := range map[string]string{
+		`that PC's sound isn't sent`: "that PC’s sound isn’t sent", `Pilih "Lanjutkan dengan Google" waktu masuk.`: "Pilih “Lanjutkan dengan Google” waktu masuk.",
+		`("beta")`: "(“beta”)", `"Awal" dan "akhir"`: "“Awal” dan “akhir”", `", lalu`: "”, lalu", `buka "`: "buka “", `"`: "”", "sampai 500 Mbps, 144 fps": "sampai 500\u00a0Mbps, 144\u00a0fps", "20 MBit 5 PC": "20 MBit 5 PC", "": "",
+	} {
+		if got := curly(in); got != want {
+			t.Errorf("%q menjadi %q, seharusnya %q", in, got, want)
+		}
+	}
+}
+
 func TestSiteLink(t *testing.T) {
 	for _, c := range [][3]string{
-		{"/", "/", "/id/"}, {"/download", "/download", "/id/download"}, {"/security#sesi", "/security#sesi", "/id/security#sesi"}, {"/?a=1", "/?a=1", "/id/?a=1"},
+		{"/", "/", "/"}, {"/download", "/download", "/download"}, {"/security#sesi", "/security#sesi", "/security#sesi"}, {"/privacy", "/privacy", "/id/privacy"}, {"/terms?a=1#b", "/terms?a=1#b", "/id/terms?a=1#b"},
 		{"/login", "/login", "/login"}, {"/bangun", "/bangun", "/bangun"}, {"/dl/FarGrip-Setup.exe", "/dl/FarGrip-Setup.exe", "/dl/FarGrip-Setup.exe"},
-		{"situs.css", "/situs.css", "/situs.css"}, {"situs/hp-id-terang.webp", "/situs/hp-id-terang.webp", "/situs/hp-id-terang.webp"},
+		{"situs.css", "/situs.css", "/situs.css"}, {"situs/phone.webp", "/situs/phone.webp", "/situs/phone.webp"},
 		{"#isi", "#isi", "#isi"}, {"mailto:a@contoh.id", "mailto:a@contoh.id", "mailto:a@contoh.id"}, {"https://contoh.id/download", "https://contoh.id/download", "https://contoh.id/download"},
 		{"data:image/png;base64,AA", "data:image/png;base64,AA", "data:image/png;base64,AA"}, {"", "", ""},
 	} {
@@ -213,11 +236,12 @@ func TestSiteHead(t *testing.T) {
 		return title, tags, body
 	}
 	for _, p := range sitePages {
-		for _, lang := range siteLangs {
+		for _, lang := range p.langs() {
 			path := p.in(lang)
 			title, tags, body := head(path)
+			lain := map[bool][3]string{true: {testSite + p.path, testSite + "/id" + p.path, testSite + p.path}}[p.id] // hanya bila ada dua bahasa
 			about := tags["description"]
-			for k, want := range map[string]string{"lang": lang, "canonical": testSite + path, "alternateen": testSite + p.path, "alternateid": testSite + "/id" + p.path, "alternatex-default": testSite + p.path,
+			for k, want := range map[string]string{"lang": lang, "canonical": testSite + path, "alternateen": lain[0], "alternateid": lain[1], "alternatex-default": lain[2],
 				"og:url": testSite + path, "og:title": title, "og:description": about, "og:type": "website", "og:site_name": "FarGrip", "og:image": testSite + siteShot, "twitter:card": "summary_large_image"} {
 				if tags[k] != want {
 					t.Errorf("%s: %s = %q, seharusnya %q", path, k, tags[k], want)
@@ -259,7 +283,7 @@ func TestSiteHead(t *testing.T) {
 			if err := json.Unmarshal([]byte(m[1]), &facts); err != nil || len(facts.Graph) != 3 {
 				t.Fatalf("%s: %v, %d bagian", path, err, len(facts.Graph))
 			}
-			if a := facts.Graph[2]; a.Type != "SoftwareApplication" || a.URL != testSite+path || a.Description != about || get(strings.TrimPrefix(a.DownloadURL, testSite)).Code != 200 || facts.Graph[1].SameAs[0] != common.SourceURL {
+			if a := facts.Graph[2]; a.Type != "SoftwareApplication" || a.URL != testSite+path || a.Description != about || get(strings.TrimPrefix(a.DownloadURL, testSite)).Code != 200 || strings.Join(facts.Graph[1].SameAs, " ") != common.SourceURL+" "+common.DiscordURL {
 				t.Errorf("%s: %+v", path, facts.Graph)
 			}
 			if regexp.MustCompile(`(?i)aggregateRating|review`).MatchString(m[1]) {
@@ -294,7 +318,7 @@ func TestSiteRobots(t *testing.T) {
 		}
 		return ok
 	}
-	for path, want := range map[string]bool{"/": true, "/id/download": true, "/situs.css": true, "/i18n-en-situs.js": true, "/situs/pratinjau.jpg": true, "/dl/rilis.json": true, "/dl/android.json": true, "/api/version": true,
+	for path, want := range map[string]bool{"/": true, "/id/terms": true, "/situs.css": true, "/i18n-en-situs.js": true, "/situs/pratinjau.jpg": true, "/dl/rilis.json": true, "/dl/android.json": true, "/api/version": true,
 		"/login": true, "/admin": true, "/dl/FarGrip-Setup.exe": false, "/dl/FarGrip-0.3.0.apk": false, "/dl/latest.txt": false, "/api/account/me": false, "/ws/host": false} {
 		if allowed(path) != want {
 			t.Errorf("robots.txt: %s boleh diambil = %v, seharusnya %v", path, !want, want)
@@ -303,7 +327,8 @@ func TestSiteRobots(t *testing.T) {
 
 	body := get("/sitemap.xml").Body.String()
 	locs := regexp.MustCompile(`<loc>([^<]*)</loc>`).FindAllStringSubmatch(body, -1)
-	if len(locs) != 2*len(sitePages) || strings.Count(body, "<xhtml:link ") != 3*len(locs) || !strings.HasPrefix(body, "<?xml ") {
+	if len(locs) != len(sitePages)+2 || strings.Count(body, "<xhtml:link ") != 3*4 || // Privasi dan Syarat dalam dua bahasa
+		!strings.HasPrefix(body, "<?xml ") {
 		t.Errorf("sitemap.xml: %d alamat\n%s", len(locs), body)
 	}
 	for _, m := range locs {
@@ -328,7 +353,7 @@ func TestSiteRobots(t *testing.T) {
 			t.Errorf("llms.txt menyebut %s", m[1])
 		}
 	}
-	if strings.Count(llms, "\n- [") != len(sitePages)+1 {
+	if strings.Count(llms, "\n- [") != len(sitePages)+2 || !strings.Contains(llms, common.DiscordURL) {
 		t.Errorf("llms.txt: %s", llms)
 	}
 
@@ -346,7 +371,7 @@ func TestSiteRobots(t *testing.T) {
 		}
 	}
 	for _, p := range sitePages {
-		for _, lang := range siteLangs {
+		for _, lang := range p.langs() {
 			w := get(p.in(lang))
 			if b := w.Body.String(); w.Code != 200 || w.Header().Get("X-Robots-Tag") != "noindex" || strings.Contains(b, "canonical") || strings.Contains(b, "og:url") || strings.Contains(b, "example.com") || !strings.Contains(b, `property="og:title"`) {
 				t.Errorf("%s di hub tanpa alamat umum: %d %q", p.in(lang), w.Code, w.Header().Get("X-Robots-Tag"))

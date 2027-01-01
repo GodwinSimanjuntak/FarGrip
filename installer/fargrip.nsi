@@ -168,6 +168,10 @@ LangString DescVideo ${LANG_INDONESIAN} "Wajib supaya PC ini bisa diremote. Diun
 LangString DescVideo ${LANG_ENGLISH} "Required for remote control of this PC. Downloaded during installation (about 100 MB)."
 !endif
 
+LangString TxWebview ${LANG_INDONESIAN} "Komponen jendela (Microsoft Edge WebView2)…"
+LangString TxWebview ${LANG_ENGLISH} "Window component (Microsoft Edge WebView2)…"
+LangString TxWebviewFail ${LANG_INDONESIAN} "Microsoft Edge WebView2 belum bisa dipasang (kode $0). ${APP} menawarkannya lagi waktu dibuka."
+LangString TxWebviewFail ${LANG_ENGLISH} "Microsoft Edge WebView2 couldn't be installed yet (code $0). ${APP} offers it again when you open it."
 LangString SecService ${LANG_INDONESIAN} "Layanan FarGrip (layar kunci, UAC, akses setelah restart)"
 LangString SecService ${LANG_ENGLISH} "FarGrip service (lock screen, UAC, access after a restart)"
 LangString TxService ${LANG_INDONESIAN} "Memasang layanan FarGrip…"
@@ -332,6 +336,16 @@ Section "$(SecService)" SecSvc
   ${EndIf}
 SectionEnd
 
+; Windows 10 dan 11 sudah membawa WebView2, Windows Server belum. Tanpa itu jendela aplikasinya tidak bisa tampil (install/webview.go)
+Section "-webview"
+  DetailPrint "$(TxWebview)"
+  nsExec::ExecToLog '"$INSTDIR\FarGrip.exe" setup webview'
+  Pop $0
+  ${If} $0 != 0 ; mis. tanpa internet: bukan alasan menggagalkan pemasangan
+    DetailPrint "$(TxWebviewFail)"
+  ${EndIf}
+SectionEnd
+
 !ifdef CAMERA
 Section "$(SecCamera)" SecCam
   DetailPrint "$(TxCamera)"
@@ -418,6 +432,7 @@ Section "Uninstall"
   Delete "$INSTDIR\ffmpeg.exe"
   Delete "$INSTDIR\LICENSES.txt"
   Delete "$INSTDIR\ffmpeg-LICENSE.txt"
+  Delete "$INSTDIR\perekam-*"
   Delete "$INSTDIR\ffmpeg.exe.sha256" ; penanda ffmpeg yang dibongkar exe portable saat memasang layanan
   ; host.json memuat password dan kunci PC ini. Versi lama menaruhnya langsung di folder aplikasi
   Delete "$INSTDIR\host.json"

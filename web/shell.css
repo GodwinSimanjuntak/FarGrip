@@ -326,8 +326,15 @@ html, body { overflow-x: clip; }
 .fld { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .fld small, .fld-l { font-size: 14px; font-weight: 500; }
 .fld input { width: 100%; }
-label.fld:has(> :is(input, select)[hidden]) { display: none; }
+label.fld:has(> :is(input, select)[hidden], > .pwbox > input[hidden]) { display: none; }
 .cp-row .fld input { height: 48px; padding: 0 16px; font-size: 18px; }
+/* kolom password: matanya di dalam, di ujung kanan */
+.pwbox { position: relative; display: block; }
+.fld .pwbox input { padding-right: 48px; }
+.eye { position: absolute; inset: 0 0 0 auto; width: 44px; display: grid; place-items: center; border-radius: 0 8px 8px 0; color: var(--ink3); }
+.eye:hover { color: var(--ink); }
+.eye:focus-visible { outline-offset: -4px; }
+::-ms-reveal { display: none; } /* Edge dan aplikasi Windows menaruh mata bawaannya di tempat yang sama */
 .cp-row #stTarget { font-weight: 500; }
 .shell .cp-row .go { height: 48px; padding: 0 28px; }
 .shell .cp-status { min-height: 1.5em; margin-top: 8px; color: var(--ink3); }

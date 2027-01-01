@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -503,6 +504,7 @@ func (h *Host) initMedia() {
 			log.Printf("video agen: %v", err)
 			return
 		}
+		m.OnEncoder = h.broadcastInfo
 		h.Mu.Lock()
 		h.media = m
 		h.Mu.Unlock()
@@ -2411,10 +2413,11 @@ func (s *Session) sendInfo() {
 	type mon struct {
 		W, H    int32
 		Primary bool
+		Hz      int
 	}
 	ml := []mon{}
 	for _, m := range mons {
-		ml = append(ml, mon{m.W, m.H, m.Primary})
+		ml = append(ml, mon{m.W, m.H, m.Primary, m.Hz})
 	}
 	name, _ := os.Hostname()
 	info := map[string]any{
@@ -2444,9 +2447,24 @@ func (h *Host) selfID() string {
 // SYSTEM tetap paling tinggi 100 (AgentPicks).
 func hostCaps() []string {
 	if config.SystemMode {
-		return []string{"secure", "early"}
+		return []string{"secure", "early", "jam"}
 	}
-	return []string{"privacy", "privkeep", "privtouch", "privown", "hostmute", "lockafter", "secure", "fetch", "clipimg", "cliptext", "dropto", "pastefiles", "fs", "laju500", "mickam", "early"}
+	return []string{"privacy", "privkeep", "privtouch", "privown", "hostmute", "lockafter", "secure", "fetch", "clipimg", "cliptext", "dropto", "pastefiles", "fs", "laju500", "mickam", "early", "jam"}
+}
+
+// clock menjawab "jam" dari pengontrol, yang dikirimnya tiap detik selagi statistiknya terbuka. Dari jawabannya ia tahu selisih kedua jam
+// (h dan c), kapan sebuah gambar tampil di layar PC ini (at, dalam jam PC ini; rtp = cap waktu gambar itu), dan berapa lama gambarnya di
+// sini: menunggu ditangkap (grab) dan dikodekan (enc). Semuanya milidetik.
+func (s *Session) clock(c float64) map[string]any {
+	ms := func(d time.Duration) float64 { return math.Round(float64(d)/float64(time.Microsecond)) / 1000 }
+	m := map[string]any{"t": "jam", "c": c, "h": ms(mediapkg.PreciseNow())}
+	if v, ok := videoStreams.Load(s.ssrc); ok {
+		if p := v.(*network.StreamCtl).Stamp(); p != nil {
+			grab, enc := s.Media.Lag()
+			m["rtp"], m["at"], m["grab"], m["enc"] = p.TS, ms(p.At), math.Round(grab*10)/10, math.Round(enc*10)/10
+		}
+	}
+	return m
 }
 
 func (s *Session) OnCtrl(data []byte) {
@@ -2472,6 +2490,7 @@ func (s *Session) OnCtrl(data []byte) {
 		I       int                   `json:"i"`
 		N       int                   `json:"n"`
 		D       string                `json:"d"`
+		C       float64               `json:"c"` // jam: waktu pengontrolnya, dikembalikan apa adanya
 	}
 	if json.Unmarshal(data, &m) != nil {
 		return
@@ -2490,6 +2509,8 @@ func (s *Session) OnCtrl(data []byte) {
 		}
 		s.Media.Apply(m.S)
 		h.broadcastInfo()
+	case "jam":
+		s.send(s.clock(m.C))
 	case "slow": // pengontrol membuang gambar karena tidak sanggup mendekodenya
 		s.viewSlow.Store(true)
 	case "phone": // pengontrolnya HP: bitrate Otomatis menghemat kuotanya

@@ -356,6 +356,7 @@ func svcRestart() error {
 // RunSetup: langkah installer (dijalankan installer sebagai Administrator; keluarannya tampil di jendela installer).
 //
 //	FarGrip.exe setup firewall aturan firewall untuk exe di Program Files (firewall.go); hasilnya kode keluar
+//	FarGrip.exe setup webview  WebView2 Runtime bila belum ada (install/webview.go); hasilnya kode keluar
 //	FarGrip.exe setup ffmpeg   unduh ffmpeg ke samping exe ini (Program Files), dengan progres
 //	FarGrip.exe setup wake …   setelan kartu jaringan untuk Wake-on-LAN, diminta aplikasi (wakeprep_windows.go)
 //	FarGrip.exe setup kamera   kamera virtual OBS untuk "Mikrofon & kamera" (camsetup.go); hasilnya kode keluar
@@ -371,6 +372,9 @@ func RunSetup(args []string) {
 	if len(args) > 0 && args[0] == "firewall" {
 		os.Exit(install.SetupFirewall())
 	}
+	if len(args) > 0 && args[0] == "webview" {
+		os.Exit(install.SetupWebView())
+	}
 	if len(args) > 0 && args[0] == "kamera" {
 		os.Exit(lend.SetupCamera(args[1:]))
 	}
@@ -378,7 +382,7 @@ func RunSetup(args []string) {
 		os.Exit(privacy.SetupVirt(args[1:]))
 	}
 	if len(args) == 0 || args[0] != "ffmpeg" {
-		fmt.Println("pakai: FarGrip.exe setup ffmpeg | firewall | kamera | layar")
+		fmt.Println("pakai: FarGrip.exe setup ffmpeg | firewall | webview | kamera | layar")
 		os.Exit(2)
 	}
 	dir := winapi.ExeDir()
@@ -521,6 +525,12 @@ func SuperviseAgent(stop <-chan struct{}, poke <-chan struct{}) {
 		}
 	})
 	kept := map[string]windows.Handle{filepath.Base(config.InstalledExe()): 0, "ffmpeg.exe": 0} // exe yang dijaga (KeepExe); 0 = belum
+	// Perekam yang dibawa exe ini, juga sesudah FarGrip.exe diganti update. Aplikasi pengguna ikut memakainya.
+	if p, err := media.PlaceRekam(config.InstallDir()); err != nil {
+		log.Printf("perekam untuk layanan: %v (pakai ffmpeg)", err)
+	} else if p != "" {
+		kept[filepath.Base(p)] = 0
+	}
 	defer func() {
 		for _, h := range kept {
 			windows.CloseHandle(h)

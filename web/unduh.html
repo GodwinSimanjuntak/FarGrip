@@ -15,62 +15,86 @@
 <link rel="stylesheet" href="situs.css">
 </head>
 <body>
-<a class="lewati" href="#isi">Lewati ke isi</a>
-<header class="atas"><div class="wadah">
-  <a class="merek" href="/" translate="no"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%231D5BD8'/%3E%3Cg fill='none' stroke='%23fff' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M44.6 18.9A18.5 18.5 0 1 0 30.85 50.5' stroke-width='7.5'/%3E%3Cpath d='M30.5 22.5l23 9-10 4-4 10z' fill='%23fff' stroke-width='2.6'/%3E%3C/g%3E%3C/svg%3E" alt="" width="28" height="28">FarGrip</a>
-  <nav class="menu" aria-label="Utama"><a href="/download" aria-current="page">Unduh</a><a href="/security">Keamanan</a><a href="/help">Bantuan</a><a href="/bangun">Nyalakan PC</a></nav>
-  <div class="bahasa" role="group" translate="no" aria-label="Bahasa / Language"><button type="button" data-lang="en" lang="en" title="English">EN</button><button type="button" data-lang="id" lang="id" title="Bahasa Indonesia">ID</button></div>
-  <a class="tbl kecil" href="/login" data-masuk>Masuk</a>
-</div></header>
+<a class="skip" href="#main">Lewati ke isi</a>
+<header class="top">
+  <div class="container top__row">
+    <a class="brand" href="/" translate="no"><img src="/situs/logo.svg" alt="" width="28" height="28">FarGrip</a>
+    <nav class="top__nav" aria-label="Utama">
+      <a href="/download" aria-current="page">Unduh</a><a href="/security">Keamanan</a><a href="/help">Bantuan</a><a href="/discord" translate="no">Discord</a><a href="/source">Kode sumber</a>
+    </nav>
+    <button class="mode" type="button" data-mode aria-label="Tampilan gelap"><svg class="mode__sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3 7 7M17 17l1.7 1.7M5.3 18.7 7 17M17 7l1.7-1.7"/></svg><svg class="mode__moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8.3 8.3 0 0 1 9.8 4a8.3 8.3 0 1 0 10.2 10.2Z"/></svg></button>
+    <a class="btn btn--quiet btn--small" href="/login" data-signin>Masuk</a>
+    <details class="top__menu"><summary class="btn btn--quiet btn--small">Menu</summary>
+      <nav aria-label="Menu"><a href="/download" aria-current="page">Unduh</a><a href="/security">Keamanan</a><a href="/help">Bantuan</a><a href="/discord" translate="no">Discord</a><a href="/source">Kode sumber</a><button class="mode" type="button" data-mode><svg class="mode__sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3 7 7M17 17l1.7 1.7M5.3 18.7 7 17M17 7l1.7-1.7"/></svg><svg class="mode__moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8.3 8.3 0 0 1 9.8 4a8.3 8.3 0 1 0 10.2 10.2Z"/></svg><span>Tampilan gelap</span></button></nav>
+    </details>
+  </div>
+</header>
 
-<main id="isi">
-<div class="isi wadah">
-  <h1 id="udJudul">Unduh FarGrip</h1>
-  <p class="pengantar">Pasang di PC Windows yang mau dibuka, lalu kendalikan dari HP, browser, atau PC lain.</p>
-  <div class="pasang">
-    <section class="unduhan">
+<main id="main">
+<div class="page container">
+  <header class="page__head"><h1 id="udJudul">Unduh FarGrip</h1>
+  <p class="lead">Pasang di PC Windows yang mau dibuka, lalu kendalikan dari HP, browser, atau PC lain.</p></header>
+  <div class="gets">
+    <section class="get">
       <div>
-      <h2>PC Windows</h2>
-      <p class="ket">Untuk PC yang mau dibuka, dan untuk mengendalikan PC lain.</p>
-      <div id="udAtas" aria-live="polite"><p class="ket" id="udMemuat">Memuat versi terbaru…</p></div>
+        <h2>PC Windows</h2>
+        <p class="note">Untuk PC yang mau dibuka, dan untuk mengendalikan PC lain.</p>
+        <div id="udAtas" class="get__now" aria-live="polite"><p class="note" id="udMemuat">Memuat versi terbaru…</p></div>
       </div>
-      <div class="langkah">
-      <h3>Cara memasang di PC</h3>
-      <ol>
-        <li>Jalankan installernya di PC yang mau dibuka.</li>
-        <li>Aplikasi ini belum ditandatangani secara digital, jadi Windows bisa menampilkan peringatan. Klik Info selengkapnya, lalu Tetap jalankan.</li>
-        <li>Buka FarGrip dan masuk akun, atau catat ID dan password yang tampil di sana.</li>
-        <li>Dari perangkat lain, masuk akun atau pakai ID itu. Cukup browser, tidak perlu memasang apa pun. <a href="/login">Buka halaman masuk</a></li>
-      </ol>
+      <div class="steps">
+        <h3>Cara memasang di PC</h3>
+        <ol>
+          <li>Jalankan installernya di PC yang mau dibuka.</li>
+          <li>Aplikasi ini belum ditandatangani secara digital, jadi Windows bisa menampilkan peringatan. Klik Info selengkapnya, lalu Tetap jalankan.</li>
+          <li>Buka FarGrip dan masuk akun, atau catat ID dan password yang tampil di sana.</li>
+          <li>Dari perangkat lain, masuk akun atau pakai ID itu. Cukup browser, tidak perlu memasang apa pun. <a href="/login">Buka halaman masuk</a></li>
+        </ol>
       </div>
     </section>
-    <section class="unduhan" id="udHp">
+    <section class="get" id="udHp">
       <div>
-      <h2>HP Android</h2>
-      <p class="ket">Untuk mengendalikan PC. HP-nya sendiri tidak bisa diremote.</p>
-      <div id="udApk" aria-live="polite"><p class="ket">Memuat versi terbaru…</p></div>
+        <h2>HP Android</h2>
+        <p class="note">Untuk mengendalikan PC. HP-nya sendiri tidak bisa diremote.</p>
+        <div id="udApk" class="get__now" aria-live="polite"><p class="note">Memuat versi terbaru…</p></div>
       </div>
-      <div class="langkah">
-      <h3>Cara memasang di HP</h3>
-      <ol>
-        <li>Buka halaman ini di HP, lalu unduh APK-nya.</li>
-        <li>Buka berkas yang terunduh. Kalau Android bertanya, izinkan browser itu memasang aplikasi.</li>
-        <li>Buka FarGrip dan masuk dengan akun yang sama seperti di PC-mu.</li>
-        <li>Pilih PC-nya, lalu tekan Sambungkan.</li>
-      </ol>
+      <div class="steps">
+        <h3>Cara memasang di HP</h3>
+        <ol>
+          <li>Buka halaman ini di HP, lalu unduh APK-nya.</li>
+          <li>Buka berkas yang terunduh. Kalau Android bertanya, izinkan browser itu memasang aplikasi.</li>
+          <li>Buka FarGrip dan masuk dengan akun yang sama seperti di PC-mu.</li>
+          <li>Pilih PC-nya, lalu tekan Sambungkan.</li>
+        </ol>
+      </div>
+    </section>
+    <section class="get" id="udIos">
+      <div>
+        <h2>iPhone dan iPad</h2>
+        <p class="note">Untuk mengendalikan PC. Perangkatnya sendiri tidak bisa diremote.</p>
+        <div class="get__now"><p class="btn btn--soon">Segera hadir</p><p class="note">Sampai aplikasinya terbit, FarGrip dipakai di Safari, tanpa memasang apa pun.</p></div>
+      </div>
+      <div class="steps">
+        <h3>Cara memakainya di Safari</h3>
+        <ol>
+          <li><a href="/login">Buka halaman masuk</a> di iPhone atau iPad.</li>
+          <li>Masuk dengan akun yang sama seperti di PC-mu, atau pakai ID PC itu.</li>
+          <li>Pilih PC-nya, lalu tekan Sambungkan.</li>
+        </ol>
       </div>
     </section>
   </div>
-  <div class="lanjut" id="udBawah" hidden></div>
-  <noscript><p class="ket">Halaman ini membaca versi terbaru dengan JavaScript. Tanpa itu, installernya tetap bisa diunduh: <a href="/dl/FarGrip-Setup.exe">FarGrip-Setup.exe</a></p></noscript>
+  <div class="after" id="udBawah" hidden></div>
+  <noscript><p class="note">Halaman ini membaca versi terbaru dengan JavaScript. Tanpa itu, installernya tetap bisa diunduh: <a href="/dl/FarGrip-Setup.exe">FarGrip-Setup.exe</a></p></noscript>
 </div>
 </main>
 
-<footer class="kaki"><div class="wadah">
-  <a class="merek" href="/" translate="no"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%231D5BD8'/%3E%3Cg fill='none' stroke='%23fff' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M44.6 18.9A18.5 18.5 0 1 0 30.85 50.5' stroke-width='7.5'/%3E%3Cpath d='M30.5 22.5l23 9-10 4-4 10z' fill='%23fff' stroke-width='2.6'/%3E%3C/g%3E%3C/svg%3E" alt="" width="28" height="28">FarGrip</a>
-  <nav aria-label="Halaman lain"><a href="/download">Unduh</a><a href="/login">Masuk</a><a href="/bangun">Nyalakan PC</a><a href="/security">Keamanan</a><a href="/help">Bantuan</a><a href="/license">Sumber terbuka</a><a href="/privacy">Privasi</a><a href="/terms">Syarat</a></nav>
-</div></footer>
-
+<footer class="foot">
+  <div class="container">
+    <p class="foot__mark" translate="no">FarGrip</p>
+    <nav class="foot__nav" aria-label="Halaman lain"><a href="/download">Unduh</a><a href="/login">Masuk</a><a href="/security">Keamanan</a><a href="/help">Bantuan</a><a href="/discord" translate="no">Discord</a><a href="/license">Sumber terbuka</a><a href="/privacy">Privasi</a><a href="/terms">Syarat</a><a href="mailto:support@fargrip.com" translate="no">support@fargrip.com</a></nav>
+    <p class="foot__legal">Hak cipta © 2026 Godwin Nathaniel Simanjuntak (Preman Hosting). Berlisensi GPL-3.0.</p>
+  </div>
+</footer>
 <script src="i18n-dom.js"></script>
 <script src="situs.js"></script>
 <script src="unduh.js"></script>

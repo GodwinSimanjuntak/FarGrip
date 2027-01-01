@@ -4,6 +4,7 @@
 // sendiri, dengan nomor versinya sendiri: /dl/android.json (android/build.sh). Hub tanpa berkas itu tidak menampilkannya.
 (function () {
   const $ = (s) => document.querySelector(s), DL = location.origin + '/dl/', CADANGAN = DL + 'FarGrip-Setup.exe';
+  const rapi = (v) => v.replace(/(\w)'(?=\w)/g, '$1\u2019'); // tanda petik seperti di halamannya (curly di halaman.go)
   const teks = (v) => (typeof v === 'string' ? v.trim() : ''), daftar = (v) => (Array.isArray(v) ? v : []);
   // isi rilis.json selalu dipasang sebagai teks biasa
   const el = (tag, kelas, ...anak) => { const e = document.createElement(tag); if (kelas) e.className = kelas; for (const a of anak) if (a) e.append(a); return e; };
@@ -14,9 +15,9 @@
   const tanggal = (s) => (/^\d{4}-\d\d-\d\d$/.test(teks(s)) && !isNaN(Date.parse(s)) ? new Intl.DateTimeFormat(bdLang.locale, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(s)) : '');
   const sha = (f) => { const h = teks(f.sha256).toLowerCase(); return /^[0-9a-f]{64}$/.test(h) ? h : ''; };
   const tautan = (f, tulisan, kelas) => { const a = el('a', kelas, tulisan); a.href = f.url; return a; };
-  const poin = (n) => { const p = daftar(n && (n[bdLang.lang] || n.id || n.en)).map(teks).filter(Boolean); return p.length ? el('ul', '', ...p.map((x) => el('li', '', x))) : null; };
-  const lipat = (nama, ...isi) => el('details', '', el('summary', '', nama), el('div', 'dalam', ...isi));
-  const ANDROID = /Android/.test(navigator.userAgent); // di sana aplikasinya di urutan pertama, dan tombolnya yang biru
+  const poin = (n) => { const p = daftar(n && (n[bdLang.lang] || n.id || n.en)).map(teks).filter(Boolean); return p.length ? el('ul', '', ...p.map((x) => el('li', '', rapi(x)))) : null; };
+  const lipat = (nama, ...isi) => el('details', '', el('summary', '', nama), el('div', 'folds__in', ...isi));
+  const DI = document.documentElement.dataset.device, ANDROID = DI === 'android', IOS = DI === 'ios'; // perangkat pengunjung (situs.js): bagiannya di urutan pertama, dan tombolnya yang biru
   const versiTeks = (v, d) => [tr('Versi {v}', { v: teks(v) }), tanggal(d)].filter(Boolean).join(', ');
 
   async function ambil(url) {
@@ -43,46 +44,46 @@
   }
   function android(a) {
     $('#udHp').hidden = !a;
-    $('.pasang').classList.toggle('satu', !a);
     if (!a) return;
     const n = Number.isInteger(a.android) ? a.android : 8;
     $('#udApk').replaceChildren(...[
-      tautan(a, tr('Unduh untuk Android'), 'tbl' + (ANDROID ? ' utama' : '')), // i18n-ok: kelas CSS
-      el('p', 'ket', [versiTeks(a.version, a.date), ukuran(a.size)].filter(Boolean).join(', ')),
-      el('p', 'kecil-teks', a.beta ? tr('Masih versi uji coba, untuk Android {n} ke atas.', { n }) : tr('Untuk Android {n} ke atas.', { n })),
-      sha(a) && el('p', 'kecil-teks', tr('SHA-256 APK, untuk memastikan berkasnya asli'), el('code', 'sha', sha(a))),
+      tautan(a, tr('Unduh untuk Android'), ANDROID ? 'btn' : 'btn btn--quiet'), // i18n-ok: kelas CSS
+      el('p', 'note', [versiTeks(a.version, a.date), ukuran(a.size)].filter(Boolean).join(', ')),
+      el('p', 'small', a.beta ? tr('Masih versi uji coba, untuk Android {n} ke atas.', { n }) : tr('Untuk Android {n} ke atas.', { n })),
+      sha(a) && el('p', 'small', tr('SHA-256 APK, untuk memastikan berkasnya asli'), el('code', 'sum', sha(a))),
     ].filter(Boolean));
   }
   async function muat() {
     const [k, a] = await Promise.all([baca(), bacaAndroid()]);
     android(a);
     if (!k) {
-      const b = el('button', 'tbl', tr('Coba lagi'));
+      const b = el('button', 'btn btn--quiet', tr('Coba lagi')); // i18n-ok: kelas CSS
       b.type = 'button'; b.onclick = muat;
-      $('#udAtas').replaceChildren(el('p', 'ket', tr('Unduhan sedang tidak tersedia, coba lagi sebentar.')), el('p', 'ket', b));
+      $('#udAtas').replaceChildren(el('p', 'note', rapi(tr('Unduhan sedang tidak tersedia, coba lagi sebentar.'))), el('p', 'note', b));
       return;
     }
     const cari = (kind) => k.files.find((f) => f.kind === kind), win = cari('windows-installer'), port = cari('windows-portable');
     if (k.nama) { $('#udJudul').textContent = tr('Unduh {nama}', { nama: k.nama }); document.title = document.title.replace('FarGrip', k.nama); }
     const atas = [];
-    if (win) atas.push(tautan(win, tr('Unduh untuk Windows'), 'tbl' + (a && ANDROID ? '' : ' utama'))); // i18n-ok: kelas CSS
-    atas.push(el('p', 'ket', [versiTeks(k.versi, k.tgl), win && ukuran(win.size)].filter(Boolean).join(', ')));
-    if (port) atas.push(el('p', 'kecil-teks', tautan(port, tr('Unduh versi portable')), ' (' + [tr('satu berkas, tanpa dipasang'), ukuran(port.size)].filter(Boolean).join(', ') + ')'));
-    if (win && sha(win)) atas.push(el('p', 'kecil-teks', tr('SHA-256 installer, untuk memastikan berkasnya asli'), el('code', 'sha', sha(win))));
+    if (win) atas.push(tautan(win, tr('Unduh untuk Windows'), (a && ANDROID) || IOS ? 'btn btn--quiet' : 'btn')); // i18n-ok: kelas CSS
+    atas.push(el('p', 'note', [versiTeks(k.versi, k.tgl), win && ukuran(win.size)].filter(Boolean).join(', ')));
+    if (port) atas.push(el('p', 'small', tautan(port, tr('Unduh versi portable')), ' (' + [tr('satu berkas, tanpa dipasang'), ukuran(port.size)].filter(Boolean).join(', ') + ')'));
+    if (win && sha(win)) atas.push(el('p', 'small', tr('SHA-256 installer, untuk memastikan berkasnya asli'), el('code', 'sum', sha(win))));
     $('#udAtas').replaceChildren(...atas);
 
     const bawah = [], lipatan = [], baru = poin(k.notes[0]);
     const LINUX = { 'linux-amd64': tr('x86-64, untuk PC dan server biasa'), 'linux-arm64': tr('ARM 64-bit, misalnya Raspberry Pi 4 dan 5'), 'linux-arm': tr('ARM 32-bit, misalnya Raspberry Pi lama dan router') };
-    if (baru) bawah.push(el('div', 'baru', el('h2', '', tr('Yang baru di versi {v}', { v: teks(k.versi) })), baru));
+    if (baru) bawah.push(el('div', 'news', el('h2', '', rapi(tr('Yang baru di versi {v}', { v: teks(k.versi) }))), baru));
     const linux = Object.keys(LINUX).map(cari).filter(Boolean);
-    if (linux.length) lipatan.push(lipat(tr('Untuk Linux'), el('p', '', tr('Program untuk menjalankan hub sendiri dan untuk penjaga yang menyalakan PC. Bukan aplikasi untuk mengendalikan PC.')),
-      el('ul', '', ...linux.map((f) => el('li', '', tautan(f, LINUX[f.kind]), ukuran(f.size) && ' (' + ukuran(f.size) + ')', sha(f) && el('code', 'sha', sha(f)))))));
+    if (linux.length) lipatan.push(lipat(tr('Untuk Linux'), el('p', '', rapi(tr('Program untuk menjalankan hub sendiri dan untuk penjaga yang menyalakan PC. Bukan aplikasi untuk mengendalikan PC.'))),
+      el('ul', '', ...linux.map((f) => el('li', '', tautan(f, LINUX[f.kind]), ukuran(f.size) && ' (' + ukuran(f.size) + ')', sha(f) && el('code', 'sum', sha(f)))))));
     const lama = k.notes.slice(1).filter((n) => n && teks(n.version) && poin(n));
     if (lama.length) lipatan.push(lipat(tr('Versi sebelumnya'), ...lama.flatMap((n) => [el('h3', '', versiTeks(n.version, n.date)), poin(n)])));
-    if (lipatan.length) bawah.push(el('div', 'lipat', ...lipatan));
+    if (lipatan.length) bawah.push(el('div', 'folds', ...lipatan));
     $('#udBawah').replaceChildren(...bawah);
     $('#udBawah').hidden = !bawah.length;
   }
-  if (ANDROID) $('.pasang').prepend($('#udHp'));
+  if (ANDROID) $('.gets').prepend($('#udHp'));
+  if (IOS) { $('.gets').prepend($('#udIos')); $('#udIos .get__now').append(tautan({ url: '/login' }, tr('Buka di browser'), 'btn')); } // i18n-ok: alamat dan kelas CSS
   muat();
 })();

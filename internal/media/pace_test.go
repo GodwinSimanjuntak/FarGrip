@@ -75,18 +75,18 @@ func TestGrabCount(t *testing.T) {
 		}
 	}
 	feed(61, time.Second/60)
-	if r := g.rate(); r < 59 || r > 61 {
+	if r := g.rate(time.Second); r < 59 || r > 61 {
 		t.Errorf("60 fps terbaca %.1f", r)
 	}
 	feed(1, 3*time.Second) // tangkapannya sempat berhenti: jeda itu bukan lambat
 	feed(30, time.Second/30)
-	if r := g.rate(); r < 29 || r > 31 {
+	if r := g.rate(time.Second); r < 29 || r > 31 {
 		t.Errorf("30 fps sesudah jeda terbaca %.1f", r)
 	}
-	if feed(5, time.Second/30); g.rate() != 0 {
+	if feed(5, time.Second/30); g.rate(time.Second) != 0 {
 		t.Error("seperenam detik dianggap cukup untuk menilai")
 	}
-	if g.rate() != 0 {
+	if g.rate(time.Second) != 0 {
 		t.Error("tidak ada frame, tetapi terukur")
 	}
 }

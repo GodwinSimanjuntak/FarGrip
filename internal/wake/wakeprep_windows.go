@@ -170,6 +170,16 @@ func (w WinWake) Facts() (f WakeFacts) {
 			c.Wake = "no"
 		}
 		c.Magic, c.Any, c.Locked = w.State(c.ID, MagicVal), w.State(c.ID, patternVal), w.locked(c.ID)
+		for _, name := range shutVals {
+			switch w.State(c.ID, name) {
+			case "off":
+				c.Shut, c.Off = "off", append(c.Off, name)
+			case "on":
+				if c.Shut == "" {
+					c.Shut = "on"
+				}
+			}
+		}
 		f.Cards = append(f.Cards, c)
 	}
 	caps, _ := PowerCaps()

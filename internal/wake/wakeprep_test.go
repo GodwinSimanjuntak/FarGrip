@@ -95,6 +95,7 @@ type fakeWake struct {
 	f        WakeFacts
 	reg      map[string]WakeValue // MagicVal
 	anyV     map[string]WakeValue // patternVal
+	shutV    map[string]WakeValue // S5WakeOnLan
 	def      string               // bawaan driver untuk MagicVal yang tidak ada
 	noStart  int                  // kartunya gagal dimulai ulang sebanyak ini
 	reboot   bool
@@ -123,14 +124,17 @@ func (w *fakeWake) Facts() WakeFacts {
 	return f
 }
 func (w *fakeWake) vals(name string) map[string]WakeValue {
-	if name == patternVal {
+	switch name {
+	case patternVal:
 		return w.anyV
+	case shutVals[0]:
+		return w.shutV
 	}
 	return w.reg
 }
 func (w *fakeWake) Value(id, name string) (WakeValue, error) { return w.vals(name)[id], nil }
 func (w *fakeWake) SetValue(id, name string, v WakeValue) error {
-	w.did = append(w.did, map[string]string{MagicVal: "magic", patternVal: "biasa"}[name])
+	w.did = append(w.did, map[string]string{MagicVal: "magic", patternVal: "biasa", shutVals[0]: "mati"}[name])
 	w.vals(name)[id] = v
 	return nil
 }
@@ -154,12 +158,21 @@ func (w *fakeWake) Restart(id string) (bool, error) {
 		if c.Any != "" {
 			c.Any = onOff(w.anyV[id], "1")
 		}
+		if c.Shut != "" {
+			c.Shut, c.Off = onOff(w.shutV[id], "0"), nil
+			if c.Shut == "off" {
+				c.Off = shutVals[:1]
+			}
+		}
 	}
 	return w.reboot, nil
 }
 func (w *fakeWake) Forget() error { w.disk = nil; return nil }
 func (w *fakeWake) SetWake(c WakeCard, on bool) error {
 	w.did = append(w.did, "wake")
+	if w.card(c.ID).Wake == "no" { // Windows tidak menawarkannya
+		return errors.New("powercfg: exit status 1")
+	}
 	if x := w.card(c.ID); !w.deaf {
 		x.Wake = "off"
 		if on {
@@ -206,6 +219,33 @@ func newFakeWake() *fakeWake {
 		{ID: testkit.CardA, Name: "Ethernet", Dev: "Kartu Uji", Wired: true, Up: true, Wake: "off", Magic: "off"},
 		{ID: testkit.CardB, Name: "Wi-Fi", Dev: "Nirkabel Uji", Up: true, Wake: "off", Magic: "on"}}},
 		reg: map[string]WakeValue{testkit.CardA: {true, "0"}, testkit.CardB: {}}, anyV: map[string]WakeValue{}, fastV: WakeValue{true, "1"}}
+}
+
+// Modern Standby: Windows tidak memberi kartunya izin membangunkan PC, juga sesudah paket ajaibnya menyala. Itu bukan kegagalan, karena dari
+// Shut down izin itu tidak dipakai; yang diatur di sana setelan drivernya sendiri. Dulu tertulis "Gagal: ... powercfg: exit status 1".
+func TestWakeStepModernStandby(t *testing.T) {
+	w := newFakeWake()
+	w.f.Sleep, w.f.Standby, w.f.Fast = false, true, "off"
+	c := w.card(testkit.CardA)
+	c.Wake, c.Shut, c.Off, w.shutV = "no", "off", shutVals[:1], map[string]WakeValue{testkit.CardA: {true, "0"}}
+	start := w.Facts()
+	d := runWakeStep(w, wakeStep{Card: testkit.CardA}, time.Unix(1000, 0))
+	if want := []wakeChange{{"Ethernet", "magic", "off", "on"}, {"Ethernet", "shut", "off", "on"}}; d.Error != "" || !reflect.DeepEqual(d.Changed, want) || slices.Contains(w.did, "wake") {
+		t.Fatalf("laporan: %+v, %v", d, w.did)
+	}
+	f := w.Facts()
+	if f.advise(false); f.Cards[0].Fix || !reflect.DeepEqual(f.Cards[0].Advice, []string{"shutonly", "standby"}) {
+		t.Fatalf("sarannya: %+v", f.Cards[0])
+	}
+	if d = runWakeStep(w, wakeStep{Undo: true}, time.Unix(2000, 0)); d.Error != "" || !reflect.DeepEqual(w.Facts(), start) || w.shutV[testkit.CardA].V != "0" {
+		t.Fatalf("dikembalikan: %+v %+v", d, w.Facts().Cards[0])
+	}
+	// hanya setelan sesudah Shut down yang mati: itu saja yang ditulis
+	c = w.card(testkit.CardA)
+	c.Magic, w.reg[testkit.CardA], w.did = "on", WakeValue{true, "1"}, nil
+	if d = runWakeStep(w, wakeStep{Card: testkit.CardA}, time.Unix(3000, 0)); d.Error != "" || strings.Join(w.did, " ") != "catat mati restart" {
+		t.Fatalf("hanya setelan sesudah Shut down: %+v %v", d, w.did)
+	}
 }
 
 // Langkah Administrator: nilai semula dicatat sebelum ada yang diubah, laporannya persis yang berubah, dan semuanya bisa

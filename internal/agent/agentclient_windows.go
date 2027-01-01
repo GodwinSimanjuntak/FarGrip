@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -77,8 +78,23 @@ func AgentVideoSource(s network.VideoSettings, enc string, fails int) (io.ReadCl
 }
 
 // AgentVersion = versi agen yang menerima aplikasi ini. Galat bila agen tidak ada, atau menolak karena exe-nya beda.
-func AgentVersion() (string, error) {
-	f, err := AgentOpen(AgentHello{Role: "version"}, install.AgentBusyWait)
+func AgentVersion() (string, error) { return agentAsk(AgentHello{Role: "version"}) }
+
+// AgentBoost meminta agen mendahulukan perekam layar pid di kartu grafis, supaya game yang memenuhinya tidak membuat tangkapannya antre.
+// Windows tidak mengizinkannya untuk pengguna biasa.
+func AgentBoost(pid int) error {
+	switch line, err := agentAsk(AgentHello{Role: "gpu", Pid: pid}); {
+	case err != nil:
+		return err
+	case line != "ok":
+		return errors.New(line)
+	}
+	return nil
+}
+
+// agentAsk = jawaban satu baris agen atas hello.
+func agentAsk(hello AgentHello) (string, error) {
+	f, err := AgentOpen(hello, install.AgentBusyWait)
 	if err != nil {
 		return "", err
 	}

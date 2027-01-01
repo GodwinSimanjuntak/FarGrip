@@ -535,6 +535,17 @@ async function openGoogle(ctx, { step = '', noPw = true, storage = {}, devices, 
 }
 
 // Situs hub di HP, dan geseran layar sambutannya (web/sambut.js)
+// kolom password yang tampil di form itu harus sejumlah n, dengan mata di dalam ujung kanannya, semuanya tampil atau semuanya tertutup
+const eyes = async (page, form, n, shown, what) => {
+  const l = await page.$$eval(form + ' .pwbox', (l) => l.filter((e) => e.checkVisibility()).map((e) => {
+    const [i, b] = e.children, r = i.getBoundingClientRect(), q = b.getBoundingClientRect(), v = b.querySelector('svg').getBoundingClientRect();
+    return [i.type, b.getAttribute('aria-label'), b.title, b.querySelector('use').getAttribute('href'), q.top >= r.top && q.bottom <= r.bottom && q.right <= r.right && r.right - q.right < 3 && q.width >= 44 && q.height >= r.height - 2,
+      Math.abs(v.top + v.height / 2 - r.top - r.height / 2) < 1.5 && v.width === 18, parseFloat(getComputedStyle(i).paddingRight) >= q.width].join();
+  }));
+  const t = shown ? 'Sembunyikan password' : 'Tampilkan password', want = [shown ? 'text' : 'password', t, t, shown ? '#i-eye' : '#i-eyeoff', true, true, true].join();
+  expect(l.length === n && l.every((x) => x === want), what + ' (' + form + '): ' + JSON.stringify(l));
+};
+const caret = (page) => page.evaluate(() => { const e = document.activeElement; return e.id + ' ' + e.value + ' ' + e.selectionStart; });
 const onPhone = (ctx, opts = {}) => ({ ...ctx, open: (st, b, q) => { st.pageOpts = { viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true, ...opts }; return ctx.open(st, b, q); } });
 const slide = (page) => page.evaluate(() => { const at = document.querySelector('.hello-lines').getBoundingClientRect().left; return [...document.querySelectorAll('.hello-lines p')].filter((e) => getComputedStyle(e).visibility === 'visible').map((e) => (Math.abs(e.getBoundingClientRect().left - at) < 1 ? e.textContent : '(bergeser)')).join(); });
 async function swipe(page, dx, { dy = 0, steps = 8, rest = 0, up = true } = {}) { // dari tengah gambarnya
@@ -1888,6 +1899,18 @@ const SCENARIOS = {
   // Jendela sesi remote selalu gelap, apa pun temanya (isinya layar PC lain); hanya dialognya yang ikut tema, juga saat
   // tema diganti dari dasbor selagi sesi berjalan. Ke aplikasi ia selalu meminta bingkai gelap dan tidak pernah ikut
   // mengabarkan pilihan tema (itu urusan dasbor: kalau ikut, pilihan tersimpan bisa tertimpa).
+  async 'jendela sesi: tulisannya sejak lukisan pertama'(ctx) {
+    const look = (pg) => pg.evaluate(() => { const v = (q) => { const e = document.querySelector(q); return !!e && e.checkVisibility(); }; return [getComputedStyle(document.documentElement, '::before').content.replace(/"/g, ''), v('#home') ? 'form ID' : '', v('#shell') ? 'dasbor' : '', v('#session') ? 'sesi' : ''].filter(Boolean).join(); });
+    for (const [lang, text] of [['id', 'Menyambungkan…'], ['en', 'Connecting…']]) {
+      const st = baseState(); st.storage = { 'bd.lang': lang }; st.routes = { '/api/local/ticket': (req, res, b, json) => json({ id: '444555666', password: '', name: 'OFFICE-PC' }) };
+      let first = ''; // selagi app.js belum sampai: dulu form ID halaman PC di LAN yang tampil di sini
+      const { page } = await ctx.open(st, (pg) => pg.route('**/app.js', async (r) => { await pg.waitForTimeout(150); first = await look(pg); await r.continue(); }), '?app=1&s=tiket');
+      expect(first === text, lang + ', sebelum skripnya jalan: ' + first);
+      expect((await look(page)) === 'none,sesi' && (await page.textContent('#waiting')) === text, lang + ', sesudahnya: ' + await look(page) + ', ' + await page.textContent('#waiting'));
+    }
+    const { page } = await ctx.open(baseState()); expect((await look(page)) === 'none,dasbor', 'jendela utama: ' + await look(page));
+  },
+
   async 'tema: jendela sesi tetap gelap, dialognya ikut tema'(ctx) {
     const st = baseState();
     st.storage = { 'bd.theme': 'light' };
@@ -4338,50 +4361,73 @@ const SCENARIOS = {
     const { page } = await ctx.open(st, cspWatch, '');
     const at = () => { const u = new URL(page.url()); return u.pathname + u.hash; }, go = (p) => page.goto(new URL(p, page.url()).href);
     const until = async (cond, what) => { await waitFor(page, cond); expect(await cond(), what + ' (di ' + at() + ')'); };
-    // belum memilih bahasa: Inggris, di halaman depan dan di aplikasinya; pilihan Indonesia disimpan
+    // Inggris, di halaman depan dan di aplikasinya, dan tanpa tombol bahasa
     expect((await page.textContent('h1')) === 'Your PC, from anywhere.' && (await page.evaluate(() => document.documentElement.lang)) === 'en', 'tanpa pilihan bahasa: ' + await page.textContent('h1'));
     await go('/login');
     await until(() => visible(page, '#authModal'), '/login tanpa pilihan bahasa');
     expect((await page.textContent('#authTitle')) === 'Sign in to FarGrip', '/login tanpa pilihan bahasa: ' + await page.textContent('#authTitle'));
     await go('/');
-    await Promise.all([page.waitForNavigation(), page.click('.bahasa [data-lang=id]')]);
-    expect(at() === '/id/' && (await page.textContent('h1')) === 'Buka PC-mu dari mana saja.', 'halaman depan: ' + at() + ' ' + await page.textContent('h1'));
-    expect(JSON.stringify(await page.$$eval('.buka .aksi a', (a) => a.map((x) => x.textContent + ' ' + x.getAttribute('href')))) === '["Unduh untuk Windows /id/download","Masuk /login"]', 'tombol halaman depan');
-    // gambarnya satu, sesuai bahasa, tema, dan lebar layarnya; HP tidak melebar
-    const shots = () => page.$$eval('.layar img', (a) => a.filter((x) => x.checkVisibility()).map((x) => x.getAttribute('src').replace(/^\/situs\/|\.webp$/g, '')).join());
-    expect((await shots()) === 'perangkat-id-terang,sesi-id-terang,bangun-id-terang', 'gambar: ' + await shots());
-    await page.emulateMedia({ colorScheme: 'dark' });
+    expect(!(await page.$('[data-lang]')) && JSON.stringify(await page.$$eval('.hero .actions a', (a) => a.map((x) => x.textContent + ' ' + x.getAttribute('href')))) === '["Download for Windows /download","Source code /source"]', 'tombol halaman depan');
+    // terang atau gelap: satu tombol, berlaku juga di aplikasinya. Kembali ke yang sama dengan perangkatnya berarti ikut perangkat lagi
+    const tema = () => page.evaluate(() => [document.documentElement.dataset.theme, localStorage.getItem('bd.theme') || '-', [...document.querySelectorAll('[data-mode]')].filter((b) => b.checkVisibility()).map((b) => b.getAttribute('aria-label') || b.textContent).join()].join(' '));
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+    await until(async () => (await tema()) === 'light - Dark mode', 'tema awal ' + await tema());
+    await page.click('.top__row > [data-mode]');
+    await until(async () => (await tema()) === 'dark dark Light mode', 'digelapkan ' + await tema());
+    await go('/login');
+    await until(async () => (await page.evaluate(() => document.documentElement.dataset.theme)) === 'dark' && visible(page, '#authModal'), '/login tidak ikut gelap');
+    await go('/help');
+    await until(async () => (await tema()) === 'dark dark Light mode', 'gelapnya tidak diingat ' + await tema());
+    await page.click('.top__row > [data-mode]');
+    await until(async () => (await tema()) === 'light - Dark mode', 'diterangkan ' + await tema());
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    await until(async () => (await tema()) === 'dark - Light mode', 'tidak ikut perangkat lagi ' + await tema());
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+    await go('/');
+    // film hanya di layar besar dan ditahan dengan satu klik; yang mengurangi gerakan hanya melihat gambarnya
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.setViewportSize({ width: 1280, height: 780 });
+    await go('/');
+    await until(async () => await visible(page, '[data-film-toggle]') && page.evaluate(() => !document.querySelector('.stage__pc video').paused), 'film di halaman depan');
+    await page.click('[data-film-toggle]');
+    expect(await page.evaluate(() => document.querySelector('.stage__pc video').paused && document.querySelector('[data-film-toggle]').getAttribute('aria-label') === 'Play the film'), 'film tidak bisa ditahan');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await go('/');
+    expect(!(await page.$('.stage__pc video')) && !(await visible(page, '[data-film-toggle]')), 'film tetap jalan walau gerakan dikurangi');
+    // di HP tombol terang/gelapnya di ujung menu, dan menunya tertutup dengan Escape
     await page.setViewportSize({ width: 360, height: 780 });
-    await waitFor(page, () => page.evaluate(() => document.documentElement.dataset.theme === 'dark'));
-    expect((await shots()) === 'hp-id-gelap,sesihp-id-gelap,bangun-id-gelap', 'gambar di HP, gelap: ' + await shots());
-    for (const p of SITE) { // alamat biasa mengantar pembaca Indonesia ke halaman Indonesianya
+    const menu = () => page.evaluate(() => document.querySelector('.top__menu nav').checkVisibility()); // isi <details> yang tertutup tetap punya ukuran
+    expect(!(await visible(page, '.top__row > [data-mode]')) && await visible(page, '.top__menu summary') && !(await menu()), 'bilah atas di HP');
+    await page.click('.top__menu summary');
+    expect(await menu() && await visible(page, '.top__menu [data-mode]') && (await tema()) === 'light - Dark mode' && await page.evaluate(() => document.querySelector('.top__menu nav').getBoundingClientRect().left >= 0), 'menu di HP');
+    await page.keyboard.press('Escape');
+    expect(!(await menu()), 'Escape tidak menutup menunya');
+    await page.click('.top__menu summary');
+    await page.click('.top__menu [data-mode]');
+    await until(async () => (await tema()) === 'dark dark Light mode', 'digelapkan dari menu di HP ' + await tema());
+    await page.click('.top__menu [data-mode]');
+    for (const p of [...SITE, '/id/privacy', '/id/terms']) {
       await go(p);
-      await until(async () => at() === '/id' + p && (await page.$$eval('.kaki a[href="/id/license"]', (a) => a.map((x) => x.textContent).join())) === 'Sumber terbuka', 'kaki halaman ' + p);
+      await until(async () => at() === p && (await page.$$eval('.foot a[href="/license"]', (a) => a.map((x) => x.textContent).join())) === (p.startsWith('/id') ? 'Sumber terbuka' : 'Open source'), 'kaki halaman ' + p);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'melebar di HP: ' + p);
       for (const theme of ['light', 'dark']) {
-        await page.emulateMedia({ colorScheme: theme });
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
         await waitFor(page, () => page.evaluate((x) => document.documentElement.dataset.theme === x && !document.documentElement.classList.contains('theme-swap'), theme));
-        await page.evaluate(() => document.querySelectorAll('details').forEach((d) => { d.open = true; }));
+        await page.evaluate(() => document.querySelectorAll('.page details').forEach((d) => { d.open = true; }));
         const bad = await contrastIssues(page);
         expect(!bad.length, 'kontras ' + p + ' ' + theme + ': ' + JSON.stringify(bad).slice(0, 300));
       }
     }
     await page.emulateMedia({ colorScheme: 'light' });
     await page.setViewportSize({ width: 1200, height: 780 });
-    // bahasa: disimpan, dan berlaku juga di halaman lain dan di aplikasinya
-    await go('/');
-    await Promise.all([page.waitForNavigation(), page.click('.bahasa [data-lang=en]')]);
-    expect(at() === '/' && (await page.textContent('h1')) === 'Your PC, from anywhere.' && (await page.evaluate(() => document.documentElement.lang)) === 'en' && (await shots()).startsWith('perangkat-en-terang'), 'halaman depan berbahasa Inggris');
-    await go('/login');
-    await waitFor(page, () => visible(page, '#authModal'));
-    expect((await page.textContent('#authTitle')) === 'Sign in to FarGrip', 'bahasa di /login');
+    // yang memilih bahasa Indonesia di aplikasinya tetap mendapat halaman umum yang sama
     await page.evaluate(() => localStorage.setItem('bd.lang', 'id'));
     // tautan lama "alamat-hub/#ID" sampai di aplikasinya dengan ID itu
     await go('/#444555666');
     await until(async () => at() === '/login#444555666' && visible(page, '#stTarget'), 'tautan ber-ID');
     expect((await page.inputValue('#stTarget')).replace(/\s/g, '') === '444555666', 'ID dari tautan: ' + await page.inputValue('#stTarget'));
     await go('/');
-    await until(async () => at() === '/id/', 'halaman depan dengan pilihan Indonesia');
+    await until(async () => at() === '/' && (await page.textContent('h1')) === 'Your PC, from anywhere.', 'halaman depan dengan pilihan Indonesia');
     await page.evaluate(() => { location.hash = '777888999'; }); // ditempel selagi halaman depan terbuka
     await until(async () => at() === '/login#777888999', 'ID yang ditempel');
     // masuk: /login jadi /app, halaman depan menawarkan dasbornya, dan keluar kembali ke /login
@@ -4396,8 +4442,8 @@ const SCENARIOS = {
     await reload(page);
     expect(at() === '/app' && !(await visible(page, '#authModal')), 'dimuat ulang di /app');
     await page.click('.tb-brand');
-    await until(async () => at() === '/id/' && (await page.$$eval('[data-masuk]', (a) => a.map((x) => x.textContent + x.getAttribute('href')).join())) === 'Buka dasbor/login,Buka dasbor/login', 'tombol halaman depan sesudah masuk');
-    await page.click('.buka [data-masuk]');
+    await until(async () => at() === '/' && (await page.$$eval('[data-signin]', (a) => a.map((x) => x.textContent + x.getAttribute('href')).join())) === 'Dashboard/login', 'tombol halaman depan sesudah masuk');
+    await page.click('[data-signin]');
     await until(async () => at() === '/app', 'Buka dasbor');
     await page.click('#sideAcct');
     await page.click('#acctLogout');
@@ -4444,9 +4490,12 @@ const SCENARIOS = {
     expect(!sent().some((b) => b.new) && (await page.inputValue('#authCode')) === '' && /^Untuk akun gilang@contoh\.id/.test(await page.textContent('#authSub')) && await visible(page, '#authNote'), 'langkah ketiga: ' + JSON.stringify(sent().pop()));
     // tidak sama: disebut begitu ketikannya menyimpang, bukan selagi masih mungkin sama
     const pair = async () => (await visible(page, '#authPwErr') ? await page.textContent('#authPwErr') : '');
-    await page.fill('#authPw', 'kalimat-rahasia'); await page.click('#authPw2'); await page.keyboard.type('kalimat'); expect((await pair()) === '', 'disebut selagi masih diketik: ' + await pair());
+    // Enter sebelum mengulangnya: sebabnya tertulis, juga sesudah fokusnya pindah ke ulangannya
+    await page.fill('#authPw', 'kalimat-rahasia'); await page.keyboard.press('Enter'); await page.waitForTimeout(100);
+    expect((await pair()) === 'Password dan ulangannya tidak sama' && sent().length === checked && await page.evaluate(() => document.activeElement.id) === 'authPw2', 'Enter tanpa ulangan: ' + await pair());
+    await page.click('#authPw2'); await page.keyboard.type('kalimat'); expect((await pair()) === '', 'disebut selagi masih diketik: ' + await pair());
     await page.keyboard.type('x'); expect((await pair()) === 'Password dan ulangannya tidak sama', 'yang menyimpang tidak disebut');
-    await page.keyboard.press('Backspace'); expect((await pair()) === '', 'sudah dibetulkan'); await page.click('#authShow'); expect((await pair()) !== '', 'ditinggalkan sebelum lengkap');
+    await page.keyboard.press('Backspace'); expect((await pair()) === '', 'sudah dibetulkan'); await page.click('#authShow'); expect((await pair()) === '', 'mata dianggap meninggalkan kolomnya'); await page.click('#authTitle'); expect((await pair()) !== '', 'ditinggalkan sebelum lengkap');
     await page.click('#authGo'); expect((await pair()) !== '' && sent().length === checked && await page.evaluate(() => document.activeElement.id) === 'authPw2', 'dikirim walau tidak sama');
     // Kembali satu langkah, dan maju lagi tanpa memeriksa kode yang sama dua kali (di hub kodenya sudah habis)
     await page.click('#authBack'); await waitFor(page, async () => (await look()).startsWith('Masukkan kode')); expect((await look()).startsWith('Masukkan kode') && (await page.inputValue('#authCode')) === '123456' && (await page.inputValue('#authPw')) === '', 'Kembali dari password baru: ' + await look());
@@ -4487,7 +4536,7 @@ const SCENARIOS = {
       expect(!/654321|123456|tiket-uji|kalimat-rahasia/.test(left), what + ', tertinggal sesudah dimuat ulang: ' + left);
     };
     await page.tap('#helloIn'); await page.tap('#authForgot'); await page.fill('#authEmail', 'gilang@contoh.id'); await page.tap('#authGo'); await is(page, 'Masukkan kode dari email'); await page.fill('#authCode', '654321'); await clean('langkah kode');
-    await page.tap('#helloIn'); await page.tap('#authForgot'); await go(page); await page.check('#authShow'); await clean('langkah password');
+    await page.tap('#helloIn'); await page.tap('#authForgot'); await go(page); await page.tap('#authShow'); await clean('langkah password');
     // tiketnya habis: kembali ke email, dan riwayatnya ikut
     H.late = true; await page.tap('#helloIn'); await page.tap('#authForgot'); await go(page); await page.tap('#authGo'); await is(page, 'Lupa password');
     expect(/^Sudah terlalu lama/.test(await page.textContent('#authErr')), 'sebabnya: ' + await page.textContent('#authErr')); await page.goBack(); await is(page, 'Masuk ke FarGrip'); H.late = false;
@@ -4558,6 +4607,60 @@ const SCENARIOS = {
       await page.fill('#authCode', '123456'); await page.click('#authGo'); await must(page, () => visible(page, '#authPw2')); await page.fill('#authPw', 'kalimat-rahasia'); await page.fill('#authPw2', 'lain'); await look('password', '#authPwErr');
     }
     expect(!out.length, out.join('\n      '));
+  },
+
+  // Mata di dalam kolom password, di ujung kanan: tertutup selagi password-nya tersembunyi, terbuka selagi tampil
+  async 'password: mata di dalam kolomnya'(ctx) {
+    const st = baseState(); st.acct = { loggedIn: false, email: '' };
+    const { page } = await ctx.open(st), form = '#authForm', at = () => page.evaluate(() => document.activeElement.id);
+    await page.click('#sideAcct'); await eyes(page, form, 1, false, 'form masuk');
+    const named = await page.locator(form).getByLabel('Password', { exact: true }).evaluateAll((l) => l.filter((e) => e.checkVisibility()).map((e) => e.id).join()); expect(named === 'authPw', 'nama kolomnya: ' + named);
+    // kursornya tetap di tempat, dan yang diketik berlanjut di sana
+    await page.click('#authPw'); await page.keyboard.type('rahasia'); for (const k of ['ArrowLeft', 'ArrowLeft']) await page.keyboard.press(k);
+    await page.click('#authShow'); await eyes(page, form, 1, true, 'sesudah diklik'); expect((await caret(page)) === 'authPw rahasia 5', 'kursornya: ' + await caret(page));
+    await page.keyboard.type('X'); expect((await caret(page)) === 'authPw rahasXia 6', 'lanjut mengetik: ' + await caret(page));
+    await page.click('#authShow'); await eyes(page, form, 1, false, 'diklik lagi'); expect((await caret(page)) === 'authPw rahasXia 6', 'sesudah ditutup: ' + await caret(page));
+    // dengan keyboard: Tab sampai ke matanya, Enter dan Spasi membukanya tanpa mengirim formnya
+    await page.keyboard.press('Tab'); expect((await at()) === 'authShow', 'Tab dari kolomnya ke ' + await at());
+    await page.keyboard.press('Enter'); await eyes(page, form, 1, true, 'Enter'); await page.keyboard.press('Space'); await eyes(page, form, 1, false, 'Spasi');
+    expect(!st.log.some((x) => x.url === '/api/local/account' && x.body), 'formnya terkirim');
+    // password dan ulangannya tampil bersama, dari mata yang mana pun
+    await page.click('#authModal [data-auth="register"]'); await eyes(page, form, 2, false, 'Daftar');
+    // Enter dengan ulangan yang masih kosong: sebabnya tertulis dan tetap tertulis, kursornya di ulangannya, dan tidak ada yang terkirim
+    await page.fill('#authEmail', 'gilang@contoh.id'); await page.fill('#authPw', 'rahasXia-panjang'); await page.press('#authPw', 'Enter');
+    expect((await at()) === 'authPw2' && await visible(page, '#authPwErr') && (await page.textContent('#authPwErr')) === 'Password dan ulangannya tidak sama' && !st.log.some((x) => x.url === '/api/local/account' && x.body), 'Enter tanpa ulangan di Daftar: ' + await at() + ', ' + await page.textContent('#authPwErr'));
+    await page.fill('#authPw', 'rahasXia'); await page.fill('#authPw2', 'rahasXia'); expect(!(await visible(page, '#authPwErr')), 'sudah sama, tetapi masih disebut tidak sama');
+    await page.click('.pwbox:has(#authPw2) .eye'); await eyes(page, form, 2, true, 'mata ulangannya');
+    // dibuka lagi: tertutup
+    await page.click('#authModal .modal-row [data-close]'); await page.click('#sideAcct'); await eyes(page, form, 1, false, 'dibuka lagi');
+    await page.click('#authModal .modal-row [data-close]');
+    // Mulai Sesi
+    await page.click('.nav-item[data-view="start"]'); await page.fill('#stPass', 'pw-pc'); await eyes(page, '#stForm', 1, false, 'Mulai Sesi');
+    await page.click('#stForm .eye'); await eyes(page, '#stForm', 1, true, 'Mulai Sesi, diklik'); expect((await caret(page)).startsWith('stPass pw-pc'), 'Mulai Sesi: ' + await caret(page));
+    await page.click('.nav-item[data-view="me"]'); await page.click('.nav-item[data-view="start"]'); await eyes(page, '#stForm', 1, false, 'Mulai Sesi, dibuka lagi');
+  },
+
+  async 'password: mata di dialog password PC dan ganti password'(ctx) {
+    const { page } = await ctx.open(baseState());
+    for (const again of ['', ', dibuka lagi']) {
+      await page.click('#preview'); await eyes(page, '#pwForm', 1, false, 'password PC' + again);
+      await page.fill('#pwInput', 'pw-pc'); await page.click('#pwForm .eye'); await eyes(page, '#pwForm', 1, true, 'password PC, diklik'); await page.click('#pwModal [data-close]');
+      await page.click('#sideAcct'); await page.click('#acctPwBtn'); await eyes(page, '#acpwForm', 3, false, 'ganti password' + again);
+      await page.click('.pwbox:has(#acpwNew) .eye'); await eyes(page, '#acpwForm', 3, true, 'ganti password, diklik'); await page.click('#acpwModal [data-close]');
+    }
+  },
+
+  // Di HP: matanya selebar jari, dan papan ketiknya tidak tertutup karena kolomnya tetap terfokus
+  async 'password: mata di HP'(ctx) {
+    const { page } = await openGoogle(onPhone(ctx));
+    await page.tap('#helloIn'); await must(page, () => visible(page, '#authPw')); await eyes(page, '#authForm', 1, false, 'form masuk');
+    await page.evaluate(() => { window.left = 0; document.querySelector('#authPw').addEventListener('blur', () => window.left++); });
+    await page.tap('#authPw'); await page.keyboard.type('rahasia');
+    for (const shown of [true, false]) { await page.tap('#authShow'); await eyes(page, '#authForm', 1, shown, 'diketuk'); }
+    expect((await caret(page)) === 'authPw rahasia 7' && await page.evaluate(() => window.left) === 0, 'papan ketiknya tertutup: ' + await caret(page));
+    const r = await page.locator('#authShow').boundingBox(); expect(r.width >= 44 && r.height >= 44, 'ukurannya: ' + JSON.stringify(r));
+    expect(await page.evaluate(() => { const i = document.querySelector('#authPw'); return i.spellcheck === false && i.autocapitalize === 'none'; }), 'password yang tampil bisa diperiksa ejaannya atau diawali huruf besar');
+    await page.tap('#authOtherGo'); await page.tap('.pwbox:has(#authPw2) .eye'); await eyes(page, '#authForm', 2, true, 'Daftar');
   },
 
   async 'sambutan: geseran, tombolnya, dan kembali'(ctx) {
@@ -4679,7 +4782,11 @@ const SCENARIOS = {
   async 'sambutan: lukisan pertama'(ctx) {
     const { page } = await openGoogle(onPhone(ctx));
     const at = new URL(page.url()).origin;
-    await page.route('https://hub.contoh.id/**', async (r) => { const u = new URL(r.request().url()); await r.fulfill({ response: await r.fetch({ url: at + (u.pathname === '/login' ? '/' : u.pathname) + u.search }) }); });
+    await page.route('https://hub.contoh.id/**', async (r) => {
+      const u = new URL(r.request().url());
+      // gambar yang masih diunduh waktu skenarionya selesai tidak boleh menghentikan semua skenario sesudahnya
+      try { await r.fulfill({ response: await r.fetch({ url: at + (u.pathname === '/login' ? '/' : u.pathname) + u.search }) }); } catch (e) { if (!page.isClosed()) throw e; }
+    });
     await page.addInitScript(() => {
       const l = window.__seen = [], look = () => {
         const k = ['#home', '#vStart', '#authModal', '.index', '#sideAcct', '#hello'].filter((x) => { const e = document.querySelector(x); return !!e && e.checkVisibility({ visibilityProperty: true }); }).join(' ');
@@ -4766,35 +4873,67 @@ const SCENARIOS = {
 
   // Yang dibaca mesin pencari dan browser tanpa JavaScript: isinya sudah dalam bahasa alamatnya. Pilihan yang tersimpan hanya memindahkan
   // pembaca Indonesia dari alamat biasa, tidak pernah sebaliknya.
-  async 'situs hub: bahasa menurut alamatnya'(ctx) {
+  // Bagian fitur menempel di layar, dan tiap potong guliran menampilkan fitur berikutnya dengan filmnya (gerak.js)
+  async 'situs hub: fitur berganti dengan guliran'(ctx) {
+    const st = baseState(); fakeSite(st);
+    const { page } = await ctx.open(st, cspWatch, '');
+    const lihat = () => page.evaluate(() => { const s = document.querySelector('[data-reel]'), f = s.querySelector('.centre__frame').getBoundingClientRect(), di = [...s.querySelectorAll('[role=tabpanel]')].filter((x) => { const r = x.getBoundingClientRect(); return Math.abs(r.top - f.top) < 2; }), pin = s.firstElementChild.getBoundingClientRect(), t = [...s.querySelectorAll('[role=tab]')];
+      return { tab: t.filter((x) => x.getAttribute('aria-selected') === 'true').map((x) => x.id).join(), panel: di.map((x) => x.id + (x.getAttribute('aria-hidden') === 'true' ? ' tersembunyi' : '')).join(), utuh: f.top >= document.querySelector('.top').offsetHeight && f.bottom <= innerHeight + 1, pin: Math.round(pin.top), teks: t.filter((x) => getComputedStyle(x.firstElementChild).opacity > .5).length, penuh: t.map((x) => +x.style.getPropertyValue('--p')).filter((x) => x === 1).length, film: s.querySelectorAll('.reel').length, lebih: document.documentElement.scrollWidth - innerWidth }; });
+    // ke tengah bagian fitur ke-n, seperti orang yang menggulir
+    const ke = (n) => page.evaluate((i) => { const s = document.querySelector('[data-reel]'), pin = s.firstElementChild, g = getComputedStyle(s), r = s.getBoundingClientRect(), len = r.height - parseFloat(g.paddingTop) - parseFloat(g.paddingBottom) - pin.offsetHeight; scrollTo({ top: r.top + scrollY + parseFloat(g.paddingTop) - parseFloat(getComputedStyle(pin).top) + len * (i - .5) / 6, behavior: 'instant' }); }, n);
+    const jadi = async (cond, what) => { await waitFor(page, async () => cond(await lihat())); const v = await lihat(); expect(cond(v), what + ': ' + JSON.stringify(v)); return v; };
+    for (const [w, h, teks] of [[1280, 800, 6], [1366, 600, 1], [820, 1180, 1], [390, 844, 1], [360, 640, 1], [844, 390, 1]]) {
+      const di = w + 'x' + h; await page.emulateMedia({ reducedMotion: 'reduce' }); await page.setViewportSize({ width: w, height: h }); await page.goto(new URL('/', page.url()).href);
+      const pin = [];
+      for (const n of [1, 2, 4, 6, 3]) { await ke(n); const v = await jadi((x) => x.tab === 't' + n && x.panel === 'p' + n && x.utuh && x.teks === teks && x.penuh === n - 1 && x.lebih <= 0 && !x.film, di + ', fitur ' + n); pin.push(v.pin); }
+      expect(new Set(pin).size === 1, di + ': tidak menempel, letaknya ' + pin.join());
+    }
+    // satu klik atau papan tombol menggulir ke fiturnya, dan guliran sesudahnya melanjutkan dari sana
+    await page.setViewportSize({ width: 1280, height: 800 }); await page.goto(new URL('/', page.url()).href); await ke(1);
+    await page.click('#t5'); await jadi((x) => x.tab === 't5' && x.panel === 'p5' && x.utuh, 'fitur yang diklik');
+    await page.keyboard.press('End'); await jadi((x) => x.tab === 't6', 'End'); await page.keyboard.press('ArrowDown'); await jadi((x) => x.tab === 't1' && x.panel === 'p1', 'panah bawah di ujung');
+    await page.keyboard.press('ArrowDown'); await jadi((x) => x.tab === 't2' && x.panel === 'p2', 'panah bawah'); expect(await page.evaluate(() => document.activeElement.id) === 't2', 'fokusnya tidak ikut');
+    await page.waitForTimeout(150); await page.mouse.move(640, 400); await page.mouse.wheel(0, 368); await jadi((x) => x.tab === 't3' && x.panel === 'p3', 'roda sesudah papan tombol');
+    // filmnya: hanya yang tampil yang berjalan, dan berhenti di luar layar
+    await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto(new URL('/', page.url()).href); await ke(1);
+    const film = () => page.evaluate(() => [...document.querySelectorAll('[data-reel] [role=tabpanel]')].map((x) => { const r = x.querySelector('.reel'); return r && r.classList.contains('is-ready') && !r.hidden ? x.id + ' ' + [...r.querySelectorAll('video')].filter((v) => !v.paused).length : ''; }).filter(Boolean).join());
+    await waitFor(page, async () => (await film()) === 'p1 2', 15000); expect((await film()) === 'p1 2', 'film pertama: ' + await film());
+    const gerak = () => page.evaluate(() => document.querySelector('[data-reel] .reel:not([hidden]) .reel__hand').style.transform); const g0 = await gerak(); await waitFor(page, async () => (await gerak()) !== g0); expect((await gerak()) !== g0, 'filmnya diam');
+    await ke(3); await waitFor(page, async () => (await film()) === 'p3 0', 15000); expect((await film()) === 'p3 0', 'film ketiga saja: ' + await film());
+    await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' })); await page.waitForTimeout(300); const g1 = await gerak(); await page.waitForTimeout(300); expect((await gerak()) === g1, 'filmnya jalan di luar layar');
+    const csp = await page.evaluate(() => window.__csp); expect(!csp.length, 'pelanggaran CSP: ' + csp.join(', '));
+  },
+
+  async 'situs hub: Inggris, dan Privasi serta Syarat juga Indonesia'(ctx) {
     const st = baseState();
     fakeSite(st);
     const { page } = await ctx.open(st, cspWatch, 'privacy');
-    const origin = new URL(page.url()).origin, look = (p) => p.evaluate(() => ({ at: location.pathname, lang: document.documentElement.lang, h1: document.querySelector('h1').textContent, saved: localStorage.getItem('bd.lang'), shown: document.querySelector('h1').checkVisibility({ visibilityProperty: true }), on: (document.querySelector('.bahasa [aria-pressed="true"]') || { dataset: {} }).dataset.lang }));
+    const origin = new URL(page.url()).origin, look = (p) => p.evaluate(() => ({ at: location.pathname + location.search + location.hash, lang: document.documentElement.lang, h1: document.querySelector('h1').textContent, saved: localStorage.getItem('bd.lang'), shown: document.querySelector('h1').checkVisibility({ visibilityProperty: true }), lain: [...document.querySelectorAll('.page__alt a')].filter((x) => x.checkVisibility()).map((x) => x.textContent + ' ' + x.getAttribute('href')).join() }));
     const is = async (p, want, what) => { await waitFor(p, async () => JSON.stringify(await look(p).catch(() => 0)) === JSON.stringify(want)); expect(JSON.stringify(await look(p)) === JSON.stringify(want), what + ': ' + JSON.stringify(await look(p))); };
     const plain = await ctx.browser.newContext({ javaScriptEnabled: false }), p1 = await plain.newPage();
     try {
-      for (const p of SITE) for (const [pre, lang, menu] of [['', 'en', 'Download,Security,Help,Wake a PC'], ['/id', 'id', 'Unduh,Keamanan,Bantuan,Nyalakan PC']]) {
-        await p1.goto(origin + pre + p);
-        expect(await p1.locator('html').getAttribute('lang') === lang && (await p1.locator('.menu a').allTextContents()).join() === menu && await p1.locator('h1').isVisible(), 'tanpa JavaScript: ' + pre + p);
-        expect((await p1.locator('.layar img').evaluateAll((l) => l.filter((x) => x.checkVisibility()).map((x) => x.className.split(' ')[0]))).every((x) => x === lang), 'gambar tanpa JavaScript: ' + pre + p);
+      for (const p of [...SITE, '/id/privacy', '/id/terms']) {
+        const id = p.startsWith('/id');
+        await p1.goto(origin + p);
+        expect(await p1.locator('html').getAttribute('lang') === (id ? 'id' : 'en') && (await p1.locator('.top__nav a').allTextContents()).join() === (id ? 'Unduh,Keamanan,Bantuan,Discord,Kode sumber' : 'Download,Security,Help,Discord,Source code') && await p1.locator('h1').isVisible(), 'tanpa JavaScript: ' + p);
+        expect(!(await p1.locator('[data-mode]').first().isVisible()), 'tombol terang/gelap yang tidak bisa dipakai: ' + p);
+        if (p === '/') expect((await p1.locator('.stage__pc img').getAttribute('alt')).startsWith("A Windows PC's") && await p1.locator('#p1 img').isVisible(), 'gambar tanpa JavaScript: ' + p);
       }
     } finally { await plain.close(); }
-    await is(page, { at: '/privacy', lang: 'en', h1: 'Privacy', saved: null, shown: true, on: 'en' }, 'belum memilih');
-    // datang langsung ke halaman Indonesia: aplikasinya ikut berbahasa Indonesia
-    await page.goto(origin + '/id/privacy');
-    await is(page, { at: '/id/privacy', lang: 'id', h1: 'Privasi', saved: 'id', shown: true, on: 'id' }, 'langsung ke /id/');
-    await page.goto(origin + '/terms?a=1#hukum');
-    await waitFor(page, async () => page.url() === origin + '/id/terms?a=1#hukum');
-    expect(page.url() === origin + '/id/terms?a=1#hukum', 'pilihan Indonesia di alamat biasa: ' + page.url());
-    await page.click('.bahasa [data-lang=en]');
-    await is(page, { at: '/terms', lang: 'en', h1: 'Terms of use', saved: 'en', shown: true, on: 'en' }, 'pindah ke Inggris');
-    await page.goto(origin + '/id/help');
-    await is(page, { at: '/id/help', lang: 'id', h1: 'Bantuan', saved: 'en', shown: true, on: 'id' }, 'pilihan Inggris di /id/');
+    await is(page, { at: '/privacy', lang: 'en', h1: 'Privacy', saved: null, shown: true, lain: 'Bahasa Indonesia /id/privacy' }, 'Privasi');
+    await page.click('.page__alt a:visible');
+    await is(page, { at: '/id/privacy', lang: 'id', h1: 'Privasi', saved: null, shown: true, lain: 'English /privacy' }, 'Privasi berbahasa Indonesia');
+    // alamat Indonesia halaman yang lain sudah beredar: mengantar ke yang Inggris
+    await page.goto(origin + '/id/help#turn-on');
+    await is(page, { at: '/help#turn-on', lang: 'en', h1: 'Help', saved: null, shown: true, lain: '' }, 'alamat Indonesia yang lama');
+    // pilihan bahasa di aplikasinya tidak berlaku di sini
+    await page.evaluate(() => localStorage.setItem('bd.lang', 'id'));
+    await page.goto(origin + '/terms');
+    await is(page, { at: '/terms', lang: 'en', h1: 'Terms of use', saved: 'id', shown: true, lain: 'Bahasa Indonesia /id/terms' }, 'pilihan Indonesia di aplikasinya');
     // katalog skripnya tidak sampai: halamannya tetap utuh dan dalam bahasanya
     st.routes['/i18n-en-situs.js'] = (req, res) => { res.writeHead(500); res.end(); };
     await page.goto(origin + '/help');
-    await is(page, { at: '/help', lang: 'en', h1: 'Help', saved: 'en', shown: true, on: 'en' }, 'tanpa katalog');
+    await is(page, { at: '/help', lang: 'en', h1: 'Help', saved: 'id', shown: true, lain: '' }, 'tanpa katalog');
     expect(!(await page.evaluate(() => window.__csp)).length, 'pelanggaran CSP: ' + await page.evaluate(() => window.__csp.join()));
   },
 
@@ -4923,47 +5062,42 @@ const SCENARIOS = {
     st.routes['/dl/rilis.json'] = (req, res, b, json) => (rilis ? json(rilis('http://' + req.headers.host + '/dl/')) : json({}, 404));
     st.routes['/api/version'] = (req, res, b, json) => (versi ? json({ hub: '1', latest: { version: versi }, web: 'x' }) : json({}, 502));
     const { page } = await ctx.open(st, cspWatch, 'download');
-    await Promise.all([page.waitForNavigation(), page.click('.bahasa [data-lang=id]')]);
     const look = async (p = page) => { await waitFor(p, async () => (await p.$('#udAtas')) && !(await p.$('#udMemuat'))); return p.evaluate(() => ({ h1: document.querySelector('h1').textContent, top: document.querySelector('#udAtas').innerText.replace(/\s+/g, ' ').trim(),
       links: [...document.querySelectorAll('#udAtas a, #udBawah a')].map((a) => a.getAttribute('href').replace(location.origin, '')), folds: [...document.querySelectorAll('#udBawah details')].map((d) => d.querySelector('summary').textContent + (d.open ? ' terbuka' : '')), low: document.querySelector('#udBawah').textContent, tags: document.querySelectorAll('#udBawah b, #udBawah img').length })); };
     // hub belum punya rilis.json: versi dari /api/version, installer yang selalu terbaru
     let v = await look();
-    expect(v.top === 'Unduh untuk Windows Versi 7.6.5' && v.links.join() === '/dl/FarGrip-Setup.exe' && !v.low, 'tanpa rilis.json: ' + JSON.stringify(v));
+    expect(v.top === 'Download for Windows Version 7.6.5' && v.links.join() === '/dl/FarGrip-Setup.exe' && !v.low, 'tanpa rilis.json: ' + JSON.stringify(v));
     // hub tidak menjawab: tidak ada tombol unduh yang mati, dan bisa dicoba lagi di tempat
     versi = '';
     await reload(page);
     v = await look();
-    expect(v.top === 'Unduhan sedang tidak tersedia, coba lagi sebentar. Coba lagi' && !v.links.length, 'hub tidak menjawab: ' + JSON.stringify(v));
+    expect(v.top === 'Downloads aren\u2019t available right now. Try again in a moment. Try again' && !v.links.length, 'hub tidak menjawab: ' + JSON.stringify(v));
     const file = (dl, kind, name, more) => ({ kind, file: name, url: dl + name, size: 33600000, sha256: H, ...more });
     rilis = (dl) => ({ name: 'NamaBaru', version: '9.9.9', date: '2026-12-23', files: [file(dl, 'windows-installer', 'Pasang.exe'), file(dl, 'windows-portable', 'x.exe', { url: 'https://lain.contoh.id/dl/x.exe' }), file(dl, 'linux-arm', 'l', { url: dl + '../api/version' }), file(dl, 'linux-arm64', 'm', { url: 'https://lain.contoh.id/m' }), file(dl, 'linux-amd64', 'linux')],
-      notes: [{ version: '9.9.9', date: '2026-12-23', id: ['Baru <b>satu</b>'], en: ['New'] }, { version: '9.9.8', date: '2026-11-30', id: ['Lama <img src=x>'], en: ['Old'] }] });
+      notes: [{ version: '9.9.9', date: '2026-12-23', id: ['Baru <b>satu</b>'], en: ['New <b>one</b>'] }, { version: '9.9.8', date: '2026-11-30', id: ['Lama <img src=x>'], en: ['Old <img src=x>'] }] });
     await page.click('#udAtas button');
-    await waitFor(page, async () => (await page.textContent('h1')) === 'Unduh NamaBaru');
+    await waitFor(page, async () => (await page.textContent('h1')) === 'Download NamaBaru');
     v = await look();
-    expect(v.h1 === 'Unduh NamaBaru' && (await page.title()) === 'Unduh NamaBaru untuk Windows dan Android', 'judul mengikuti nama di rilis.json: ' + v.h1 + ', ' + await page.title());
-    expect(v.top === 'Unduh untuk Windows Versi 9.9.9, 23 Desember 2026, 34 MB Unduh versi portable (satu berkas, tanpa dipasang, 34 MB) SHA-256 installer, untuk memastikan berkasnya asli ' + H.toLowerCase(), 'isi atas: ' + v.top);
+    expect(v.h1 === 'Download NamaBaru' && (await page.title()) === 'Download NamaBaru for Windows and Android', 'judul mengikuti nama di rilis.json: ' + v.h1 + ', ' + await page.title());
+    expect(v.top === 'Download for Windows Version 9.9.9, 23 December 2026, 34 MB Download the portable version (one file, no installation, 34 MB) SHA-256 of the installer, to check that the file is genuine ' + H.toLowerCase(), 'isi atas: ' + v.top);
     expect(v.links.join() === '/dl/Pasang.exe,/dl/x.exe,/dl/linux', 'tautan (semua dari /dl/ alamat yang dibuka; yang di luar /dl/ tidak ada): ' + v.links.join());
-    expect(v.folds.join() === 'Untuk Linux,Versi sebelumnya' && v.low.includes('Baru <b>satu</b>') && v.low.includes('Lama <img src=x>') && !v.tags, 'isi bawah: ' + JSON.stringify(v));
-    await page.click('.bahasa [data-lang=en]');
-    await waitFor(page, async () => (await page.textContent('h1').catch(() => '')) === 'Download NamaBaru');
-    v = await look();
-    expect(v.top.startsWith('Download for Windows Version 9.9.9, 23 December 2026, 34 MB') && v.low.includes('New') && !v.low.includes('Baru'), 'berbahasa Inggris: ' + JSON.stringify(v));
+    expect(v.folds.join() === 'For Linux,Earlier versions' && v.low.includes('New <b>one</b>') && v.low.includes('Old <img src=x>') && !v.low.includes('Baru') && !v.tags, 'isi bawah: ' + JSON.stringify(v));
     // hub tanpa aplikasi Android: hanya Windows, selebar halamannya
     const hp = (p = page) => p.evaluate(() => { const e = document.querySelector('#udHp'), r = (x) => document.querySelector(x).getBoundingClientRect(), pc = r('#udAtas'), b = e.querySelector('a');
-      return { seen: e.checkVisibility(), text: document.querySelector('#udApk').innerText.replace(/\s+/g, ' ').trim(), link: b ? b.getAttribute('href').replace(location.origin, '') : '', blue: [...document.querySelectorAll('.pasang .utama')].map((a) => a.textContent).join(),
-        dy: Math.round(r('#udApk').top - pc.top), dx: Math.round(r('#udApk').left - pc.left), steps: Math.round(r('#udHp .langkah').top - r('.unduhan:not(#udHp) .langkah').top), over: document.documentElement.scrollWidth - innerWidth }; });
+      return { seen: e.checkVisibility(), text: document.querySelector('#udApk').innerText.replace(/\s+/g, ' ').trim(), link: b ? b.getAttribute('href').replace(location.origin, '') : '', blue: [...document.querySelectorAll('.gets a.btn:not(.btn--quiet)')].map((a) => a.textContent).join(), order: [...document.querySelectorAll('.get h2')].filter((x) => x.checkVisibility()).map((x) => x.textContent).join(), ios: Math.round(r('#udIos .btn--soon').top - pc.top) + ' ' + Math.round(r('#udIos .steps').top - r('.get:not(#udHp) .steps').top),
+        dy: Math.round(r('#udApk').top - pc.top), dx: Math.round(r('#udApk').left - pc.left), steps: Math.round(r('#udHp .steps').top - r('.get:not(#udHp) .steps').top), over: document.documentElement.scrollWidth - innerWidth }; });
     let h = await hp();
-    expect(!h.seen && h.blue === 'Download for Windows', 'tanpa android.json: ' + JSON.stringify(h));
+    expect(!h.seen && h.blue === 'Download for Windows' && h.order === 'Windows PC,iPhone and iPad' && h.ios === '0 0', 'tanpa android.json: ' + JSON.stringify(h));
     // ada: bersebelahan dan sejajar di layar lebar, Windows tetap yang biru
     apk = { version: '1.2.3', date: '2026-12-27', file: 'FarGrip-1.2.3.apk', size: 457439, sha256: APK, android: 8, beta: true };
-    await Promise.all([page.waitForNavigation(), page.click('.bahasa [data-lang=id]')]);
+    await reload(page);
     await look(); h = await hp();
-    expect(h.seen && h.text === 'Unduh untuk Android Versi 1.2.3, 27 Desember 2026, 0,5 MB Masih versi uji coba, untuk Android 8 ke atas. SHA-256 APK, untuk memastikan berkasnya asli ' + APK.toLowerCase(), 'aplikasi Android: ' + h.text);
-    expect(h.link === '/dl/FarGrip-1.2.3.apk' && h.blue === 'Unduh untuk Windows' && !h.dy && h.dx > 300 && !h.steps && h.over <= 0, 'letak di layar lebar: ' + JSON.stringify(h));
+    expect(h.seen && h.text === 'Download for Android Version 1.2.3, 27 December 2026, 0.5 MB Still a test version, for Android 8 and later. SHA-256 of the APK, to check that the file is genuine ' + APK.toLowerCase(), 'aplikasi Android: ' + h.text);
+    expect(h.link === '/dl/FarGrip-1.2.3.apk' && h.blue === 'Download for Windows' && h.order === 'Windows PC,Android phone,iPhone and iPad' && !h.dy && h.dx > 300 && !h.steps && h.ios === '0 0' && h.over <= 0, 'letak di layar lebar: ' + JSON.stringify(h));
     // sudah bukan uji coba, dan berkas di luar /dl/ tidak pernah ditautkan
     apk = { ...apk, beta: false };
     await reload(page); await look();
-    expect((await hp()).text.includes('0,5 MB Untuk Android 8 ke atas. SHA-256'), 'bukan uji coba: ' + (await hp()).text);
+    expect((await hp()).text.includes('0.5 MB For Android 8 and later. SHA-256'), 'bukan uji coba: ' + (await hp()).text);
     for (const file of ['../api/version', 'https://lain.contoh.id/dl/x.apk', '', null]) {
       apk = { ...apk, file };
       await reload(page); await look();
@@ -4976,23 +5110,52 @@ const SCENARIOS = {
     try {
       const origin = new URL(page.url()).origin;
       await p2.goto(origin + '/');
-      await waitFor(p2, async () => (await p2.textContent('[data-unduh]')) === 'Download for Android');
-      expect((await p2.textContent('.tutup .tbl')) === 'Download for Windows', 'tombol untuk PC-nya ikut berubah');
-      await p2.click('[data-unduh]');
+      await waitFor(p2, async () => (await p2.textContent('[data-download]')) === 'Download for Android');
+      expect((await p2.textContent('.close .btn')) === 'Download for Windows', 'tombol untuk PC-nya ikut berubah');
+      await p2.click('[data-download]');
       await look(p2); h = await hp(p2);
-      expect(h.seen && h.blue === 'Download for Android' && h.dy < 0 && !h.dx && h.over <= 0, 'di HP: ' + JSON.stringify(h));
+      expect(h.seen && h.blue === 'Download for Android' && h.order === 'Android phone,Windows PC,iPhone and iPad' && h.dy < 0 && !h.dx && h.over <= 0, 'di HP: ' + JSON.stringify(h));
       rilis = null; versi = '';
       await p2.reload(); await look(p2); h = await hp(p2);
       expect(h.seen && h.link === '/dl/FarGrip-1.2.3.apk' && (await p2.textContent('#udAtas')).includes('Try again'), 'Windows tidak terbaca: ' + JSON.stringify(h));
       apk = null;
       await p2.goto(origin + '/');
       await p2.waitForLoadState('networkidle');
-      expect((await p2.textContent('[data-unduh]')) === 'Download for Windows', 'halaman depan menawarkan aplikasi yang tidak ada');
+      expect((await p2.textContent('[data-download]')) === 'Download for Windows', 'halaman depan menawarkan aplikasi yang tidak ada');
       const c = await p2.evaluate(() => window.__csp);
       expect(c.length === 0, 'pelanggaran CSP di HP: ' + c.join(', '));
     } finally { await c2.close(); }
     const csp = await page.evaluate(() => window.__csp);
     expect(csp.length === 0, 'pelanggaran CSP: ' + csp.join(', '));
+  },
+
+  // iPhone dan iPad: aplikasinya belum ada, jadi tombolnya ke browser dan "segera hadir" bukan tautan. iPad memperkenalkan diri sebagai Mac
+  async 'situs hub: tombolnya mengikuti perangkat'(ctx) {
+    const st = baseState(); fakeSite(st);
+    st.routes['/dl/android.json'] = (req, res, b, json) => json({ version: '1.2.3', date: '2026-12-27', file: 'FarGrip-1.2.3.apk', size: 457439, sha256: 'CD'.repeat(32), android: 8 });
+    st.routes['/dl/rilis.json'] = (req, res, b, json) => json({ name: 'FarGrip', version: '9.9.9', date: '2026-12-23', files: [{ kind: 'windows-installer', file: 'Pasang.exe', url: 'http://' + req.headers.host + '/dl/Pasang.exe', size: 33600000, sha256: 'AB'.repeat(32) }], notes: [] });
+    const { page } = await ctx.open(st, cspWatch, ''), origin = new URL(page.url()).origin, K = ' AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 ';
+    const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' + K + 'Safari/605.1.15', IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)' + K + 'Mobile/15E148 Safari/604.1', WIN = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
+    const PC = 'Download for Windows /download | Source code /source', BROWSER = 'Open in your browser /login | iOS app coming soon -', L = [['Windows', WIN, 0, PC, 'Windows PC,Android phone,iPhone and iPad', 'Download for Windows'], ['PC Windows berlayar sentuh', WIN, 10, PC, 'Windows PC,Android phone,iPhone and iPad', 'Download for Windows'],
+      ['Mac', MAC, 0, PC, 'Windows PC,Android phone,iPhone and iPad', 'Download for Windows'], ['iPad', MAC, 5, BROWSER, 'iPhone and iPad,Windows PC,Android phone', 'Open in your browser'], ['iPhone', IPHONE, 5, BROWSER, 'iPhone and iPad,Windows PC,Android phone', 'Open in your browser']];
+    for (const [name, userAgent, touch, hero, order, blue] of L) {
+      const c = await ctx.browser.newContext({ userAgent, viewport: name === 'iPhone' ? { width: 390, height: 844 } : { width: 1180, height: 820 }, hasTouch: !!touch }), p = await c.newPage();
+      await cspWatch(p); await p.addInitScript((n) => Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: () => n }), touch);
+      try {
+        await p.goto(origin + '/');
+        const seen = await p.$$eval('.hero .actions > *', (l) => l.map((e) => e.textContent + ' ' + (e.getAttribute('href') || '-')).join(' | ')); expect(seen === hero, name + ', halaman depan: ' + seen);
+        expect((await p.textContent('.close .btn')) === 'Download for Windows', name + ': tombol untuk PC-nya ikut berubah');
+        await p.goto(origin + '/download'); await waitFor(p, async () => !!(await p.$('#udAtas a')) && !!(await p.$('#udApk a')));
+        const g = await p.evaluate(() => [[...document.querySelectorAll('.get h2')].map((e) => e.textContent).join(), [...document.querySelectorAll('.gets a.btn:not(.btn--quiet)')].map((e) => e.textContent).join(), document.documentElement.scrollWidth <= innerWidth]);
+        expect(g.join(' ; ') === [order, blue, true].join(' ; '), name + ', /download: ' + g.join(' ; '));
+        const e = await p.evaluate(() => window.__csp); expect(!e.length, name + ', pelanggaran CSP: ' + e.join(', '));
+      } finally { await c.close(); }
+    }
+    // "PC-nya mati?": tombolnya membuka jawabannya di /help, yang lain tetap terlipat
+    await page.goto(origin + '/'); await Promise.all([page.waitForURL(/\/help#turn-on$/), page.click('.wake .btn')]);
+    await waitFor(page, () => page.evaluate(() => !!document.querySelector('#turn-on') && document.querySelector('#turn-on').open));
+    const open = await page.$$eval('main details[open]', (l) => l.map((d) => d.querySelector('summary').textContent)); expect(open.includes("Turning on a PC that\u2019s off") && open.length <= 2, 'jawaban yang terbuka: ' + open.join(' | '));
+    const at = await page.evaluate(() => { const r = document.querySelector('#turn-on').getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; }); expect(at, 'jawabannya di luar layar');
   },
 
   // Halaman /bangun, memasangkan: tautannya ditukarkan sekali dan hilang dari alamat; yang sudah dipakai, yang untuk penjaga,
@@ -5060,7 +5223,17 @@ const SCENARIOS = {
   async 'bangun: tanpa cookie, dan kredensial yang berakhir'(ctx) {
     const st = baseState(), hub = fakeBangunHub(st);
     hub.pcs = [hub.pc('444555666', 'PC-KANTOR')];
-    const { page } = await ctx.open(st, null, 'bangun');
+    // dibuka begitu saja di browser yang belum dipasangkan: menyalakan PC adanya di daftar PC, jadi ke halaman masuk. Kembali tidak memutar balik
+    st.routes['/login'] = (req, res) => { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end('<h1>masuk</h1>'); };
+    st.routes['/awal'] = st.routes['/login'];
+    const p0 = await (await ctx.browser.newContext({ locale: 'id-ID' })).newPage();
+    // ikon di Layar Utama iPhone punya simpanan sendiri: di sana caranya memasangkan tetap tampil
+    const { page } = await ctx.open(st, (pg) => pg.addInitScript(() => Object.defineProperty(navigator, 'standalone', { get: () => true })), 'bangun');
+    try {
+      await p0.goto(new URL('/awal', page.url()).href); await p0.goto(new URL('/bangun', page.url()).href);
+      await waitFor(p0, async () => new URL(p0.url()).pathname === '/login'); expect(new URL(p0.url()).pathname === '/login', 'belum dipasangkan, tanpa tautan: ' + p0.url());
+      await p0.goBack(); expect(new URL(p0.url()).pathname === '/awal', 'Kembali sesudah diantar ke halaman masuk: ' + p0.url());
+    } finally { await p0.context().close(); }
     let v = await bangunIs(page, (x) => x.pair, 'belum dipasangkan');
     expect(v.note === '' && /Layar Utama iPhone/.test(await page.textContent('#bnIcon')), 'belum dipasangkan: ' + JSON.stringify(v));
     // browser menolak cookie: kodenya tidak dihabiskan. Seperti Chromium yang data situsnya diblokir di setelan,
@@ -8770,7 +8943,20 @@ const SCENARIOS = {
     await page.click('#toast button');
     expect(!(await visible(page, '#toast')), 'sesudah Salin: ' + (await page.textContent('#toast')));
     clip.busy = false;
-    // clipboard PC itu yang sedang dipegang program lain
+    // clipboard PC itu yang sedang dipegang program lain: yang terkirim sendiri dicoba lagi tanpa pesan, paling banyak tiga kali; yang
+    // ditempel orangnya dikabarkan
+    clip.set('terkirim sendiri');
+    await S1.focus();
+    for (let i = 1; i <= 4; i++) {
+      const had = (await S1.texts()).length;
+      await S1.push({ t: 'clip-err' });
+      await page.waitForTimeout(i < 4 ? 100 : 1900);
+      expect(!(await visible(page, '#toast')), 'pesan clipboard tanpa ada yang menempel: ' + (await page.textContent('#toast')));
+      if (i < 4) await must(page, async () => (await S1.texts()).length === had + 1 && (await S1.texts()).pop() === 'terkirim sendiri', 4000, 'percobaan ' + i);
+      else expect((await S1.texts()).length === had, 'dicoba terus');
+    }
+    await S1.paste('terkirim sendiri');
+    expect((await S1.texts()).pop() === 'terkirim sendiri', 'Ctrl+V sesudah ditolak: ' + (await S1.texts()).pop());
     await S1.push({ t: 'clip-err' });
     expect(/sedang dipakai program lain, coba tempel lagi/.test(await page.textContent('#toast')), 'clip-err: ' + (await page.textContent('#toast')));
     // koneksi putus lalu tersambung ulang: sesi baru di PC itu diberi tahu lagi, dan yang disalin selama putus menyusul
@@ -9893,6 +10079,9 @@ const SCENARIOS = {
     expect(o.more === 0, 'VPN kantor: ' + JSON.stringify(o));
     o = await run('', { path: 'vpn', via: 'Tailscale', shut: 'Tailscale' });
     expect(o.more === 0, 'jaringan pribadi: ' + JSON.stringify(o));
+    // Tailscale yang paketnya sendiri keluar lewat VPN lain di PC itu (laporan pemilik: 264 ms ke PC yang memakai Proton VPN Jepang)
+    o = await run('', { path: 'vpn', via: 'Tailscale', shut: 'Proton VPN' });
+    expect(o.far === 1 && o.more === 1 && /^Sesi ini memutar lewat Proton VPN di PC itu, jadi lambat\./.test(o.text), 'Tailscale di atas VPN lain: ' + JSON.stringify(o));
     o = await run('', { path: 'p2p', via: '' });
     expect(o.more === 0, 'jalan langsung yang jauh: ' + JSON.stringify(o));
   },
@@ -10094,6 +10283,97 @@ const SCENARIOS = {
     await page.click('#updBannerGo');
     await waitFor(page, async () => /sudah terpasang/.test(await banner()), 5000);
     expect(/^Update FarGrip 1\.2\.0 sudah terpasang\..* \[Mulai ulang\]$/.test(await banner()), 'berhasil, tapi: ' + await banner());
+  },
+
+  // Gambar di jalur dekat lewat kanvas yang langsung diserahkan ke layar, bukan lewat giliran <video>; lewat internet dan begitu kanvasnya
+  // gagal kembali ke <video>. Statistik menulis jeda yang sebenarnya, dari jam PC itu dan cap waktu gambarnya.
+  async 'gambar cepat: kanvas di jalur dekat, video di jalur jauh, dan jedanya terukur'(ctx) {
+    const { page } = await openSession(ctx, baseState());
+    await waitFor(page, () => sessionUp(page));
+    const push = (m) => page.evaluate((x) => window.__pcs[0].dcs.ctrl.push(x), m);
+    const near = (on) => push({ t: 'net', kbps: 30000, max: 30000, lan: on, near: on, path: on ? 'lan' : 'p2p', smooth: false });
+    const info = hostInfo('ok'); info.caps = [...info.caps, 'jam'];
+    await push(info);
+    await page.evaluate(() => {
+      const c = document.createElement('canvas'), g = c.getContext('2d'), ctrl = window.__pcs[0].dcs.ctrl;
+      c.width = 640; c.height = 360;
+      window.__hue = 0;
+      window.__paint = setInterval(() => { g.fillStyle = `hsl(${window.__hue} 100% 50%)`; g.fillRect(0, 0, 640, 360); g.fillStyle = '#fff'; g.fillRect(Math.random() * 600, 300, 9, 9); }, 33);
+      // jam PC itu 5000 ms di depan, dan tiap gambar tampil di sana 40 ms sebelum sampai di sini
+      const host = () => performance.now() + 5000, start = 4294967000, t0 = host();
+      const rtp = (at) => (start + Math.round((at - t0) * 90)) >>> 0;
+      ctrl.onsend = (d) => { const m = JSON.parse(d); if (m.t === 'jam') { const h = host(); setTimeout(() => ctrl.push({ t: 'jam', c: m.c, h, rtp: rtp(h - 200), at: h - 200, grab: 1.5, enc: 6.5 }), 0); } };
+      let n = 0;
+      window.__pcs[0].getStats = async () => { n += 30; return new Map([['v', { type: 'inbound-rtp', kind: 'video', bytesReceived: 1e5 * n, framesDecoded: n, framesReceived: n, framesPerSecond: 30, frameWidth: 640, frameHeight: 360 }]]); };
+      document.querySelector('#stats').hidden = false;
+      window.__pcs[0].ontrack({ track: c.captureStream(30).getVideoTracks()[0], receiver: { jitterBufferTarget: 0, getSynchronizationSources: () => [{ rtpTimestamp: rtp(host() - 40) }] } });
+    });
+    const shown = () => page.evaluate(() => {
+      const k = document.querySelector('#kilat'), v = document.querySelector('#video');
+      const p = k.hidden ? null : k.getContext('2d').getImageData(20, 20, 1, 1).data;
+      return { fast: !k.hidden && getComputedStyle(k).display !== 'none', video: getComputedStyle(v).visibility === 'visible', px: p && [p[0], p[1], p[2]].map((x) => (x > 128 ? 1 : 0)).join(''), w: k.width };
+    });
+    const is = (want, what) => must(page, async () => { const s = await shown(); return Object.keys(want).every((x) => s[x] === want[x]); }, 5000, what);
+    await is({ fast: false, video: true }, 'jalurnya belum diketahui');
+    await near(true);
+    await is({ fast: true, video: false, px: '100' }, 'jalur dekat: gambar merah di kanvas');
+    await page.evaluate(() => { window.__hue = 240; });
+    await is({ px: '001' }, 'gambar berikutnya biru');
+    expect((await shown()).w <= 640, 'kanvasnya lebih besar dari gambarnya: ' + (await shown()).w);
+    await must(page, async () => /jeda\s+(3\d|4\d) ms\s+\(di PC itu 8, sampai tampil (2|3|4)\d\)\s+terlama (3|4|5)\d/.test(await page.textContent('#stats')), 6000, 'jeda 40 ms');
+    if (process.env.BD_SHOT_DIR) await page.screenshot({ path: path.join(process.env.BD_SHOT_DIR, 'jeda.png') });
+    await near(false);
+    await is({ fast: false, video: true }, 'jalur jauh: <video>');
+    await near(true);
+    await is({ fast: true, video: false }, 'dekat lagi');
+    // kanvasnya digambar CPU: <video> lebih cepat, dan kanvasnya tidak dicoba lagi di sesi ini
+    await page.evaluate(() => {
+      const c = CanvasRenderingContext2D.prototype, asli = c.drawImage;
+      c.drawImage = function (...a) { for (const t = performance.now(); performance.now() - t < 4;); return asli.apply(this, a); };
+      window.__asli = () => { c.drawImage = asli; };
+    });
+    await must(page, async () => !(await shown()).fast, 6000, 'kanvas yang lambat tetap dipakai');
+    expect((await shown()).video, 'kanvas lambat: <video> tidak tampil');
+    await page.evaluate(() => window.__asli());
+    await near(false); await near(true);
+    await page.waitForTimeout(300);
+    expect(!(await shown()).fast, 'kanvas yang rusak dipakai lagi');
+    await page.evaluate(() => { clearInterval(window.__paint); cleanup(); });
+    expect((await shown()).video, 'sesi berakhir: <video> masih tersembunyi');
+  },
+
+  // Kanvasnya hilang, mis. driver kartu grafisnya dimulai ulang: <video> tampil lagi saat itu juga.
+  async 'gambar cepat: kanvas yang hilang digantikan video'(ctx) {
+    const { page } = await openSession(ctx, baseState());
+    await waitFor(page, () => sessionUp(page));
+    await page.evaluate(() => {
+      const c = document.createElement('canvas'), g = c.getContext('2d');
+      c.width = 320; c.height = 180;
+      setInterval(() => { g.fillStyle = `hsl(${performance.now() % 360} 90% 50%)`; g.fillRect(0, 0, 320, 180); }, 33);
+      window.__pcs[0].ontrack({ track: c.captureStream(30).getVideoTracks()[0], receiver: { jitterBufferTarget: 0, getSynchronizationSources: () => [] } });
+      window.__pcs[0].dcs.ctrl.push({ t: 'net', kbps: 30000, max: 30000, lan: true, near: true, path: 'lan', smooth: false });
+    });
+    const fast = () => page.evaluate(() => !document.querySelector('#kilat').hidden);
+    await must(page, fast, 5000, 'kanvasnya tidak dipakai');
+    await page.evaluate(() => document.querySelector('#kilat').dispatchEvent(new Event('contextlost')));
+    expect(!(await fast()) && (await page.evaluate(() => getComputedStyle(document.querySelector('#video')).visibility)) === 'visible', 'kanvas hilang: <video> tidak kembali');
+  },
+
+  // FPS di atas monitor PC itu tidak menambah gambar baru: disebut di bawah pilihannya.
+  async 'kualitas: FPS di atas monitor PC itu diberi catatan'(ctx) {
+    const { page } = await openSession(ctx, baseState());
+    await waitFor(page, () => sessionUp(page));
+    const push = (fps, Hz) => { const m = hostInfo('ok'); m.settings = { ...m.settings, fps, monitor: 0 }; m.monitors = [{ W: 1920, H: 1080, Primary: true, ...(Hz === undefined ? {} : { Hz }) }]; return page.evaluate((x) => window.__pcs[0].dcs.ctrl.push(x), m); };
+    const note = () => page.$eval('#qcHz', (e) => (e.hidden ? '' : e.textContent));
+    await push(60, 60);
+    expect((await note()) === '', '60 fps di 60 Hz: ' + await note());
+    await push(144, 60);
+    expect((await note()) === 'Layar PC itu 60 Hz, jadi paling banyak 60 gambar baru per detik.', '144 fps di 60 Hz: ' + await note());
+    await push(240, 240);
+    expect((await note()) === '', '240 fps di 240 Hz: ' + await note());
+    await push(144); // PC versi lama tidak menyebutnya
+    expect((await note()) === '', 'Hz tidak diketahui: ' + await note());
+    expect(await page.$$eval('#qcFps .qchip', (bs) => bs.map((b) => b.textContent).join()) === '30,60,90,120,144,240', 'pilihan FPS');
   },
 
   // Audio: lewat internet diberi buffer 80 ms (suara tidak putus-putus saat paket datang tidak rata), di LAN 0; video
@@ -11237,7 +11517,7 @@ const SCENARIOS = {
     const fps = () => page.$$eval('#qcFps .qchip', (bs) => bs.map((b) => b.textContent + (b.classList.contains('on') ? '*' : '')).join());
     const stats = () => page.textContent('#stats');
     await push(info(''));
-    expect((await fps()) === '30,60,90,120*,144', 'pilihan FPS: ' + await fps());
+    expect((await fps()) === '30,60,90,120*,144,240', 'pilihan FPS: ' + await fps());
     await page.evaluate(() => {
       window.__pcs[0].getStats = async () => new Map([['v', { type: 'inbound-rtp', kind: 'video', bytesReceived: 1e6, framesPerSecond: 60, frameWidth: 1920, frameHeight: 1080 }]]);
       document.querySelector('#stats').hidden = false;
@@ -11256,7 +11536,7 @@ const SCENARIOS = {
       [{ fps: 25, want: 30 }, '120 · sekarang 30', 'mengirim 25 dari 30 fps, gambar'], // host lama
     ]) {
       await push({ t: 'src', loss: 0, dup: false, ...m });
-      expect((await fps()) === `30,60,90,${chip}*,144`, `alasan "${m.why}": ` + await fps());
+      expect((await fps()) === `30,60,90,${chip}*,144,240`, `alasan "${m.why}": ` + await fps());
       await waitFor(page, async () => (await stats()).includes(line), 5000);
       expect((await stats()).includes(line), `statistik "${m.why}": ` + await stats());
     }
@@ -11265,7 +11545,7 @@ const SCENARIOS = {
     await page.$$eval('#qcFps .qchip', (bs) => bs.find((b) => b.textContent === '60').click());
     const sent = await page.evaluate(() => window.__pcs[0].dcs.ctrl.sent);
     expect(sent.some((m) => m.t === 'settings' && m.settings.fps === 60), 'pilihan 60 tidak dikirim: ' + JSON.stringify(sent));
-    expect((await fps()) === '30,60 · sekarang 30*,90,120,144', 'setelah memilih 60: ' + await fps());
+    expect((await fps()) === '30,60 · sekarang 30*,90,120,144,240', 'setelah memilih 60: ' + await fps());
     // "mode Mulus" di baris jaringan hanya bila mode itu yang dipilih
     expect(/perlakuan internet 2 Mbps/.test(await stats()) && !(await stats()).includes('mode Mulus'), 'Otomatis: ' + await stats());
     await push(info('smooth'));
@@ -11277,7 +11557,7 @@ const SCENARIOS = {
     await failPc(page);
     await waitFor(page, () => page.evaluate(() => window.__pcs.length === 2 && !!window.__pcs[1].dcs.ctrl), 12000);
     await page.evaluate((m) => window.__pcs[1].dcs.ctrl.push(m), info(''));
-    expect((await fps()) === '30,60,90,120*,144', 'sesudah tersambung ulang: ' + await fps());
+    expect((await fps()) === '30,60,90,120*,144,240', 'sesudah tersambung ulang: ' + await fps());
   },
 
   // PC itu tidak mendapat gambar dari perekam layarnya, atau layarnya mati: jendela sesi menyebut yang mana, sampai gambarnya

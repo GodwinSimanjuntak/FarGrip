@@ -332,6 +332,7 @@ func (h *Hub) buildMux() *http.ServeMux {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("ETag", `"`+webBuild()+`"`) // kunjungan berikutnya cukup bertanya: tanpa versi baru jawabannya 304
 		// halaman tempat password diketik: tidak boleh dibingkai situs lain, dan tipe berkas tidak ditebak browser
 		w.Header().Set("Content-Security-Policy", appCSP)
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -378,6 +379,7 @@ func (h *Hub) buildMux() *http.ServeMux {
 		LocalOnly(func(w http.ResponseWriter, r *http.Request) { common.WriteJSON(w, h.Local()) })(w, r)
 	})
 	mux.HandleFunc("/source", common.ServeSource)
+	mux.HandleFunc("/discord", common.ServeDiscord)
 	mux.HandleFunc("/ws/host", h.serveHost)
 	mux.HandleFunc("/ws/client", h.serveClient)
 	return mux

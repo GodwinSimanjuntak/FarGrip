@@ -25,7 +25,7 @@ func TestMediaArgsX264NoFrameDelay(t *testing.T) {
 // Gambar tiap frame keluar sebelum frame berikutnya masuk. Tanpa pilihan ini ffmpeg menahan gambar h264_amf satu frame, dan yang lainnya
 // beberapa.
 func TestMediaArgsNoFrameHeld(t *testing.T) {
-	for enc, want := range map[string]string{"h264_qsv": " -async_depth 1 ", "h264_nvenc": " -delay 0 ", "h264_amf": " -async_depth 1 -frame_skipping 0 "} {
+	for enc, want := range map[string]string{"h264_qsv": " -async_depth 1 ", "h264_nvenc": " -delay 0 ", "h264_amf": " -flags +low_delay -async_depth 1 -frame_skipping 0 "} {
 		if a := strings.Join((&Media{}).Args(enc, network.VideoSettings{FPS: 60, BitrateKbps: 8000}, false), " "); !strings.Contains(a, want) || !strings.Contains(a, " -bf 0 ") {
 			t.Errorf("%s menahan gambarnya: %s", enc, a)
 		}
@@ -176,6 +176,7 @@ func TestMediaJudgePace(t *testing.T) {
 	agent.SecureNow.Store(true)
 	run(10, 25)
 	agent.SecureNow.Store(false)
+	defer func() { ScreenLit.set(0, time.Now()); ScreenLit.set(1, time.Now()) }() // now di tes ini maju ke masa depan
 	ScreenLit.set(0, now)
 	run(10, 25)
 	ScreenLit.set(1, now)
